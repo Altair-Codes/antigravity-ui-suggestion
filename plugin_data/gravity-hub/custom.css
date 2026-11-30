@@ -83,8 +83,8 @@
 }
 
 @keyframes nbGlowRotorSpin {
-  0%   { transform: translate3d(-50%, -50%, 0) rotate(0deg); }
-  100% { transform: translate3d(-50%, -50%, 0) rotate(360deg); }
+  0%   { transform: translate3d(-50%, -50%, 0) scale(11) rotate(0deg); }
+  100% { transform: translate3d(-50%, -50%, 0) scale(11) rotate(360deg); }
 }
 
 @keyframes geminiFluidSpin {
@@ -140,7 +140,7 @@
   background:
     linear-gradient(var(--nb-surface, #1b1c1f), var(--nb-surface, #1b1c1f)) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box;
-  animation: geminiFluidSpin 6s steps(96, end) infinite;
+  animation: geminiFluidSpin 6s steps(60, end) infinite;
 }
 
 .ai-glow-breathe {
@@ -154,7 +154,7 @@ html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox .surface-
   background:
     linear-gradient(var(--nb-composer-bg, #1b1c1f), var(--nb-composer-bg, #1b1c1f)) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 0 18px -5px rgba(66, 133, 244, 0.24),
@@ -166,7 +166,7 @@ html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox .surface-
 html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox:hover .surface-composer-card,
 html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card {
   border: calc(var(--nb-glow-width, 1.5px) + 0.5px) solid transparent !important;
-  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(96, end) infinite !important;
+  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 0 22px -3px rgba(66, 133, 244, 0.34),
@@ -181,7 +181,7 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .su
     linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.36)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 4px 18px -4px rgba(15, 23, 42, 0.08),
@@ -196,68 +196,74 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:foc
     linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(96, end) infinite !important;
+  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 4px 18px rgba(66, 133, 244, 0.20),
     0 2px 16px rgba(155, 114, 203, 0.14) !important;
 }
 
-/* 1b. GPU 合成器独立旋转环：挂载 .nb-glow-ring-shell > .nb-glow-ring-rotor 后，主卡片彻底免除逐帧重绘 */
+/* 1b. GPU 合成器无遮罩微纹理旋转环：128px 极小纹理顶点放大 + 实心内盖板，彻底移除 mask-composite 离屏合成 */
 html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"],
 html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"],
-html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] {
-  border: 0 solid transparent !important;
-  background: var(--nb-composer-bg, #1b1c1f) !important;
-  animation: none !important;
-}
+html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"],
 html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"],
 html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"],
 html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] {
+  isolation: isolate !important;
   border: 0 solid transparent !important;
-  background: var(--nb-composer-bg-light, #ffffff) !important;
+  background: transparent !important;
   animation: none !important;
 }
 #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
   position: absolute !important;
   inset: 0 !important;
   border-radius: inherit !important;
-  padding: var(--nb-glow-width, 1.5px) !important;
   pointer-events: none !important;
-  z-index: 2 !important;
+  z-index: -1 !important;
   overflow: hidden !important;
   contain: strict !important;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
-  -webkit-mask-composite: xor !important;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
-  mask-composite: exclude !important;
-}
-#antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell,
-#antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
-  padding: calc(var(--nb-glow-width, 1.5px) + 0.5px) !important;
+  background: var(--nb-composer-bg, #1b1c1f) !important;
 }
 html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
-  opacity: 0.72 !important;
-}
-html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell,
-html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
-  opacity: 0.94 !important;
+  background: var(--nb-composer-bg-light, #ffffff) !important;
 }
 #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
   position: absolute !important;
   top: 50% !important;
   left: 50% !important;
-  width: max(150%, 620px) !important;
-  aspect-ratio: 1 / 1 !important;
+  width: 128px !important;
+  height: 128px !important;
   pointer-events: none !important;
   background: conic-gradient(from 0deg, var(--ai-stops-loop-fast)) !important;
   will-change: transform !important;
-  animation: nbGlowRotorSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: nbGlowRotorSpin var(--nb-glow-speed, 6s) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
+}
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
+  opacity: 0.68 !important;
+}
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor,
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
+  opacity: 0.94 !important;
 }
 #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor,
 #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
-  animation-duration: calc(var(--nb-glow-speed, 5.8s) * 0.78) !important;
+  animation-duration: calc(var(--nb-glow-speed, 6s) * 0.8) !important;
+}
+#antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-cap {
+  position: absolute !important;
+  inset: var(--nb-glow-width, 1.5px) !important;
+  border-radius: inherit !important;
+  pointer-events: none !important;
+  background: var(--nb-composer-bg, #1b1c1f) !important;
+}
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-cap {
+  background: var(--nb-composer-bg-light, #ffffff) !important;
+}
+#antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-cap,
+#antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-cap {
+  inset: calc(var(--nb-glow-width, 1.5px) + 0.5px) !important;
 }
 html[data-nb-fx-composer="off"] .nb-glow-ring-shell {
   display: none !important;
@@ -273,7 +279,7 @@ button[data-testid="send-button"]:not(:disabled),
   background-image: var(--ai-gradient-flow) !important;
   background-size: 200% 100% !important;
   background-repeat: repeat !important;
-  animation: aiGradientFlow 6.8s steps(96, end) infinite !important;
+  animation: aiGradientFlow 6.8s steps(60, end) infinite !important;
   border: 1px solid rgba(168, 199, 250, 0.42) !important;
   color: #ffffff !important;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -401,7 +407,7 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
   box-shadow: 0 0 6px #4285f4;
 }
 html[data-nb-agent-running="1"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]::before {
-  animation: geminiPulseDot 2.8s steps(20, end) infinite;
+  animation: geminiPulseDot 3s steps(30, end) infinite;
 }
 
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][data-nb-quota-level="ok"]::before {
@@ -434,7 +440,7 @@ html[data-nb-agent-running="1"] #antigravity\.agentSidePanelInputBox button[data
   background:
     linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow: 0 3px 14px rgba(66, 133, 244, 0.24), 0 0 12px -3px rgba(155, 114, 203, 0.28) !important;
   color: #ffffff !important;
@@ -472,7 +478,7 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
     linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow: 0 3px 10px rgba(26, 115, 232, 0.14), 0 0 8px -3px rgba(104, 29, 168, 0.12) !important;
   color: #0b57d0 !important;
@@ -513,7 +519,7 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
   background:
     linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite;
   animation-play-state: var(--nb-glow-play-state, running);
   box-shadow: 0 3px 14px rgba(66, 133, 244, 0.24), 0 0 12px -3px rgba(155, 114, 203, 0.28);
 }
@@ -558,7 +564,7 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
   box-shadow: 0 0 6px #4285f4;
 }
 html[data-nb-agent-running="1"] #ag-live-metrics-pill .nb-cp-pulse {
-  animation: geminiPulseDot 2.8s steps(20, end) infinite;
+  animation: geminiPulseDot 3s steps(30, end) infinite;
 }
 
 #ag-live-metrics-pill .nb-cp-tps b { color: #8ab4f8; }
@@ -600,7 +606,7 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill:hover .nb-cockpit-
     linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite;
   animation-play-state: var(--nb-glow-play-state, running);
   box-shadow: 0 3px 10px rgba(26, 115, 232, 0.14), 0 0 8px -3px rgba(104, 29, 168, 0.12);
 }
@@ -650,7 +656,7 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-out b { col
   box-shadow: 0 0 6px #4285f4;
 }
 html[data-nb-agent-running="1"] #ag-live-metrics-pill .ag-m-dot {
-  animation: geminiPulseDot 2.8s steps(20, end) infinite;
+  animation: geminiPulseDot 3s steps(30, end) infinite;
 }
 
 /* 首字延迟微胶囊：Gemini Violet */
@@ -977,7 +983,7 @@ html:not([data-ag-color-scheme="dark"]) [data-testid="conversation-navigator"] o
   background-image: var(--ai-gradient-flow) !important;
   background-size: 200% 100% !important;
   background-repeat: repeat !important;
-  animation: aiGradientFlow 6.5s steps(96, end) infinite !important;
+  animation: aiGradientFlow 6.5s steps(60, end) infinite !important;
   border-color: rgba(255, 255, 255, 0.35) !important;
   color: #ffffff !important;
   box-shadow: 0 0 12px rgba(66, 133, 244, 0.40);
@@ -1885,17 +1891,14 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
   display: none !important;
 }
 
-/* 10. 打开/关闭右侧分栏时对左侧对话视图做 GPU 高斯模糊柔和过渡，消除布局挤压抖动与割裂感 */
+/* 10. 打开/关闭右侧分栏时对左侧对话视图做轻量透明度过渡，零高斯模糊重绘 */
 [data-testid="conversation-view"] {
-  transition:
-    filter 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-testid="conversation-view"][data-nb-pane-morphing="1"] {
-  filter: blur(5.5px) saturate(0.92);
-  opacity: 0.82;
-  will-change: filter, opacity;
+  opacity: 0.90;
+  will-change: opacity;
 }
 
 [data-testid="conversation-view"][data-nb-pane-morphing="1"] #antigravity\.agentSidePanelInputBox .surface-composer-card,
@@ -1905,15 +1908,12 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
 
 #ag-live-metrics-pill,
 #nb-docked-metrics-strip {
-  transition:
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-testid="conversation-view"][data-nb-pane-morphing="1"] #ag-live-metrics-pill,
 [data-testid="conversation-view"][data-nb-pane-morphing="1"] #nb-docked-metrics-strip {
-  opacity: 0.18 !important;
-  filter: blur(3px) !important;
+  opacity: 0.28 !important;
 }
 
 /* 右侧引力扩展面板（中枢 / 文库 / 目录）最多占分栏总宽度的 40%，至少留 60% 给对话区 */
@@ -3011,7 +3011,7 @@ html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="new-chat"]
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 15%, var(--nb-sb-bg)) 0%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 11%, var(--nb-sb-bg)) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: 0 4px 16px -6px color-mix(in srgb, var(--primary, #4285F4) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
 }
@@ -3029,7 +3029,7 @@ html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"]
   background:
     linear-gradient(90deg, var(--nb-sb-selected-solid) 0%, color-mix(in srgb, var(--nb-sb-accent-2, var(--primary, #c58af9)) 14%, var(--nb-sb-bg)) 55%, var(--nb-sb-selected-solid) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 16px -6px color-mix(in srgb, var(--primary, #4285F4) 40%, transparent) !important;
 }
@@ -3204,7 +3204,7 @@ html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popov
   mask-composite: exclude !important;
   pointer-events: none !important;
   z-index: 5 !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: running !important;
 }
 
@@ -3214,7 +3214,7 @@ html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-
   background:
     linear-gradient(var(--nb-sb-bg), var(--nb-sb-bg)) padding-box,
     conic-gradient(from var(--gemini-angle), #4285F4 0%, #9B72CB 20%, #EA4335 40%, #FBBC05 60%, #34A853 80%, #4285F4 100%) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48) !important;
 }
 
@@ -3226,7 +3226,7 @@ html[data-nb-fx-popovers="on"] #nb-live-quota-popover[id] {
   background:
     linear-gradient(155deg, color-mix(in srgb, var(--primary, #8ab4f8) 10%, var(--nb-sb-bg)) 0%, var(--nb-sb-bg) 58%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 9%, var(--nb-sb-bg)) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(60, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.62), 0 0 22px -6px color-mix(in srgb, var(--primary, #4285F4) 30%, transparent) !important;
 }
@@ -3254,7 +3254,7 @@ html[data-nb-fx-popovers="off"] body [data-nb-popover="hover-card"][data-nb-popo
   content: none !important;
   animation: none !important;
 }
-/* 14.5 智能节能态：窗口失焦 / 隐藏 / 无操作闲置超过 15s 时仅冻结主题装饰动效（绝不使用 * 通配符以免影响 Radix 关闭动画） */
+/* 14.5 智能节能态与静态全彩态：窗口失焦 / 隐藏 / 无操作闲置或选为 static 模式时冻结主题装饰动效（保留完整五色渐变） */
 html[data-nb-fx-idle="1"] .surface-composer-card,
 html[data-nb-fx-idle="1"] .nb-glow-ring-rotor,
 html[data-nb-fx-idle="1"] .ai-glow-ring,
@@ -3276,7 +3276,29 @@ html[data-nb-fx-idle="1"] body [data-mention-menu][data-mention-menu][data-menti
 html[data-nb-fx-idle="1"] body [role="menu"][role="menu"][role="menu"]::before,
 html[data-nb-fx-idle="1"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]::before,
 html[data-nb-fx-idle="1"] body [data-nb-menu-surface]::before,
-html[data-nb-fx-idle="1"] body [data-nb-popover="hover-card"][data-nb-popover]::before {
+html[data-nb-fx-idle="1"] body [data-nb-popover="hover-card"][data-nb-popover]::before,
+html[data-nb-fx-perf-mode="static"] .surface-composer-card,
+html[data-nb-fx-perf-mode="static"] .nb-glow-ring-rotor,
+html[data-nb-fx-perf-mode="static"] .ai-glow-ring,
+html[data-nb-fx-perf-mode="static"] .ai-glow-breathe,
+html[data-nb-fx-perf-mode="static"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"],
+html[data-nb-fx-perf-mode="static"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]::before,
+html[data-nb-fx-perf-mode="static"] #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"],
+html[data-nb-fx-perf-mode="static"] #ag-live-metrics-pill .nb-cockpit-bar,
+html[data-nb-fx-perf-mode="static"] #ag-live-metrics-pill .nb-cp-pulse,
+html[data-nb-fx-perf-mode="static"] #ag-live-metrics-pill .ag-m-dot,
+html[data-nb-fx-perf-mode="static"] [data-testid="voice-live-pill"],
+html[data-nb-fx-perf-mode="static"] button[data-testid="send-button"]:not(:disabled),
+html[data-nb-fx-perf-mode="static"] .agy-send-button:not(:disabled),
+html[data-nb-fx-perf-mode="static"] #ag-suite-update-btn.has-update,
+html[data-nb-fx-perf-mode="static"] [data-nb-sidebar="1"] [data-nb-sb-role],
+html[data-nb-fx-perf-mode="static"] #ag-live-metrics-tooltip[id],
+html[data-nb-fx-perf-mode="static"] #nb-live-quota-popover[id],
+html[data-nb-fx-perf-mode="static"] body [data-mention-menu][data-mention-menu][data-mention-menu],
+html[data-nb-fx-perf-mode="static"] body [role="menu"][role="menu"][role="menu"]::before,
+html[data-nb-fx-perf-mode="static"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]::before,
+html[data-nb-fx-perf-mode="static"] body [data-nb-menu-surface]::before,
+html[data-nb-fx-perf-mode="static"] body [data-nb-popover="hover-card"][data-nb-popover]::before {
   animation-play-state: paused !important;
 }
 @media (prefers-reduced-motion: reduce) {

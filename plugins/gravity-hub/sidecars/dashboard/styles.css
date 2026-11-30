@@ -127,7 +127,7 @@ body {
   background:
     linear-gradient(var(--nb-card, #1e1f20), var(--nb-card, #1e1f20)) padding-box,
     conic-gradient(from var(--ai-ring-angle), var(--ai-stops-loop)) border-box;
-  animation: aiLogoRingSpin 8s steps(72, end) infinite;
+  animation: aiLogoRingSpin 6s steps(60, end) infinite;
 }
 
 html[data-nb-fx-idle="1"] .nb-logo {

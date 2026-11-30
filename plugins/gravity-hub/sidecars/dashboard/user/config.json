@@ -22,7 +22,7 @@
   },
   "telemetry": {
     "enabled": true,
-    "interval": 2000
+    "interval": 4000
   },
   "modules": {
     "deadlockHealer": true,
@@ -44,7 +44,7 @@
       "enable-resource-manager": true,
       "enable-split-view": true,
       "enable-code-search-palette": true,
-      "enable-trajectory-debug-tools": true,
+      "enable-trajectory-debug-tools": false,
       "labs-autonomous-mode": true,
       "labs-inline-actions": true,
       "configure-artifact-width": true,
@@ -72,7 +72,7 @@
       "enable-conversation-navigator": true,
       "enable-conversation-navigator-chapter-titles": true,
       "enable-conversation-search-v2": true,
-      "enable-text-transitions": true,
+      "enable-text-transitions": false,
       "markdown-virtualize-long-documents": true,
       "markdown-table-v2": true,
       "enable-enhanced-file-viewer": true,
@@ -89,7 +89,8 @@
     "--nb-fx-sidebar": "off",
     "--nb-fx-composer": "on",
     "--nb-fx-brand": "on",
-    "--nb-fx-popovers": "on"
+    "--nb-fx-popovers": "on",
+    "--nb-fx-perf-mode": "smart"
   },
   "selectors": {
     "inputBoxId": "antigravity.agentSidePanelInputBox",

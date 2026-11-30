@@ -590,23 +590,38 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cCss, /\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="new-chat"\]/);
     assert.match(cCss, /\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="conv-row"\]\[data-nb-sb-active="1"\]/);
 
-    // 4. GPU/CPU 性能专项优化断言：GPU 合成流光环、步进降帧、闲置冻结、移除冗余 OKLab/blur 与高频轮询
+    // 4. GPU/CPU 性能专项优化断言：无遮罩 128px 微纹理合成环、10 FPS 锁相降帧、三档节能策略、移除模糊与高频轮询
     assert.ok(cCss.includes("@keyframes nbGlowRotorSpin"), "custom.css must define GPU compositor nbGlowRotorSpin");
-    assert.ok(cCss.includes(".nb-glow-ring-shell") && cCss.includes(".nb-glow-ring-rotor"), "custom.css must style GPU ring shell and rotor");
-    assert.ok(cCss.includes("steps("), "custom.css must step-throttle ambient animations");
+    assert.ok(cCss.includes("scale(11)"), "custom.css must scale 128px micro-texture rotor");
+    assert.ok(cCss.includes("width: 128px"), "custom.css must size rotor to 128px micro-texture");
+    assert.ok(cCss.includes(".nb-glow-ring-shell") && cCss.includes(".nb-glow-ring-rotor") && cCss.includes(".nb-glow-ring-cap"), "custom.css must style zero-mask GPU ring shell, rotor, and cap");
+    assert.doesNotMatch(cCss, /\.nb-glow-ring-shell\s*\{[^}]*mask-composite/);
+    assert.doesNotMatch(cCss, /conversation-view"\]\[data-nb-pane-morphing="1"\]\s*\{[^}]*blur\(/);
+    assert.ok(cCss.includes("steps(60, end)"), "custom.css must phase-align ambient animations to 10 FPS steps(60, end)");
     assert.ok(cCss.includes('html[data-nb-fx-idle="1"]'), "custom.css must pause decorative animations in idle state");
+    assert.ok(cCss.includes('html[data-nb-fx-perf-mode="static"]'), "custom.css must support static full-color perf mode");
     assert.ok(!cCss.includes("conic-gradient(from var(--gemini-angle) in oklab"), "custom.css must not force runtime oklab conic interpolation");
     assert.doesNotMatch(cCss, /\.surface-composer-card[\s\S]{0,400}aiBreathGlowDark/);
     assert.doesNotMatch(cCss, /model-selector-trigger[\s\S]{0,900}backdrop-filter:\s*blur\(8px\)/);
 
     assert.match(cJs, /function ensureComposerGlowRing\(/);
     assert.match(cJs, /function initFxPowerGovernor\(/);
-    for (const attr of ["data-nb-gpu-ring", "data-nb-fx-idle", "data-nb-agent-running"]) {
+    assert.ok(cJs.includes("nb-glow-ring-cap"), "custom.js must mount solid inner cap .nb-glow-ring-cap");
+    for (const attr of ["data-nb-gpu-ring", "data-nb-fx-idle", "data-nb-fx-perf-mode", "data-nb-agent-running"]) {
       assert.ok(cJs.includes(`"${attr}"`), `custom.js stripAttrs missing ${attr}`);
     }
+    assert.equal(cfgJson.themeVars["--nb-fx-perf-mode"], "smart");
+    assert.ok(cfgJson.telemetry.interval >= 4000, "config.json telemetry.interval must default to >= 4000ms");
+    assert.equal(cfgJson.advanced.experimentalFlags["enable-text-transitions"], false);
+    assert.equal(cfgJson.advanced.experimentalFlags["enable-trajectory-debug-tools"], false);
+    assert.ok(htmlSrc.includes("nb-fx-perf-mode-seg"), "index.html must include nb-fx-perf-mode-seg");
+    assert.ok(appJs.includes("nb-fx-perf-mode-seg"), "app.js must wire nb-fx-perf-mode-seg");
     assert.match(cssSrc, /\.nb-logo[\s\S]*steps\(/);
     assert.ok(cssSrc.includes('html[data-nb-fx-idle="1"] .nb-logo'), "styles.css must pause .nb-logo when idle");
     assert.ok(!appJs.includes("setInterval(pollHistoryDaySync, 500)"), "app.js must not poll day-sync at 500ms");
+    const mainMjs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+    assert.ok(!mainMjs.includes("setInterval(s,800)"), "main.mjs must not poll route every 800ms");
+    assert.ok(!mainMjs.includes("backdrop-filter:blur("), "main.mjs must not include backdrop-filter:blur(");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

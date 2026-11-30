@@ -1,12 +1,12 @@
 {
-  "version": "2.2.4",
-  "publishedAt": "2026-11-30T11:30:00+08:00",
+  "version": "2.2.5",
+  "publishedAt": "2026-11-30T12:30:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "全量汉化补齐：自动生成 639+ 句式大小写双语变体，补全设置页、Thinking Effort 思考深度浮框、GPT-OSS 型号徽标、侧栏会话相对时间与 @ 上下文引用菜单的标题及描述翻译",
-    "「/」与「@」弹出菜单极速响应优化：拦截主循环对 150+ 行菜单项的全量重复扫描、移除高开销 backdrop-filter 与重掩膜渲染，并启用分批异步渲染避免阻塞输入法与光标",
-    "近 1 年配额热力图 52 列 minmax(0, 1fr) 自适应等比网格修复，彻底消除最右侧日期列被遮挡裁剪问题",
-    "引力防幻觉工程护栏三档模板（Strict / Standard / Lite）新增「中文进度输出」规则，统一约束步骤清单、实时状态与命令摘要使用简体中文"
+    "GPU 零遮罩微纹理流光环：以 128×128px 预烘焙 OKLab 微纹理顶点缩放 + 实心内盖板替代 mask-composite 离屏合成，并移除不透明胶囊/浮窗的无效 backdrop-filter 与整屏模糊，大幅降低 GPU 与 WindowServer 负载",
+    "新增三档「流光节能策略」（智能动态 / 低耗常动 / 静态全彩）：统一锁相 10 FPS 步进降帧，默认智能动态在聚焦、输入、悬停与回复期间顺滑流动，静置 8 秒或切后台自动定格为 0% GPU",
+    "宿主主线程与 Sidecar 核心深度降载：侧边栏/Portal/斜杠菜单 MutationObserver 作用域精准隔离，activitySummary 改为增量防抖，遥测轮询默认 4000ms 并支持空闲自适应退避，同时关闭高耗能文本过渡实验项",
+    "本机实测收益（M3 Pro）：Antigravity Renderer CPU 由 64%–103% 降至 5%–8%，平均 GPU 耗时占比由 61% 降至 3.9%"
   ]
 }

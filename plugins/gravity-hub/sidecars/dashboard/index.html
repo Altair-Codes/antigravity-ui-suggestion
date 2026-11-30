@@ -16,7 +16,7 @@
           <div>
             <div class="nb-title-wrap">
               <h1 class="nb-title">引力中枢</h1>
-              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.4</span>
+              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.5</span>
               <span class="nb-cdp-pill" id="nb-cdp-pill">● 检测中</span>
             </div>
             <p class="nb-subtitle">Gravity Hub · Google Gemini 流光视觉、模型额度自动轮换与算力遥测驾驶舱</p>
@@ -639,6 +639,18 @@
         </div>
 
         <div id="nb-composer-fx-params" class="nb-fx-params">
+          <div class="nb-form-row">
+            <div>
+              <div class="nb-row-title">流光节能策略 <span class="nb-badge ok">推荐智能动态</span></div>
+              <div class="nb-muted">智能动态在聚焦/输入/悬停/回复时以低功耗 10 FPS 流动，静置 8s 或失焦自动定格为 0% GPU；低耗常动前台持续流动</div>
+            </div>
+            <div class="nb-seg" id="nb-fx-perf-mode-seg">
+              <button type="button" data-mode="smart" class="active">智能动态</button>
+              <button type="button" data-mode="flow">低耗常动</button>
+              <button type="button" data-mode="static">静态全彩</button>
+            </div>
+          </div>
+
           <div class="nb-form-row">
             <div>
               <div class="nb-row-title">流光旋转周期 (速度)</div>

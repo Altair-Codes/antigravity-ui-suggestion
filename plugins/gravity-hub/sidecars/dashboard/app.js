@@ -2568,6 +2568,13 @@
           b.classList.toggle("active", b.dataset.width === glowWidth);
         });
 
+        const perfMode = tv["--nb-fx-perf-mode"] === "flow" || tv["--nb-fx-perf-mode"] === "static"
+          ? tv["--nb-fx-perf-mode"]
+          : "smart";
+        document.querySelectorAll("#nb-fx-perf-mode-seg button").forEach((b) => {
+          b.classList.toggle("active", b.dataset.mode === perfMode);
+        });
+
         // 字体与自定义字体名
         populateSelect("nb-font-primary", "系统默认 (System Default)", c.typography?.primarySans || "default");
         populateSelect("nb-font-fallback", "系统默认中文 (PingFang SC)", c.typography?.fallbackSans || "default");
@@ -2911,6 +2918,20 @@
       const w = btn.dataset.width || "1.5px";
       document.querySelectorAll("#nb-glow-width-seg button").forEach((b) => b.classList.toggle("active", b === btn));
       patchConfig({ themeVars: { "--nb-glow-width": w } }, `流光边框粗细已设为 ${w}`);
+    });
+  });
+
+  document.querySelectorAll("#nb-fx-perf-mode-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.mode || "smart";
+      document.querySelectorAll("#nb-fx-perf-mode-seg button").forEach((b) => b.classList.toggle("active", b === btn));
+      const msg =
+        mode === "flow"
+          ? "流光策略已切至「低耗常动」（前台 10 FPS 持续流动）"
+          : mode === "static"
+          ? "流光策略已切至「静态全彩」（完整五色渐变，零动画占用）"
+          : "流光策略已切至「智能动态」（交互/回复时流动，静置 8s 自动定格）";
+      patchConfig({ themeVars: { "--nb-fx-perf-mode": mode } }, msg);
     });
   });
 

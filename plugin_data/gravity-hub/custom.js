@@ -147,6 +147,7 @@ try {
         "data-nb-pane-morphing",
         "data-nb-gpu-ring",
         "data-nb-fx-idle",
+        "data-nb-fx-perf-mode",
         "data-nb-agent-running",
         "data-nb-no-trail",
         "data-nb-sidebar",
@@ -169,11 +170,29 @@ try {
         rootEl.removeAttribute("data-nb-fx-popovers");
         rootEl.removeAttribute("data-nb-fx-brand");
         rootEl.removeAttribute("data-nb-fx-idle");
+        rootEl.removeAttribute("data-nb-fx-perf-mode");
         rootEl.removeAttribute("data-nb-agent-running");
       }
       if (window.__ag_sidebar_observer) {
         try { window.__ag_sidebar_observer.disconnect(); } catch {}
         window.__ag_sidebar_observer = null;
+      }
+      window.__ag_sidebar_obs_target = null;
+      if (window.__ag_portal_body_observer) {
+        try { window.__ag_portal_body_observer.disconnect(); } catch {}
+        window.__ag_portal_body_observer = null;
+      }
+      if (window.__ag_portal_sub_observers) {
+        try {
+          for (const [, subObs] of window.__ag_portal_sub_observers) {
+            try { subObs.disconnect(); } catch {}
+          }
+          window.__ag_portal_sub_observers.clear();
+        } catch {}
+      }
+      if (window.__ag_slash_portal_cleanup) {
+        try { window.__ag_slash_portal_cleanup(); } catch {}
+        window.__ag_slash_portal_cleanup = null;
       }
       if (window.__ag_sidebar_hover_fn && document.body) {
         try { document.body.removeEventListener("pointerover", window.__ag_sidebar_hover_fn); } catch {}
@@ -1294,7 +1313,9 @@ try {
     const sig = metricsEl ? (metricsEl.textContent || "").trim() : "";
 
     const finishedTurn = (wasAgentRunning && !isRunning) || (sig && lastMetricsSignature && sig !== lastMetricsSignature && !isRunning);
+    const startedTurn = !wasAgentRunning && isRunning;
     wasAgentRunning = isRunning;
+    if (startedTurn) window.__ag_fx_governor_sync?.();
     if (sig) lastMetricsSignature = sig;
 
     if (finishedTurn) {
@@ -2368,7 +2389,7 @@ try {
     window.__NB_QUOTA_UI__.refreshAutoCompactConfig = refreshAutoCompactConfig;
   }
 
-  // 4c. 三级 UI 特效开关同步、GPU 合成流光环挂载 & 左侧导航系统重构标定（纯语义属性标记，不改文本/事件，暂停主题即刻还原）
+  // 4c. 三级 UI 特效开关同步、GPU 无遮罩微纹理流光环挂载 & 左侧导航系统重构标定（纯语义属性标记，不改文本/事件，暂停主题即刻还原）
   function ensureComposerGlowRing() {
     try {
       const box = document.getElementById("antigravity.agentSidePanelInputBox");
@@ -2395,8 +2416,22 @@ try {
         shell.setAttribute("aria-hidden", "true");
         const rotor = document.createElement("span");
         rotor.className = "nb-glow-ring-rotor";
+        const cap = document.createElement("span");
+        cap.className = "nb-glow-ring-cap";
         shell.appendChild(rotor);
+        shell.appendChild(cap);
         card.appendChild(shell);
+      } else {
+        if (!shell.querySelector(":scope > .nb-glow-ring-rotor")) {
+          const rotor = document.createElement("span");
+          rotor.className = "nb-glow-ring-rotor";
+          shell.appendChild(rotor);
+        }
+        if (!shell.querySelector(":scope > .nb-glow-ring-cap")) {
+          const cap = document.createElement("span");
+          cap.className = "nb-glow-ring-cap";
+          shell.appendChild(cap);
+        }
       }
       if (card.getAttribute("data-nb-gpu-ring") !== "1") {
         card.setAttribute("data-nb-gpu-ring", "1");
@@ -2413,6 +2448,7 @@ try {
         root.removeAttribute("data-nb-fx-composer");
         root.removeAttribute("data-nb-fx-popovers");
         root.removeAttribute("data-nb-fx-brand");
+        root.removeAttribute("data-nb-fx-perf-mode");
         ensureComposerGlowRing();
         return;
       }
@@ -2423,11 +2459,18 @@ try {
       const compFx = rawComp === "off" || (!rawComp && glowPlay === "paused") ? "off" : "on";
       const popFx = st.getPropertyValue("--nb-fx-popovers").trim() === "off" ? "off" : "on";
       const brandFx = st.getPropertyValue("--nb-fx-brand").trim() === "off" ? "off" : "on";
+      const rawPerf = st.getPropertyValue("--nb-fx-perf-mode").trim();
+      const perfMode = rawPerf === "flow" || rawPerf === "static" ? rawPerf : "smart";
 
       if (root.getAttribute("data-nb-fx-sidebar") !== sbFx) root.setAttribute("data-nb-fx-sidebar", sbFx);
       if (root.getAttribute("data-nb-fx-composer") !== compFx) root.setAttribute("data-nb-fx-composer", compFx);
       if (root.getAttribute("data-nb-fx-popovers") !== popFx) root.setAttribute("data-nb-fx-popovers", popFx);
       if (root.getAttribute("data-nb-fx-brand") !== brandFx) root.setAttribute("data-nb-fx-brand", brandFx);
+      const prevPerf = root.getAttribute("data-nb-fx-perf-mode");
+      if (prevPerf !== perfMode) {
+        root.setAttribute("data-nb-fx-perf-mode", perfMode);
+        window.__ag_fx_governor_sync?.();
+      }
       ensureComposerGlowRing();
     } catch {}
   }
@@ -3142,10 +3185,17 @@ try {
       try { window.__nb_model_menu_obs_v2.disconnect(); } catch {}
       window.__nb_model_menu_obs_v2 = null;
     }
-    if (window.__ag_sidebar_observer && window.__ag_sidebar_hover_fn && window.__nb_model_trigger_click_fn) {
+    if (typeof MutationObserver !== "function" || !document.body) return;
+    const sidebarTarget = document.querySelector('[data-nb-sidebar="1"], aside') || document.body;
+    if (
+      window.__ag_sidebar_observer &&
+      window.__ag_sidebar_obs_target === sidebarTarget &&
+      window.__ag_portal_body_observer &&
+      window.__ag_sidebar_hover_fn &&
+      window.__nb_model_trigger_click_fn
+    ) {
       return;
     }
-    if (typeof MutationObserver !== "function" || !document.body) return;
     window.__ag_sidebar_obs_v1 = true;
     try {
       if (window.__ag_sidebar_observer) {
@@ -3163,8 +3213,71 @@ try {
           scheduleDecorateSidebar({ sidebar: areas.sidebar, popover: areas.popover, menu: false });
         }
       });
-      sbObs.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-current", "aria-expanded", "data-active", "data-selected", "data-state"] });
+      sbObs.observe(sidebarTarget, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["aria-current", "aria-expanded", "data-active", "data-selected", "data-state"]
+      });
       window.__ag_sidebar_observer = sbObs;
+      window.__ag_sidebar_obs_target = sidebarTarget;
+
+      // 仅观察 document.body 直接子节点的 Portal 增删，并为悬浮 Portal 节点挂局部 characterData 观察器，彻底隔离聊天流式吐字
+      const portalMap = (window.__ag_portal_sub_observers = window.__ag_portal_sub_observers || new Map());
+      const attachPortalSubObserver = (node) => {
+        if (!(node instanceof Element) || portalMap.has(node)) return;
+        const pid = node.id || "";
+        if (pid === "root" || pid === "app" || pid.startsWith("ag-") || pid.startsWith("nb-")) return;
+        if (node.tagName === "SCRIPT" || node.tagName === "STYLE" || node.tagName === "LINK") return;
+        if (node.matches?.("[data-mention-menu]") || node.querySelector?.("[data-mention-menu]")) return;
+        const subObs = new MutationObserver(() => {
+          if (!isSuiteActive() || document.hidden) return;
+          scheduleDecorateSidebar({ sidebar: false, popover: true, menu: true });
+        });
+        subObs.observe(node, { childList: true, subtree: true, characterData: true });
+        portalMap.set(node, subObs);
+      };
+      if (window.__ag_portal_body_observer) {
+        try { window.__ag_portal_body_observer.disconnect(); } catch {}
+        window.__ag_portal_body_observer = null;
+      }
+      for (const ch of Array.from(document.body.children)) attachPortalSubObserver(ch);
+      const bodyPortalObs = new MutationObserver((mutations) => {
+        if (!isSuiteActive() || document.hidden) return;
+        let hasNewPortal = false;
+        let hasMenu = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const m = mutations[i];
+          if (m.addedNodes) {
+            for (let j = 0; j < m.addedNodes.length; j++) {
+              const n = m.addedNodes[j];
+              if (!(n instanceof Element)) continue;
+              const nid = n.id || "";
+              if (nid === "root" || nid === "app" || nid.startsWith("ag-") || nid.startsWith("nb-")) continue;
+              if (n.matches?.("[data-mention-menu]") || n.querySelector?.("[data-mention-menu]")) continue;
+              attachPortalSubObserver(n);
+              hasNewPortal = true;
+              if (n.matches?.('[role="menu"], [data-radix-menu-content], [data-radix-popper-content-wrapper]') || n.querySelector?.('[role="menu"], [data-radix-menu-content]')) {
+                hasMenu = true;
+              }
+            }
+          }
+          if (m.removedNodes) {
+            for (let j = 0; j < m.removedNodes.length; j++) {
+              const n = m.removedNodes[j];
+              const sub = portalMap.get(n);
+              if (sub) {
+                try { sub.disconnect(); } catch {}
+                portalMap.delete(n);
+              }
+            }
+          }
+        }
+        if (hasMenu) window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
+        if (hasNewPortal) scheduleDecorateSidebar({ sidebar: false, popover: true, menu: false });
+      });
+      bodyPortalObs.observe(document.body, { childList: true, subtree: false });
+      window.__ag_portal_body_observer = bodyPortalObs;
 
       if (window.__ag_sidebar_hover_fn) {
         try { document.body.removeEventListener("pointerover", window.__ag_sidebar_hover_fn); } catch {}
@@ -3225,9 +3338,16 @@ try {
       try { window.__ag_fx_governor_cleanup(); } catch {}
       window.__ag_fx_governor_cleanup = null;
     }
-    const IDLE_MS = 15000;
+    const BURST_MS = 8000;
+    const INTERACT_SEL =
+      '#antigravity\\.agentSidePanelInputBox, [role="menu"], [data-mention-menu], #nb-live-quota-popover, #ag-live-metrics-tooltip, #ag-suite-cli-btn, #ag-suite-aura-btn, #ag-suite-vault-btn, #ag-suite-explorer-btn, #ag-suite-update-btn';
     let idleTimer = 0;
-    let lastMoveBump = 0;
+    let lastHoverBurstAt = 0;
+
+    const getPerfMode = () => {
+      const m = document.documentElement?.getAttribute("data-nb-fx-perf-mode") || "smart";
+      return m === "flow" || m === "static" ? m : "smart";
+    };
 
     const setIdle = (idle) => {
       const root = document.documentElement;
@@ -3245,66 +3365,93 @@ try {
       }
     };
 
-    const scheduleIdleCheck = (delayMs = IDLE_MS) => {
+    const isWindowInactive = () =>
+      document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
+
+    const scheduleIdleCheck = (delayMs = BURST_MS) => {
       clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
+        const mode = getPerfMode();
+        if (mode === "static" || isWindowInactive()) {
           setIdle(true);
           return;
         }
+        if (mode === "flow") {
+          setIdle(false);
+          return;
+        }
         if (wasAgentRunning) {
-          scheduleIdleCheck(10000);
+          scheduleIdleCheck(6000);
           return;
         }
         setIdle(true);
       }, delayMs);
     };
 
-    const onActive = () => {
-      if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
+    const wakeBurst = (delayMs = BURST_MS) => {
+      const mode = getPerfMode();
+      if (mode === "static" || isWindowInactive()) {
+        clearTimeout(idleTimer);
         setIdle(true);
         return;
       }
       setIdle(false);
-      scheduleIdleCheck(IDLE_MS);
+      if (mode === "flow") {
+        clearTimeout(idleTimer);
+        return;
+      }
+      scheduleIdleCheck(delayMs);
     };
 
-    const onPointerMove = () => {
+    const onScopedInteract = (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || !target.closest?.(INTERACT_SEL)) return;
+      wakeBurst(BURST_MS);
+    };
+
+    const onComposerHover = (e) => {
+      if (getPerfMode() !== "smart") return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || !target.closest?.(INTERACT_SEL)) return;
       const now = Date.now();
-      if (now - lastMoveBump < 1000) return;
-      lastMoveBump = now;
-      onActive();
+      if (now - lastHoverBurstAt < 1500) return;
+      lastHoverBurstAt = now;
+      wakeBurst(BURST_MS);
     };
 
     const onVisibilityOrFocus = () => {
-      const inactive = document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus());
-      if (inactive) {
+      const mode = getPerfMode();
+      if (mode === "static" || isWindowInactive()) {
         clearTimeout(idleTimer);
         setIdle(true);
-      } else {
-        onActive();
+        return;
       }
+      wakeBurst(BURST_MS);
     };
 
-    window.addEventListener("pointerdown", onActive, { passive: true });
-    window.addEventListener("keydown", onActive, { passive: true });
-    window.addEventListener("wheel", onActive, { passive: true });
-    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    document.addEventListener("focusin", onScopedInteract, true);
+    document.addEventListener("keydown", onScopedInteract, true);
+    document.addEventListener("input", onScopedInteract, true);
+    document.addEventListener("pointerdown", onScopedInteract, true);
+    document.addEventListener("pointerover", onComposerHover, { passive: true });
     window.addEventListener("focus", onVisibilityOrFocus, { passive: true });
     window.addEventListener("blur", onVisibilityOrFocus, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityOrFocus);
 
+    window.__ag_fx_governor_sync = onVisibilityOrFocus;
     onVisibilityOrFocus();
 
     window.__ag_fx_governor_cleanup = () => {
       clearTimeout(idleTimer);
-      window.removeEventListener("pointerdown", onActive);
-      window.removeEventListener("keydown", onActive);
-      window.removeEventListener("wheel", onActive);
-      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("focusin", onScopedInteract, true);
+      document.removeEventListener("keydown", onScopedInteract, true);
+      document.removeEventListener("input", onScopedInteract, true);
+      document.removeEventListener("pointerdown", onScopedInteract, true);
+      document.removeEventListener("pointerover", onComposerHover);
       window.removeEventListener("focus", onVisibilityOrFocus);
       window.removeEventListener("blur", onVisibilityOrFocus);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.__ag_fx_governor_sync = null;
     };
   }
 
@@ -4375,21 +4522,65 @@ try {
     try { window.__ag_slash_skill_i18n_observer.disconnect(); } catch {}
     window.__ag_slash_skill_i18n_observer = null;
   }
+  if (window.__ag_slash_portal_cleanup) {
+    try { window.__ag_slash_portal_cleanup(); } catch {}
+    window.__ag_slash_portal_cleanup = null;
+  }
   if (window.__AG_LAST_PATCH_CTX__?.config?.enabled === false) {
     clearSlashMenuDom();
     return;
   }
   const slashTargetSel = '[data-mention-menu], [data-testid="menu-option-label"], [data-testid="menu-option-description"], [data-testid="hover-card-title"], [data-testid="hover-card-description"]';
+  const activeInnerObs = new Map();
+  const bindSlashInnerObserver = (node) => {
+    if (!(node instanceof Element) || activeInnerObs.has(node)) return;
+    const subObs = new MutationObserver(() => {
+      if (isChineseModeActive()) scheduleDecorate(true);
+    });
+    subObs.observe(node, { childList: true, subtree: true, characterData: true });
+    activeInnerObs.set(node, subObs);
+  };
+  const syncActiveSlashObservers = () => {
+    if (!isChineseModeActive()) {
+      for (const [, subObs] of activeInnerObs) {
+        try { subObs.disconnect(); } catch {}
+      }
+      activeInnerObs.clear();
+      return;
+    }
+    const menus = document.querySelectorAll("[data-mention-menu]");
+    const liveRoots = new Set();
+    for (let i = 0; i < menus.length; i++) {
+      const m = menus[i];
+      const portalRoot = m.closest("body > div") || m.parentElement || m;
+      if (portalRoot && portalRoot.id !== "root" && portalRoot.id !== "app") {
+        liveRoots.add(portalRoot);
+        bindSlashInnerObserver(portalRoot);
+      } else {
+        liveRoots.add(m);
+        bindSlashInnerObserver(m);
+      }
+    }
+    const hoverCards = document.querySelectorAll('[data-testid="hover-card-title"]');
+    for (let i = 0; i < hoverCards.length; i++) {
+      const cardRoot = hoverCards[i].closest("body > div") || hoverCards[i].parentElement;
+      if (cardRoot && cardRoot.id !== "root" && cardRoot.id !== "app") {
+        liveRoots.add(cardRoot);
+        bindSlashInnerObserver(cardRoot);
+      }
+    }
+    for (const [el, subObs] of activeInnerObs) {
+      if (!el.isConnected || !liveRoots.has(el)) {
+        try { subObs.disconnect(); } catch {}
+        activeInnerObs.delete(el);
+      }
+    }
+  };
   const obs = new MutationObserver((mutations) => {
     if (!isChineseModeActive()) return;
     let relevant = false;
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
-      const t = m.target instanceof Element ? m.target : m.target?.parentElement;
-      if (t && t.closest?.(slashTargetSel)) {
-        relevant = true;
-        break;
-      }
       if (m.addedNodes && m.addedNodes.length > 0) {
         for (let j = 0; j < m.addedNodes.length; j++) {
           const n = m.addedNodes[j];
@@ -4400,19 +4591,44 @@ try {
         }
         if (relevant) break;
       }
+      if (m.removedNodes && m.removedNodes.length > 0 && activeInnerObs.size > 0) {
+        syncActiveSlashObservers();
+      }
     }
     if (relevant) {
+      syncActiveSlashObservers();
       scheduleDecorate(true);
     }
   });
+  const onSlashTriggerKey = (e) => {
+    if (e.key === "/" || e.key === "@" || e.key === "Escape") {
+      setTimeout(() => {
+        syncActiveSlashObservers();
+        if (document.querySelector("[data-mention-menu]")) scheduleDecorate(true);
+      }, 30);
+    }
+  };
+  const startSlashObservers = () => {
+    if (!document.body) return;
+    obs.observe(document.body, { childList: true, subtree: false });
+    syncActiveSlashObservers();
+    document.addEventListener("keydown", onSlashTriggerKey, true);
+  };
   if (document.body) {
-    obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    startSlashObservers();
   } else {
     window.addEventListener("DOMContentLoaded", () => {
       decorateSlashMenuDom();
-      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+      startSlashObservers();
     });
   }
   window.__ag_slash_skill_i18n_observer = obs;
+  window.__ag_slash_portal_cleanup = () => {
+    document.removeEventListener("keydown", onSlashTriggerKey, true);
+    for (const [, subObs] of activeInnerObs) {
+      try { subObs.disconnect(); } catch {}
+    }
+    activeInnerObs.clear();
+  };
 })();
 
