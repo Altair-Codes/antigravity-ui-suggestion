@@ -1,11 +1,11 @@
 {
-  "version": "2.2.6",
-  "publishedAt": "2026-11-30T15:35:00+08:00",
+  "version": "2.2.7",
+  "publishedAt": "2026-11-30T16:30:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "Windows 多账号金库与自动入库支持：新增 win-keyring.mjs 通过 Win32 CredReadW/CredWriteW/CredEnumerateW 原生读写 Windows 凭据管理器（支持 UTF-8 / UTF-16LE 自动识别与回写），并在登录/切号及配额上报时自动捕获保存账号",
-    "Windows 极速热更新与原子版本落盘：install-win.ps1 新增 -UpdateOnly 热更新快路径（跳过耗时的快捷方式/CLI 拉取/试启动）并将 suite-version.json 写入后移至核心扩展与 sidecar.json 校验完成之后，避免半途超时造成“假已最新”",
-    "热更新弹窗与横幅进度可视化升级：新增实时秒表进度条（.ag-ut-status）、连接瞬断自动复查本地版本及精确错误展示，并统一附带「如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新」降级引导"
+    "补全文件夹/工作区/项目「...」三点菜单全部漏翻词条：新增 Copy Workspace Name、Copy Project Name、Delete Workspace、Archive/Unarchive/Rename/Remove Workspace & Project 等 29 条工作区与项目操作映射",
+    "Windows 平台全量汉化齐平：显式补充 Reveal/Open in File Explorer、Move to Recycle Bin、Cancel (Ctrl+D)、Keep In System Tray、Exit Antigravity 与 Windows Terminal/PowerShell 词条",
+    "运行时跨平台双生自动扩展：expandCaseInsensitiveI18nDict 自动将全部 Project/项目、Cmd+、Finder、Menu Bar、System Preferences、Quit 词条衍生为 Workspace/工作区、Ctrl+、File Explorer/Explorer、System Tray、System Settings 与 Exit 变体及句首大小写双语映射"
   ]
 }

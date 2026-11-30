@@ -229,6 +229,46 @@ try {
       function expandCaseInsensitiveI18nDict(dict) {
         if (!dict || typeof dict !== "object" || dict.__nbCaseExpanded) return;
         dict.__nbCaseExpanded = true;
+
+        const putIfMissing = (key, val) => {
+          if (key && typeof val === "string" && val && typeof dict[key] !== "string") {
+            dict[key] = val;
+          }
+        };
+
+        // 1. Project <-> Workspace 与 macOS -> Windows 跨平台双生词条自动补全
+        for (const [k, v] of Object.entries(dict)) {
+          if (typeof v !== "string" || !k || !v) continue;
+          if (!/Project 4K|Google Workspace/i.test(k)) {
+            if (/\bproject(s)?\b/i.test(k) && v.includes("项目")) {
+              const wKey = k.replace(/\bProject(s)?\b/g, "Workspace$1").replace(/\bproject(s)?\b/g, "workspace$1");
+              const wVal = v.replace(/项目/g, "工作区");
+              putIfMissing(wKey, wVal);
+            } else if (/\bworkspace(s)?\b/i.test(k) && v.includes("工作区")) {
+              const pKey = k.replace(/\bWorkspace(s)?\b/g, "Project$1").replace(/\bworkspace(s)?\b/g, "project$1");
+              const pVal = v.replace(/工作区/g, "项目");
+              putIfMissing(pKey, pVal);
+            }
+          }
+          if (/\bCmd\+/i.test(k)) {
+            putIfMissing(k.replace(/\bCmd\+/g, "Ctrl+").replace(/\bcmd\+/g, "ctrl+"), v.replace(/\bCmd\+/g, "Ctrl+"));
+          }
+          if (/\bFinder\b/.test(k) && v.includes("访达")) {
+            putIfMissing(k.replace(/\bFinder\b/g, "File Explorer"), v.replace(/访达/g, "文件资源管理器"));
+            putIfMissing(k.replace(/\bFinder\b/g, "Explorer"), v.replace(/访达/g, "文件资源管理器"));
+          }
+          if (/\bMenu\s+Bar\b/i.test(k) && v.includes("菜单栏")) {
+            putIfMissing(k.replace(/\bMenu Bar\b/g, "System Tray").replace(/\bmenu bar\b/gi, "system tray"), v.replace(/系统菜单栏|菜单栏/g, "系统托盘"));
+          }
+          if (/\bSystem Preferences\b/i.test(k)) {
+            putIfMissing(k.replace(/\bSystem Preferences\b/g, "System Settings").replace(/\bsystem preferences\b/gi, "system settings"), v);
+          }
+          if (/\bQuit\b/.test(k)) {
+            putIfMissing(k.replace(/\bQuit\b/g, "Exit"), v);
+          }
+        }
+
+        // 2. 句首大小写 (Title Case -> Sentence Case) 自动双写，包含刚生成的双生/跨平台词条
         const entries = Object.entries(dict);
         for (let i = 0; i < entries.length; i++) {
           const [k, v] = entries[i];

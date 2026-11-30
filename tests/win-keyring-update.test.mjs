@@ -161,3 +161,26 @@ test("Windows hot-update script, Sidecar wiring, and UI progress feedback stay i
   assert.equal(cJs, fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8"));
   assert.equal(cCss, fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8"));
 });
+
+test("Windows & folder three-dot menu i18n dictionary and cross-platform expansion stay in sync", () => {
+  const i18nPath = path.resolve("plugin_data/gravity-hub/i18n.override.json");
+  const mirrorPath = path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json");
+  const i18nRaw = fs.readFileSync(i18nPath, "utf8");
+  assert.equal(i18nRaw, fs.readFileSync(mirrorPath, "utf8"), "i18n.override.json must mirror to user/");
+  const dict = JSON.parse(i18nRaw);
+  for (const key of [
+    "Copy Workspace Name",
+    "Copy Project Name",
+    "Delete Workspace",
+    "Delete Project",
+    "Reveal in File Explorer",
+    "Open in File Explorer",
+    "Cancel (Ctrl+D)",
+    "Keep In System Tray",
+    "Exit Antigravity"
+  ]) {
+    assert.ok(typeof dict[key] === "string" && dict[key].length > 0, `i18n.override.json missing ${key}`);
+  }
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.ok(cJs.includes("Workspace$1") && cJs.includes("File Explorer") && cJs.includes("System Tray"));
+});
