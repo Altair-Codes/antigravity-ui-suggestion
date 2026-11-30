@@ -1,7 +1,11 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+  [switch]$UpdateOnly
+)
+
+$ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.5 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.6 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
@@ -62,12 +66,6 @@ foreach ($f in @("config.json", "custom.css", "custom.js", "i18n.override.json")
   Copy-Item -Force $srcFile (Join-Path $GravitySidecarDataDst $f)
   Copy-Item -Force $srcFile (Join-Path $GravityUserSeedDst $f)
 }
-$VerFile = Join-Path $Here "version.json"
-if (Test-Path $VerFile) {
-  Copy-Item -Force $VerFile (Join-Path $GravityDataDst "suite-version.json")
-  Copy-Item -Force $VerFile (Join-Path $GravitySidecarDataDst "suite-version.json")
-  Copy-Item -Force $VerFile (Join-Path $GravityUserSeedDst "suite-version.json")
-}
 
 # 3. 使用 Node.js 原生 UTF-8 无 BOM 校验并确保 3 个扩展的 sidecar.json command 为 node
 $targets = @(
@@ -75,6 +73,8 @@ $targets = @(
   (Join-Path $PluginsDst "gravity-explorer\sidecars\panel\sidecar.json"),
   (Join-Path $PluginsDst "gravity-vault\sidecars\dock\sidecar.json")
 )
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
 @'
 const fs = require("node:fs");
 for (const p of process.argv.slice(2)) {
@@ -82,14 +82,33 @@ for (const p of process.argv.slice(2)) {
   data.command = "node";
   fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n", "utf8");
 }
-'@ | node - @targets
+'@ | & $nodeCmd.Source - @targets
+$ErrorActionPreference = $prevEap
 Write-Host "  • 已完成 3 个纯 Node.js 扩展的 Windows 启动配置校验"
 
+# 在所有扩展与静态资源均同步校验完成后，再写入 suite-version.json 防止半途失败造成“假已最新”
+$VerFile = Join-Path $Here "version.json"
+if (Test-Path $VerFile) {
+  Copy-Item -Force $VerFile (Join-Path $GravityDataDst "suite-version.json")
+  Copy-Item -Force $VerFile (Join-Path $GravitySidecarDataDst "suite-version.json")
+  Copy-Item -Force $VerFile (Join-Path $GravityUserSeedDst "suite-version.json")
+}
+
+if ($UpdateOnly) {
+  Write-Host "  • 热更新同步完成（已跳过首次安装耗时的快捷方式/CLI/试启动步骤）" -ForegroundColor Gray
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.6) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  exit 0
+}
+
 # 4. 为 app.asar 开启 CDP 调试端口（容错：若安装在 Program Files 无写权限则不阻塞快捷方式注入）
+$prevEap = $ErrorActionPreference
 try {
-  node (Join-Path $Here "enable-cdp.mjs")
+  $ErrorActionPreference = "Continue"
+  & $nodeCmd.Source (Join-Path $Here "enable-cdp.mjs")
 } catch {
   Write-Host "  ⚠️ [CDP] enable-cdp.mjs 执行出现异常（将由快捷方式 --remote-debugging-port=0 兜底）：$($_.Exception.Message)" -ForegroundColor Yellow
+} finally {
+  $ErrorActionPreference = $prevEap
 }
 
 # 5. 同时为桌面与开始菜单的 Antigravity 快捷方式加上 --remote-debugging-port=0
@@ -112,10 +131,13 @@ try {
   }
 } catch {}
 
-# 6. 如未安装官方 Antigravity CLI (agy)，自动安装
+# 6. 如未安装官方 Antigravity CLI (agy)，自动安装（设置 12 秒超时防止网络受限卡死）
 if (-not (Get-Command "agy" -ErrorAction SilentlyContinue)) {
   Write-Host "  • 正在安装官方 Antigravity CLI (agy)..."
-  try { irm https://antigravity.google/cli/install.ps1 | iex } catch {}
+  try {
+    $agyInstaller = Invoke-RestMethod -Uri "https://antigravity.google/cli/install.ps1" -TimeoutSec 12
+    if ($agyInstaller) { Invoke-Expression $agyInstaller }
+  } catch {}
 }
 
 # 7. 安装后 Windows 环境自检（sidecar_sdk、三扩展试启动、系统代理回环绕过检测）
@@ -183,4 +205,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.5) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.6) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green

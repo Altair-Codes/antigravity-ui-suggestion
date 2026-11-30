@@ -2,7 +2,7 @@
 set -e
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.5 · 纯 Node.js 全中文三扩展)..."
+echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.6 · 纯 Node.js 全中文三扩展)..."
 
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ] && [ -d "$HOME/.nvm/versions/node" ]; then
@@ -135,9 +135,9 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.5</string>
+  <string>2.2.6</string>
   <key>CFBundleVersion</key>
-  <string>9</string>
+  <string>10</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -229,10 +229,10 @@ echo "  • 已创建引力无侵入启动器：$LAUNCHER（不改动 Antigravit
 # 5. 如未安装官方 Antigravity CLI (agy)，自动安装并配置 PATH
 if ! command -v agy >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/agy" ]; then
   echo "  • 正在安装官方 Antigravity CLI (agy)..."
-  curl -fsSL https://antigravity.google/cli/install.sh | bash || true
+  curl -fsSL --max-time 12 https://antigravity.google/cli/install.sh | bash || true
 fi
 if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; then
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.5) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.6) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"

@@ -1623,6 +1623,15 @@ try {
   }
 
   // 3. GitHub 扩展套件新版本非侵入式提醒气泡
+  function clearTopUpdateBadge() {
+    const updBtn = document.getElementById("ag-suite-update-btn");
+    if (updBtn) {
+      updBtn.classList.remove("has-update");
+      const lbl = updBtn.querySelector(".ag-upd-label");
+      if (lbl) lbl.textContent = "更新";
+    }
+  }
+
   function renderUpdateToast(info) {
     if (!info || !info.shouldNotify) return;
     if (document.getElementById("ag-suite-update-toast")) return;
@@ -1636,15 +1645,45 @@ try {
       </div>
       <div class="ag-ut-sub">当前版本 v${info.currentVersion} → 最新版本 v${info.latestVersion}</div>
       ${items ? `<ul class="ag-ut-list">${items}</ul>` : ""}
+      <div class="ag-ut-status" role="status" aria-live="polite" style="display:none"></div>
       <div class="ag-ut-actions">
         <button class="ag-ut-btn primary" type="button" data-act="update">立即一键更新</button>
         <button class="ag-ut-btn ghost" type="button" data-act="dismiss">忽略此版本</button>
       </div>
+      <div class="ag-ut-hint">如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新。</div>
     `;
     document.body.appendChild(card);
 
-    card.querySelector(".ag-ut-close")?.addEventListener("click", () => card.remove());
-    card.querySelector('[data-act="dismiss"]')?.addEventListener("click", async () => {
+    const statusEl = card.querySelector(".ag-ut-status");
+    const updateBtn = card.querySelector('[data-act="update"]');
+    const dismissBtn = card.querySelector('[data-act="dismiss"]');
+    let elapsedTimer = null;
+
+    const stopElapsedTimer = () => {
+      if (elapsedTimer) {
+        clearInterval(elapsedTimer);
+        elapsedTimer = null;
+      }
+    };
+    const setStatus = (text, state = "") => {
+      if (!statusEl) return;
+      statusEl.textContent = text || "";
+      statusEl.dataset.state = state;
+      statusEl.style.display = text ? "flex" : "none";
+    };
+    const completeUpdateSuccess = (ver) => {
+      stopElapsedTimer();
+      clearTopUpdateBadge();
+      card.remove();
+      showMiniNotice(`已同步更新至 v${ver || info.latestVersion}，样式已热生效（插件代码更新重启生效）`, false);
+    };
+
+    card.querySelector(".ag-ut-close")?.addEventListener("click", () => {
+      stopElapsedTimer();
+      card.remove();
+    });
+    dismissBtn?.addEventListener("click", async () => {
+      stopElapsedTimer();
       card.remove();
       try {
         await bridgeFetch("/api/suite-update/action", {
@@ -1654,10 +1693,20 @@ try {
         });
       } catch {}
     });
-    card.querySelector('[data-act="update"]')?.addEventListener("click", async (e) => {
+    updateBtn?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
+      if (dismissBtn) dismissBtn.disabled = true;
       btn.textContent = "正在同步更新...";
+      const startedAt = Date.now();
+      setStatus("正在从 GitHub 拉取并同步安装（已用时 0s）...", "loading");
+      stopElapsedTimer();
+      elapsedTimer = setInterval(() => {
+        const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+        setStatus(`正在从 GitHub 拉取并同步安装（已用时 ${sec}s）...`, "loading");
+      }, 1000);
+
+      let errMsg = "";
       try {
         const r = await bridgeFetch("/api/suite-update/action", {
           method: "POST",
@@ -1665,18 +1714,33 @@ try {
           body: JSON.stringify({ action: "update" })
         });
         const j = await r.json();
-        if (j.ok) {
-          card.remove();
-          showMiniNotice(`已同步更新至 v${j.updatedTo}，样式已热生效（插件代码更新重启生效）`, false);
-        } else {
-          btn.disabled = false;
-          btn.textContent = "重试一键更新";
-          showMiniNotice("更新失败：" + (j.error || "请检查网络"), true);
+        if (j && j.ok) {
+          completeUpdateSuccess(j.updatedTo);
+          return;
         }
-      } catch {
-        btn.disabled = false;
-        btn.textContent = "重试一键更新";
+        errMsg = (j && j.error) || "同步脚本返回失败";
+      } catch (err) {
+        // reloadAll() 期间可能导致当前 fetch 连接瞬断，延迟复查一次真实本地版本
+        await new Promise((res) => setTimeout(res, 500));
+        try {
+          const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
+          if (chk.ok) {
+            const fresh = await chk.json();
+            if (fresh && fresh.ok && !fresh.hasUpdate) {
+              completeUpdateSuccess(fresh.currentVersion);
+              return;
+            }
+          }
+        } catch {}
+        errMsg = (err && err.message) || "网络连接中断或 Sidecar 超时，请检查网络或代理状态";
       }
+
+      stopElapsedTimer();
+      btn.disabled = false;
+      if (dismissBtn) dismissBtn.disabled = false;
+      btn.textContent = "重试一键更新";
+      setStatus(`更新未完成：${errMsg}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`, "error");
+      showMiniNotice(`更新失败：${errMsg}；如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新`, true);
     });
   }
 

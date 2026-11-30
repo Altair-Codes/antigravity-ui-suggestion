@@ -3176,7 +3176,7 @@
     if (verPill) verPill.textContent = `v${info.currentVersion}`;
     if (sysDesc) {
       sysDesc.textContent = info.hasUpdate
-        ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），可一键同步更新`
+        ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），可一键同步更新（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`
         : `当前已是最新版本 v${info.currentVersion} · Altair-Codes/antigravity-ui-suggestion`;
     }
     if (sysUpdBtn) {
@@ -3215,9 +3215,15 @@
   }
 
   async function performOneClickUpdate(btn) {
+    const startedAt = Date.now();
+    let timerId = null;
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "正在同步更新...";
+      btn.textContent = "同步更新中 (0s)...";
+      timerId = setInterval(() => {
+        const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+        btn.textContent = `同步更新中 (${sec}s)...`;
+      }, 1000);
     }
     try {
       const r = await apiFetch("/api/suite-update/action", {
@@ -3231,9 +3237,21 @@
         const fresh = await (await apiFetch("/api/suite-update", { method: "GET" })).json();
         applyUpdateState(fresh);
       } else {
-        showToast(`更新失败：${j.error || ""}`);
+        showToast(`更新失败：${j.error || ""}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
       }
+    } catch (err) {
+      await new Promise((res) => setTimeout(res, 500));
+      try {
+        const fresh = await (await apiFetch("/api/suite-update", { method: "GET" })).json();
+        applyUpdateState(fresh);
+        if (fresh && fresh.ok && !fresh.hasUpdate) {
+          showToast(`已同步至 v${fresh.currentVersion}，样式已实时热生效`);
+          return;
+        }
+      } catch {}
+      showToast(`更新失败：${(err && err.message) || "连接中断或超时"}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
     } finally {
+      if (timerId) clearInterval(timerId);
       if (btn) {
         btn.disabled = false;
         btn.textContent = "立即一键更新";

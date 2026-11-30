@@ -562,6 +562,11 @@ export function initSuiteExtensions({
       accountEpoch: nextEpoch
     };
     writeJsonSafe(historyPrefsFile, next);
+    if (accountVault && typeof accountVault.saveCurrentAccount === "function") {
+      setTimeout(() => {
+        try { accountVault.saveCurrentAccount(); } catch {}
+      }, 1200).unref?.();
+    }
     return { ok: true, ...next };
   }
 
@@ -1406,7 +1411,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.5", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.6", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -1477,7 +1482,7 @@ export function initSuiteExtensions({
 
     try {
       await new Promise((resolve, reject) => {
-        execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: gitEnv, timeout: 45000, windowsHide: true }, (err, stdout, stderr) => {
+        execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: gitEnv, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
           if (err) reject(new Error(stderr || err.message));
           else resolve(stdout);
         });
@@ -1485,11 +1490,11 @@ export function initSuiteExtensions({
 
       const cmd = process.platform === "win32" ? "powershell.exe" : "bash";
       const args = process.platform === "win32"
-        ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1")]
+        ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1"), "-UpdateOnly"]
         : [path.join(tmpDir, "install-mac.sh")];
 
       const output = await new Promise((resolve, reject) => {
-        execFile(cmd, args, { cwd: tmpDir, env: gitEnv, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
+        execFile(cmd, args, { cwd: tmpDir, env: gitEnv, timeout: 90000, windowsHide: true }, (err, stdout, stderr) => {
           if (err) reject(new Error((stderr || stdout || err.message).slice(-600)));
           else resolve(stdout || "");
         });

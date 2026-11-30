@@ -1,12 +1,11 @@
 {
-  "version": "2.2.5",
-  "publishedAt": "2026-11-30T12:30:00+08:00",
+  "version": "2.2.6",
+  "publishedAt": "2026-11-30T15:35:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "GPU 零遮罩微纹理流光环：以 128×128px 预烘焙 OKLab 微纹理顶点缩放 + 实心内盖板替代 mask-composite 离屏合成，并移除不透明胶囊/浮窗的无效 backdrop-filter 与整屏模糊，大幅降低 GPU 与 WindowServer 负载",
-    "新增三档「流光节能策略」（智能动态 / 低耗常动 / 静态全彩）：统一锁相 10 FPS 步进降帧，默认智能动态在聚焦、输入、悬停与回复期间顺滑流动，静置 8 秒或切后台自动定格为 0% GPU",
-    "宿主主线程与 Sidecar 核心深度降载：侧边栏/Portal/斜杠菜单 MutationObserver 作用域精准隔离，activitySummary 改为增量防抖，遥测轮询默认 4000ms 并支持空闲自适应退避，同时关闭高耗能文本过渡实验项",
-    "本机实测收益（M3 Pro）：Antigravity Renderer CPU 由 64%–103% 降至 5%–8%，平均 GPU 耗时占比由 61% 降至 3.9%"
+    "Windows 多账号金库与自动入库支持：新增 win-keyring.mjs 通过 Win32 CredReadW/CredWriteW/CredEnumerateW 原生读写 Windows 凭据管理器（支持 UTF-8 / UTF-16LE 自动识别与回写），并在登录/切号及配额上报时自动捕获保存账号",
+    "Windows 极速热更新与原子版本落盘：install-win.ps1 新增 -UpdateOnly 热更新快路径（跳过耗时的快捷方式/CLI 拉取/试启动）并将 suite-version.json 写入后移至核心扩展与 sidecar.json 校验完成之后，避免半途超时造成“假已最新”",
+    "热更新弹窗与横幅进度可视化升级：新增实时秒表进度条（.ag-ut-status）、连接瞬断自动复查本地版本及精确错误展示，并统一附带「如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新」降级引导"
   ]
 }
