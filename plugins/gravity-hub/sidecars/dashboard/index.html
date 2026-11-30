@@ -16,7 +16,7 @@
           <div>
             <div class="nb-title-wrap">
               <h1 class="nb-title">引力中枢</h1>
-              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.3</span>
+              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.4</span>
               <span class="nb-cdp-pill" id="nb-cdp-pill">● 检测中</span>
             </div>
             <p class="nb-subtitle">Gravity Hub · Google Gemini 流光视觉、模型额度自动轮换与算力遥测驾驶舱</p>
@@ -812,13 +812,13 @@
         <div class="nb-form-row">
           <div>
             <div class="nb-row-title">AI 工程纪律护栏强度 <button type="button" class="nb-help-q" aria-label="护栏强度说明" data-tooltip-html="<b>4 档工程纪律护栏</b><div class='nb-tip-sub'>• 极简 (Lite)：仅保留核心防幻觉与省流检索纪律，常驻 Token 最少<br>• 标准 / 严格：融入「大文件先定位行号再切片读、截断长日志、不重读未变文件」节俭纪律<br>• 全部为纯静态规则，绝不破坏 Prompt Prefix Cache</div>">?</button></div>
-            <div class="nb-muted" id="nb-guardrail-desc">未读禁猜・最小改动・问答分离・节俭检索・诚实实测验证</div>
+            <div class="nb-muted" id="nb-guardrail-desc">未读禁猜・最小改动・问答分离・节俭检索・诚实实测・中文进度</div>
           </div>
           <div class="nb-seg" id="nb-guardrail-seg">
             <button type="button" data-tier="off">关闭</button>
             <button type="button" data-tier="lite">极简 (省Token)</button>
-            <button type="button" data-tier="standard">标准 (3项)</button>
-            <button type="button" data-tier="strict" class="active">严格 (5项推荐)</button>
+            <button type="button" data-tier="standard">标准 (4项)</button>
+            <button type="button" data-tier="strict" class="active">严格 (6项推荐)</button>
           </div>
         </div>
 
@@ -828,6 +828,7 @@
           <div class="nb-pillar"><b>3. 区分问答排查与执行</b><span>只读排查不改文件；明确修改指令端到端闭环验证</span></div>
           <div class="nb-pillar"><b>4. 原生工具唯一锚点</b><span>并行读串行改，edit_file 必须包含 3-5 行唯一上下文</span></div>
           <div class="nb-pillar"><b>5. 诚实实测验证直出结论</b><span>运行最窄范围构建/语法检查，严禁伪造输出日志</span></div>
+          <div class="nb-pillar"><b>6. 全中文进度输出</b><span>步骤清单、实时状态与命令摘要一律用简体中文</span></div>
         </div>
       </section>
 

@@ -3007,9 +3007,9 @@
         if (badge) {
           badge.textContent =
             grRes.tier === "strict"
-              ? "严格 5 项护栏"
+              ? "严格 6 项护栏"
               : grRes.tier === "standard"
-              ? "标准 3 项护栏"
+              ? "标准 4 项护栏"
               : grRes.tier === "lite"
               ? "极简省流护栏"
               : "已关闭";
@@ -3017,9 +3017,9 @@
         if (desc) {
           const tierName =
             grRes.tier === "strict"
-              ? "严格 5 项节俭护栏"
+              ? "严格 6 项节俭护栏"
               : grRes.tier === "standard"
-              ? "标准 3 项节俭护栏"
+              ? "标准 4 项节俭护栏"
               : "极简省 Token 护栏";
           desc.textContent = grRes.enabled
             ? `已写入生效（${tierName} · ${grRes.bytes} 字节 · 静态零缓存破坏）`
@@ -3082,9 +3082,9 @@
       if (j.ok) {
         const label =
           tier === "strict"
-            ? "严格 5 项护栏"
+            ? "严格 6 项护栏"
             : tier === "standard"
-            ? "标准 3 项护栏"
+            ? "标准 4 项护栏"
             : tier === "lite"
             ? "极简省流护栏"
             : "";
@@ -4108,6 +4108,7 @@
   });
 
   async function pollHistoryDaySync() {
+    if (document.hidden) return;
     try {
       const r = await apiFetch("/api/suite-history/day-sync", { method: "GET" });
       if (!r.ok) return;
@@ -4189,8 +4190,61 @@
     }, 150);
   }, { passive: true });
 
-  setInterval(pollHistoryDaySync, 500);
-  pollHistoryDaySync();
+  let daySyncPollTimer = 0;
+  function scheduleHistoryDaySync() {
+    clearTimeout(daySyncPollTimer);
+    if (document.hidden) return;
+    const delay = views.history?.classList.contains("active") ? 1500 : 4000;
+    daySyncPollTimer = setTimeout(async () => {
+      await pollHistoryDaySync();
+      scheduleHistoryDaySync();
+    }, delay);
+  }
+  pollHistoryDaySync().finally(scheduleHistoryDaySync);
+
+  // 轻量省电调度：面板失焦、隐藏或无操作 15s 时暂停旋转 Logo 动画
+  (function initDashboardFxIdleGovernor() {
+    let idleTimer = 0;
+    let lastMoveTs = 0;
+    const setIdle = (idle) => {
+      if (idle) document.documentElement.dataset.nbFxIdle = "1";
+      else delete document.documentElement.dataset.nbFxIdle;
+    };
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => setIdle(true), 15000);
+    };
+    const onActive = () => {
+      if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
+        setIdle(true);
+        return;
+      }
+      setIdle(false);
+      armIdle();
+    };
+    const onVis = () => {
+      if (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus())) {
+        clearTimeout(idleTimer);
+        setIdle(true);
+      } else {
+        onActive();
+        pollHistoryDaySync().finally(scheduleHistoryDaySync);
+      }
+    };
+    window.addEventListener("pointerdown", onActive, { passive: true });
+    window.addEventListener("keydown", onActive, { passive: true });
+    window.addEventListener("wheel", onActive, { passive: true });
+    window.addEventListener("pointermove", () => {
+      const now = Date.now();
+      if (now - lastMoveTs < 1000) return;
+      lastMoveTs = now;
+      onActive();
+    }, { passive: true });
+    window.addEventListener("focus", onVis, { passive: true });
+    window.addEventListener("blur", onVis, { passive: true });
+    document.addEventListener("visibilitychange", onVis);
+    onVis();
+  })();
 
   // 初始化加载与定时刷新
   (async () => {
@@ -4217,10 +4271,15 @@
   renderTpsMonitorSection();
   bindDataTooltips(document.body);
 
-  setInterval(refreshStatus, 8000);
   setInterval(() => {
+    if (!document.hidden) refreshStatus();
+  }, 8000);
+  setInterval(() => {
+    if (document.hidden) return;
     refreshQuota();
     syncAutoSwitch();
   }, 15000);
-  setInterval(refreshTelemetry, 12000);
+  setInterval(() => {
+    if (!document.hidden) refreshTelemetry();
+  }, 12000);
 })();

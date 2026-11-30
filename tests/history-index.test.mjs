@@ -426,6 +426,13 @@ test("Stage 2: Guardrail templates include lite tier, frugal discipline, and red
   assert.ok(strictBytes < 1200, `strict template should stay compact (${strictBytes}B)`);
   assert.ok(GUARDRAIL_TEMPLATES.strict.includes("节俭检索纪律"));
   assert.ok(GUARDRAIL_TEMPLATES.lite.includes("aura-guardrail-tier: lite"));
+  for (const tier of ["strict", "standard", "lite"]) {
+    assert.ok(GUARDRAIL_TEMPLATES[tier].includes("update_steps"), `${tier} missing update_steps`);
+    assert.ok(GUARDRAIL_TEMPLATES[tier].includes("update_focus"), `${tier} missing update_focus`);
+    assert.ok(GUARDRAIL_TEMPLATES[tier].includes("toolSummary"), `${tier} missing toolSummary`);
+  }
+  const repoRulesPath = path.resolve(import.meta.dirname, "../plugins/gravity-hub/rules/AGENTS.md");
+  assert.equal(fs.readFileSync(repoRulesPath, "utf8").trim(), GUARDRAIL_TEMPLATES.strict.trim());
 });
 
 test("Stage 3: Windows path normalization, UNC/drive matching, and route noise filtering", () => {

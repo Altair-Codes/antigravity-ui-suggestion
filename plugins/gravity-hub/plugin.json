@@ -1,7 +1,7 @@
 {
   "name": "gravity-hub",
   "displayName": "引力中枢",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "Antigravity 引力中枢（Gravity Hub）：Google Gemini 五色流体引擎、全量双语汉化、零遮挡一体式遥测舱、多账号周/5h双限额自动轮换、历史目录真增量检索、前缀缓存雷达与节俭防幻觉护栏中枢",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
@@ -12,7 +12,7 @@
   },
   "suggestedPrompts": [
     "打开引力中枢查看当前账号的 Gemini / Claude / Argon 每周与 5 小时剩余额度及会话吞吐率",
-    "配置多账号周额度阈值自动轮换切号，并开启严格防幻觉 5 项工程护栏",
+    "配置多账号周额度阈值自动轮换切号，并开启严格防幻觉 6 项工程护栏",
     "热重载 Google Gemini 四色流光视觉样式与斜杠技能双语菜单"
   ]
 }

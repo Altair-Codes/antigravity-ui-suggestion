@@ -505,7 +505,18 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cCss, /\[data-nb-menu-surface="model"\][\s\S]*background:\s*var\(--nb-sb-bg\)/);
     assert.match(cCss, /\[data-nb-menu-surface="usage"\][\s\S]*background:\s*var\(--nb-sb-bg\)/);
     assert.match(cJs, /function findMenuCardBox\(/);
-    assert.match(cJs, /function hasMenuOrPopoverMutation\(/);
+    assert.match(cJs, /function classifyHostMutations\(/);
+    assert.match(cJs, /function expandCaseInsensitiveI18nDict\(/);
+    assert.ok(cJs.includes("MENTION_MENU_I18N"), "custom.js must include MENTION_MENU_I18N for @ mention menu");
+    assert.ok(cJs.includes("nbSlashSeen"), "custom.js must cache processed slash menu labels to avoid typing lag");
+    assert.ok(cfgJson.selectors.excludeI18n.includes("[data-mention-menu]"), "config.json excludeI18n must exclude [data-mention-menu] from full-body i18n rescan");
+    assert.ok(cCss.includes("contain: layout style"), "custom.css must isolate [data-mention-menu] layout/style recalculation");
+    assert.doesNotMatch(cCss, /data-mention-menu[\s\S]{0,600}backdrop-filter:\s*blur\(16px\)/);
+    assert.doesNotMatch(cCss, /data-mention-menu[^\n]*::before/);
+    assert.match(cJs, /SLASH_FIRST_BATCH\s*=\s*20/);
+    assert.ok(cJs.includes("slashChunkTimer"), "custom.js must chunk offscreen slash/mention rows");
+    assert.ok(cJs.includes("Turn Figma designs into production code"), "custom.js must translate Figma mention description");
+    assert.match(cJs, /classifyHostMutations[\s\S]*n\.querySelector\?\.\("\[data-mention-menu\]"\)/);
     assert.match(cJs, /findOpenModelMenus[\s\S]*data-mention-menu[\s\S]*matched\.filter\(/);
     assert.match(cJs, /window\.__NB_QUOTA_UI__\s*=\s*\{[\s\S]*enhanceOpenModelMenu[\s\S]*ensureModelMenuObserver/);
     assert.doesNotMatch(cJs, /header\.className\s*=\s*"nb-menu-qheader"/);
@@ -540,10 +551,22 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.ok(cssSrc.includes(".nb-hist-row-actions"), "styles.css must reveal compact row actions on hover");
     assert.ok(cssSrc.includes(".nb-hist-card.is-selected"), "styles.css must highlight selected turn card");
     assert.ok(!cssSrc.includes(".nb-hist-day-body > .nb-hist-card:first-child::before"), "styles.css must NOT draw timeline spine on cards");
+    assert.match(cssSrc, /\.nb-heatmap-grid\.days-365\s*\{[^}]*grid-template-columns:\s*repeat\(52,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(cssSrc, /\.nb-heatmap-grid\.days-365\s+\.nb-hm-cell\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1/);
     assert.match(cCss, /\[data-nb-popover="tooltip"\]/);
     assert.match(cCss, /\[data-nb-popover="hover-card"\]/);
     const i18nOver = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
     assert.equal(i18nOver["Archive Conversation"], "归档对话");
+    assert.ok(
+      typeof i18nOver["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use."] === "string" &&
+      i18nOver["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use."].includes("思考深度"),
+      "i18n.override.json must translate Thinking effort tooltip"
+    );
+    assert.equal(i18nOver["Enable AI credit overages"], "启用 AI 点数超额抵扣");
+    assert.equal(i18nOver["Your plan: Google AI Pro"], "当前方案：Google AI Pro");
+    for (const k of ["Browse", "Browse rules", "Context provider failed to start", "5-hour limit", "Review changes"]) {
+      assert.ok(typeof i18nOver[k] === "string" && i18nOver[k].length > 0, `i18n.override.json missing ${k}`);
+    }
     for (const ico of ["new-chat", "automation", "skills", "folder"]) {
       assert.ok(cCss.includes(`svg[data-nb-sb-ico="${ico}"]`), `custom.css missing bespoke logo ${ico}`);
     }
@@ -566,6 +589,24 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cCss, /html\[data-nb-fx-brand="off"\]/);
     assert.match(cCss, /\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="new-chat"\]/);
     assert.match(cCss, /\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="conv-row"\]\[data-nb-sb-active="1"\]/);
+
+    // 4. GPU/CPU 性能专项优化断言：GPU 合成流光环、步进降帧、闲置冻结、移除冗余 OKLab/blur 与高频轮询
+    assert.ok(cCss.includes("@keyframes nbGlowRotorSpin"), "custom.css must define GPU compositor nbGlowRotorSpin");
+    assert.ok(cCss.includes(".nb-glow-ring-shell") && cCss.includes(".nb-glow-ring-rotor"), "custom.css must style GPU ring shell and rotor");
+    assert.ok(cCss.includes("steps("), "custom.css must step-throttle ambient animations");
+    assert.ok(cCss.includes('html[data-nb-fx-idle="1"]'), "custom.css must pause decorative animations in idle state");
+    assert.ok(!cCss.includes("conic-gradient(from var(--gemini-angle) in oklab"), "custom.css must not force runtime oklab conic interpolation");
+    assert.doesNotMatch(cCss, /\.surface-composer-card[\s\S]{0,400}aiBreathGlowDark/);
+    assert.doesNotMatch(cCss, /model-selector-trigger[\s\S]{0,900}backdrop-filter:\s*blur\(8px\)/);
+
+    assert.match(cJs, /function ensureComposerGlowRing\(/);
+    assert.match(cJs, /function initFxPowerGovernor\(/);
+    for (const attr of ["data-nb-gpu-ring", "data-nb-fx-idle", "data-nb-agent-running"]) {
+      assert.ok(cJs.includes(`"${attr}"`), `custom.js stripAttrs missing ${attr}`);
+    }
+    assert.match(cssSrc, /\.nb-logo[\s\S]*steps\(/);
+    assert.ok(cssSrc.includes('html[data-nb-fx-idle="1"] .nb-logo'), "styles.css must pause .nb-logo when idle");
+    assert.ok(!appJs.includes("setInterval(pollHistoryDaySync, 500)"), "app.js must not poll day-sync at 500ms");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

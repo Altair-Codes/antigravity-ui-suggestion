@@ -37,6 +37,11 @@
     #34A853 80%, #33AC6D 82%, #32B084 84%, #33B39A 86%, #34B6B0 88%, #36B9C5 90%, #37B0CF 92%, #39A6D9 94%, #3B9CE2 96%, #3F91EB 98%,
     #4285F4 100%;
 
+  /* 11 节点预烘焙 OKLab 锚点色带（供高频旋转环光栅化加速，兼顾平滑过渡与极低 GPU 开销） */
+  --ai-stops-loop-fast:
+    #4285F4 0%, #777DE0 10%, #9B72CB 20%, #C46589 30%, #EA4335 40%, #F5852B 50%,
+    #FBBC05 60%, #A8B440 70%, #34A853 80%, #36B9C5 90%, #4285F4 100%;
+
   /* 渐变能力变量（静态 OKLab 节点 sRGB 全兼容基准；旋转元素直接绑定自身 --gemini-angle 以实时逐帧旋转） */
   --ai-gradient: linear-gradient(90deg, var(--ai-stops-linear));
   --ai-gradient-vertical: linear-gradient(180deg, var(--ai-stops-linear));
@@ -71,27 +76,15 @@
   --nb-theme-flow-stops: var(--ai-stops-loop);
 }
 
-/* 渐进增强：在支持 CSS Color 4 的内核中进一步启用原生 OKLab 亚像素插值 */
-@supports (background: linear-gradient(90deg in oklab, #4285F4, #34A853)) {
-  :root {
-    --ai-gradient: linear-gradient(90deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-vertical: linear-gradient(180deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-diag: linear-gradient(135deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-flow: linear-gradient(90deg in oklab, var(--ai-stops-loop));
-    --ai-gradient-flow-diag: linear-gradient(135deg in oklab, var(--ai-stops-loop));
-  }
-}
-
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  :root {
-    --ai-gradient-conic: conic-gradient(from 0deg in oklab, var(--ai-stops-loop));
-  }
-}
-
 @property --gemini-angle {
   syntax: "<angle>";
   initial-value: 0deg;
   inherits: false;
+}
+
+@keyframes nbGlowRotorSpin {
+  0%   { transform: translate3d(-50%, -50%, 0) rotate(0deg); }
+  100% { transform: translate3d(-50%, -50%, 0) rotate(360deg); }
 }
 
 @keyframes geminiFluidSpin {
@@ -147,7 +140,7 @@
   background:
     linear-gradient(var(--nb-surface, #1b1c1f), var(--nb-surface, #1b1c1f)) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box;
-  animation: geminiFluidSpin 6s linear infinite;
+  animation: geminiFluidSpin 6s steps(96, end) infinite;
 }
 
 .ai-glow-breathe {
@@ -161,22 +154,24 @@ html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox .surface-
   background:
     linear-gradient(var(--nb-composer-bg, #1b1c1f), var(--nb-composer-bg, #1b1c1f)) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 0 18px -5px rgba(66, 133, 244, 0.24),
     0 0 22px -7px rgba(155, 114, 203, 0.20),
     0 4px 16px rgba(0, 0, 0, 0.35) !important;
-  transition: box-shadow 0.28s ease !important;
+  transition: box-shadow 0.25s ease !important;
 }
 
 html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox:hover .surface-composer-card,
 html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card {
   border: calc(var(--nb-glow-width, 1.5px) + 0.5px) solid transparent !important;
-  animation:
-    geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.72) linear infinite,
-    aiBreathGlowDark 4.4s ease-in-out infinite !important;
-  animation-play-state: var(--nb-glow-play-state, running), var(--nb-glow-play-state, running) !important;
+  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(96, end) infinite !important;
+  animation-play-state: var(--nb-glow-play-state, running) !important;
+  box-shadow:
+    0 0 22px -3px rgba(66, 133, 244, 0.34),
+    0 0 26px -5px rgba(155, 114, 203, 0.26),
+    0 6px 22px rgba(0, 0, 0, 0.44) !important;
 }
 
 html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card {
@@ -186,12 +181,12 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .su
     linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.36)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow:
     0 4px 18px -4px rgba(15, 23, 42, 0.08),
     0 2px 10px rgba(66, 133, 244, 0.10) !important;
-  transition: box-shadow 0.28s ease !important;
+  transition: box-shadow 0.25s ease !important;
 }
 
 html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card,
@@ -201,36 +196,74 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:foc
     linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation:
-    geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.72) linear infinite,
-    aiBreathGlowLight 4.4s ease-in-out infinite !important;
-  animation-play-state: var(--nb-glow-play-state, running), var(--nb-glow-play-state, running) !important;
+  animation: geminiFluidSpin calc(var(--nb-glow-speed, 5.8s) * 0.78) steps(96, end) infinite !important;
+  animation-play-state: var(--nb-glow-play-state, running) !important;
+  box-shadow:
+    0 4px 18px rgba(66, 133, 244, 0.20),
+    0 2px 16px rgba(155, 114, 203, 0.14) !important;
 }
 
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  .ai-glow-ring {
-    background:
-      linear-gradient(var(--nb-surface, #1b1c1f), var(--nb-surface, #1b1c1f)) padding-box,
-      conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) border-box;
-  }
-  html[data-ag-color-scheme="dark"] #antigravity\.agentSidePanelInputBox .surface-composer-card {
-    background:
-      linear-gradient(var(--nb-composer-bg, #1b1c1f), var(--nb-composer-bg, #1b1c1f)) padding-box,
-      var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card {
-    background:
-      linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.36), rgba(255, 255, 255, 0.36)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card,
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card {
-    background:
-      linear-gradient(var(--nb-composer-bg-light, #ffffff), var(--nb-composer-bg-light, #ffffff)) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
+/* 1b. GPU 合成器独立旋转环：挂载 .nb-glow-ring-shell > .nb-glow-ring-rotor 后，主卡片彻底免除逐帧重绘 */
+html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"],
+html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"],
+html[data-ag-color-scheme="dark"]:not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] {
+  border: 0 solid transparent !important;
+  background: var(--nb-composer-bg, #1b1c1f) !important;
+  animation: none !important;
+}
+html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"],
+html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"],
+html:not([data-ag-color-scheme="dark"]):not([data-nb-fx-composer="off"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] {
+  border: 0 solid transparent !important;
+  background: var(--nb-composer-bg-light, #ffffff) !important;
+  animation: none !important;
+}
+#antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
+  position: absolute !important;
+  inset: 0 !important;
+  border-radius: inherit !important;
+  padding: var(--nb-glow-width, 1.5px) !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+  overflow: hidden !important;
+  contain: strict !important;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
+  -webkit-mask-composite: xor !important;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
+  mask-composite: exclude !important;
+}
+#antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell,
+#antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
+  padding: calc(var(--nb-glow-width, 1.5px) + 0.5px) !important;
+}
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
+  opacity: 0.72 !important;
+}
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell,
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell {
+  opacity: 0.94 !important;
+}
+#antigravity\.agentSidePanelInputBox .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  width: max(150%, 620px) !important;
+  aspect-ratio: 1 / 1 !important;
+  pointer-events: none !important;
+  background: conic-gradient(from 0deg, var(--ai-stops-loop-fast)) !important;
+  will-change: transform !important;
+  animation: nbGlowRotorSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  animation-play-state: var(--nb-glow-play-state, running) !important;
+}
+#antigravity\.agentSidePanelInputBox:hover .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor,
+#antigravity\.agentSidePanelInputBox:focus-within .surface-composer-card[data-nb-gpu-ring="1"] > .nb-glow-ring-shell > .nb-glow-ring-rotor {
+  animation-duration: calc(var(--nb-glow-speed, 5.8s) * 0.78) !important;
+}
+html[data-nb-fx-composer="off"] .nb-glow-ring-shell {
+  display: none !important;
+}
+[data-testid="conversation-view"][data-nb-pane-morphing="1"] .nb-glow-ring-rotor {
+  animation-play-state: paused !important;
 }
 
 /* 2. 语音胶囊与发送按钮：51 节点周期闭环单向无缝流光（零回弹、零色阶跳变） */
@@ -240,7 +273,7 @@ button[data-testid="send-button"]:not(:disabled),
   background-image: var(--ai-gradient-flow) !important;
   background-size: 200% 100% !important;
   background-repeat: repeat !important;
-  animation: aiGradientFlow 6.8s linear infinite !important;
+  animation: aiGradientFlow 6.8s steps(96, end) infinite !important;
   border: 1px solid rgba(168, 199, 250, 0.42) !important;
   color: #ffffff !important;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
@@ -329,10 +362,8 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
     linear-gradient(135deg, #191c27 0%, #202432 100%) padding-box,
     linear-gradient(rgba(25, 28, 39, 0.34), rgba(25, 28, 39, 0.34)) border-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
-  animation-play-state: var(--nb-glow-play-state, running) !important;
+  animation: none !important;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
-  backdrop-filter: blur(8px) !important;
   color: #e3e8f0 !important;
   font-size: 11.5px !important;
   font-weight: 500 !important;
@@ -340,14 +371,15 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
   transition: box-shadow 160ms ease, color 160ms ease, transform 140ms ease !important;
 }
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"] {
+  --gemini-angle: 0deg;
   gap: 6px !important;
   max-width: clamp(104px, 42vw, 250px) !important;
   padding: 0 11px !important;
 }
 #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"] {
+  --gemini-angle: 140deg;
   flex-shrink: 0 !important;
   padding: 0 9px !important;
-  animation-delay: -3.0s !important;
 }
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"] > span,
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"] .truncate,
@@ -367,7 +399,9 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
   flex-shrink: 0;
   background: #8ab4f8;
   box-shadow: 0 0 6px #4285f4;
-  animation: geminiPulseDot 2.2s ease-in-out infinite;
+}
+html[data-nb-agent-running="1"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]::before {
+  animation: geminiPulseDot 2.8s steps(20, end) infinite;
 }
 
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][data-nb-quota-level="ok"]::before {
@@ -400,6 +434,8 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
   background:
     linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite !important;
+  animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow: 0 3px 14px rgba(66, 133, 244, 0.24), 0 0 12px -3px rgba(155, 114, 203, 0.28) !important;
   color: #ffffff !important;
 }
@@ -436,6 +472,8 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
     linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite !important;
+  animation-play-state: var(--nb-glow-play-state, running) !important;
   box-shadow: 0 3px 10px rgba(26, 115, 232, 0.14), 0 0 8px -3px rgba(104, 29, 168, 0.12) !important;
   color: #0b57d0 !important;
 }
@@ -454,6 +492,7 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
 
 /* 引力中枢：一体式流光玻璃遥测驾驶舱 (Gravity Cockpit Bar) */
 #ag-live-metrics-pill .nb-cockpit-bar {
+  --gemini-angle: 260deg;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -465,11 +504,8 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
     linear-gradient(135deg, #191c27 0%, #202432 100%) padding-box,
     linear-gradient(rgba(25, 28, 39, 0.34), rgba(25, 28, 39, 0.34)) border-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite;
-  animation-delay: -1.5s;
-  animation-play-state: var(--nb-glow-play-state, running);
+  animation: none;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(8px);
   transition: box-shadow 160ms ease, transform 140ms ease;
 }
 
@@ -477,6 +513,8 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
   background:
     linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
     var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite;
+  animation-play-state: var(--nb-glow-play-state, running);
   box-shadow: 0 3px 14px rgba(66, 133, 244, 0.24), 0 0 12px -3px rgba(155, 114, 203, 0.28);
 }
 
@@ -518,7 +556,9 @@ html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox but
   border-radius: 50%;
   background: #8ab4f8;
   box-shadow: 0 0 6px #4285f4;
-  animation: geminiPulseDot 2.2s ease-in-out infinite;
+}
+html[data-nb-agent-running="1"] #ag-live-metrics-pill .nb-cp-pulse {
+  animation: geminiPulseDot 2.8s steps(20, end) infinite;
 }
 
 #ag-live-metrics-pill .nb-cp-tps b { color: #8ab4f8; }
@@ -560,67 +600,9 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill:hover .nb-cockpit-
     linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
     linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(72, end) infinite;
+  animation-play-state: var(--nb-glow-play-state, running);
   box-shadow: 0 3px 10px rgba(26, 115, 232, 0.14), 0 0 8px -3px rgba(104, 29, 168, 0.12);
-}
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"],
-  #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"] {
-    background:
-      linear-gradient(135deg, #191c27 0%, #202432 100%) padding-box,
-      linear-gradient(rgba(25, 28, 39, 0.34), rgba(25, 28, 39, 0.34)) border-box,
-      var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]:hover,
-  #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][aria-expanded="true"],
-  #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][data-state="open"],
-  #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"]:hover,
-  #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"][aria-expanded="true"],
-  #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"][data-state="open"] {
-    background:
-      linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
-      var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  #ag-live-metrics-pill .nb-cockpit-bar {
-    background:
-      linear-gradient(135deg, #191c27 0%, #202432 100%) padding-box,
-      linear-gradient(rgba(25, 28, 39, 0.34), rgba(25, 28, 39, 0.34)) border-box,
-      var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box;
-  }
-  #ag-live-metrics-pill:hover .nb-cockpit-bar {
-    background:
-      linear-gradient(135deg, #1b1f2c 0%, #24293b 100%) padding-box,
-      var(--nb-glow-ring-dark, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box;
-  }
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"],
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"] {
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 92%, #eef3fd) 0%, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 84%, #e8effc) 100%) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.54), rgba(255, 255, 255, 0.54)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]:hover,
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][aria-expanded="true"],
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"][data-state="open"],
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"]:hover,
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"][aria-expanded="true"],
-  html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"][data-state="open"] {
-    background:
-      linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box !important;
-  }
-  html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cockpit-bar {
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 92%, #eef3fd) 0%, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 84%, #e8effc) 100%) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.54), rgba(255, 255, 255, 0.54)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box;
-  }
-  html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill:hover .nb-cockpit-bar {
-    background:
-      linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
-      linear-gradient(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.24)) border-box,
-      var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop))) border-box;
-  }
 }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-seg { color: #444746; }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-div { background: rgba(0, 0, 0, 0.12); }
@@ -666,7 +648,9 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-out b { col
   border-radius: 50%;
   background: #8ab4f8;
   box-shadow: 0 0 6px #4285f4;
-  animation: geminiPulseDot 2.2s ease-in-out infinite;
+}
+html[data-nb-agent-running="1"] #ag-live-metrics-pill .ag-m-dot {
+  animation: geminiPulseDot 2.8s steps(20, end) infinite;
 }
 
 /* 首字延迟微胶囊：Gemini Violet */
@@ -993,7 +977,7 @@ html:not([data-ag-color-scheme="dark"]) [data-testid="conversation-navigator"] o
   background-image: var(--ai-gradient-flow) !important;
   background-size: 200% 100% !important;
   background-repeat: repeat !important;
-  animation: aiGradientFlow 6.5s linear infinite !important;
+  animation: aiGradientFlow 6.5s steps(96, end) infinite !important;
   border-color: rgba(255, 255, 255, 0.35) !important;
   color: #ffffff !important;
   box-shadow: 0 0 12px rgba(66, 133, 244, 0.40);
@@ -1179,7 +1163,6 @@ html:not([data-ag-color-scheme="dark"]) #ag-suite-explorer-btn.is-active {
   color: #e3e3e3;
   border: 1px solid rgba(138, 180, 248, 0.38);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.58), 0 0 22px -6px rgba(66, 133, 244, 0.32);
-  backdrop-filter: blur(12px);
 }
 #ag-suite-update-toast .ag-ut-head {
   display: flex;
@@ -1286,11 +1269,17 @@ html:not([data-ag-color-scheme="dark"]) [data-testid="hover-card-title"] > span[
   content: ")";
   opacity: 0.88;
 }
+[data-testid="menu-option-description"][data-ag-zh-desc] {
+  font-size: 0 !important;
+  line-height: 0 !important;
+}
 [data-testid="menu-option-description"][data-ag-zh-desc] > span {
   display: none !important;
 }
 [data-testid="menu-option-description"][data-ag-zh-desc]::before {
   content: attr(data-ag-zh-desc);
+  font-size: 0.75rem !important;
+  line-height: 1.4 !important;
 }
 [data-testid="hover-card-description"][data-ag-zh-desc] {
   font-size: 0 !important;
@@ -1496,7 +1485,6 @@ html:not([data-ag-color-scheme="dark"]) .nb-menu-qrefresh {
   color: #e3e3e3;
   border: 1px solid rgba(138, 180, 248, 0.34);
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.65), 0 0 22px -6px rgba(66, 133, 244, 0.28);
-  backdrop-filter: blur(14px);
   font-size: 12px;
   line-height: 1.45;
   opacity: 0;
@@ -1910,7 +1898,8 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
   will-change: filter, opacity;
 }
 
-[data-testid="conversation-view"][data-nb-pane-morphing="1"] #antigravity\.agentSidePanelInputBox .surface-composer-card {
+[data-testid="conversation-view"][data-nb-pane-morphing="1"] #antigravity\.agentSidePanelInputBox .surface-composer-card,
+[data-testid="conversation-view"][data-nb-pane-morphing="1"] #antigravity\.agentSidePanelInputBox .nb-glow-ring-rotor {
   animation-play-state: paused !important;
 }
 
@@ -1939,6 +1928,7 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
 /* 11. 尊重系统「减弱动态效果」偏好（保留静态 41/51 节点 OKLab 高精度五色渐变） */
 @media (prefers-reduced-motion: reduce) {
   html #antigravity\.agentSidePanelInputBox .surface-composer-card,
+  html #antigravity\.agentSidePanelInputBox .nb-glow-ring-rotor,
   html #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"],
   html #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"],
   #ag-live-metrics-pill .nb-cockpit-bar,
@@ -2901,7 +2891,6 @@ html body [data-nb-popover="hover-card"][data-nb-popover] {
   border-radius: 12px !important;
   overflow: hidden !important;
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--primary, #8ab4f8) 18%, transparent), 0 16px 38px -8px rgba(0, 0, 0, 0.58), 0 0 0 1px color-mix(in srgb, var(--primary, #8ab4f8) 8%, transparent) !important;
-  backdrop-filter: blur(16px) !important;
 }
 html body [data-nb-popover="hover-card"][data-nb-popover] *:not(svg):not(svg *):not(kbd),
 html body [data-nb-popover="tooltip"][data-nb-popover] *:not(svg):not(svg *):not(kbd) {
@@ -3022,7 +3011,7 @@ html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="new-chat"]
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 15%, var(--nb-sb-bg)) 0%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 11%, var(--nb-sb-bg)) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: 0 4px 16px -6px color-mix(in srgb, var(--primary, #4285F4) 42%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.10) !important;
 }
@@ -3040,7 +3029,7 @@ html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"]
   background:
     linear-gradient(90deg, var(--nb-sb-selected-solid) 0%, color-mix(in srgb, var(--nb-sb-accent-2, var(--primary, #c58af9)) 14%, var(--nb-sb-bg)) 55%, var(--nb-sb-selected-solid) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 16px -6px color-mix(in srgb, var(--primary, #4285F4) 40%, transparent) !important;
 }
@@ -3138,7 +3127,9 @@ html body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surf
   border: 1px solid var(--nb-sb-border-selected) !important;
   border-radius: 12px !important;
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.62), 0 0 22px -6px color-mix(in srgb, var(--primary, #4285F4) 26%, transparent) !important;
-  backdrop-filter: blur(16px) !important;
+}
+html body [data-mention-menu] {
+  contain: layout style;
 }
 html:not([data-ag-color-scheme="dark"]) body [role="menu"][role="menu"][role="menu"],
 html:not([data-ag-color-scheme="dark"]) body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content],
@@ -3183,7 +3174,6 @@ html body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-con
 /* Radix 菜单/浮卡通过 ::before 遮罩环绘制 Gemini 五色流光，绝不阻断 Radix 关闭动画卸载 */
 html[data-nb-fx-popovers="on"] body [role="menu"][role="menu"][role="menu"]:not([data-state="closed"]),
 html[data-nb-fx-popovers="on"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]:not([data-state="closed"]),
-html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu]:not([data-state="closed"]),
 html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="model"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"]),
 html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"]),
 html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popover]:not([data-state="closed"]) {
@@ -3192,7 +3182,6 @@ html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popov
 }
 html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [role="menu"][role="menu"][role="menu"]:not([data-state="closed"]),
 html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]:not([data-state="closed"]),
-html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu]:not([data-state="closed"]),
 html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-nb-menu-surface="model"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"]),
 html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"]),
 html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popover]:not([data-state="closed"]) {
@@ -3200,7 +3189,6 @@ html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] body [data-nb-
 }
 html[data-nb-fx-popovers="on"] body [role="menu"][role="menu"][role="menu"]:not([data-state="closed"])::before,
 html[data-nb-fx-popovers="on"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]:not([data-state="closed"])::before,
-html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu]:not([data-state="closed"])::before,
 html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="model"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"])::before,
 html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"])::before,
 html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popover]:not([data-state="closed"])::before {
@@ -3216,8 +3204,18 @@ html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popov
   mask-composite: exclude !important;
   pointer-events: none !important;
   z-index: 5 !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: running !important;
+}
+
+/* [data-mention-menu] 超大高频弹窗采用轻量 padding-box / border-box 六节点流光，免软件 mask 重绘卡顿 */
+html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu] {
+  border: 1.5px solid transparent !important;
+  background:
+    linear-gradient(var(--nb-sb-bg), var(--nb-sb-bg)) padding-box,
+    conic-gradient(from var(--gemini-angle), #4285F4 0%, #9B72CB 20%, #EA4335 40%, #FBBC05 60%, #34A853 80%, #4285F4 100%) border-box !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48) !important;
 }
 
 /* 非 Radix 自绘遥测/额度浮窗继续直接渲染双图层 Gemini 五色流光 */
@@ -3228,7 +3226,7 @@ html[data-nb-fx-popovers="on"] #nb-live-quota-popover[id] {
   background:
     linear-gradient(155deg, color-mix(in srgb, var(--primary, #8ab4f8) 10%, var(--nb-sb-bg)) 0%, var(--nb-sb-bg) 58%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 9%, var(--nb-sb-bg)) 100%) padding-box,
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
-  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) linear infinite !important;
+  animation: geminiFluidSpin var(--nb-glow-speed, 5.8s) steps(96, end) infinite !important;
   animation-play-state: running !important;
   box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.62), 0 0 22px -6px color-mix(in srgb, var(--primary, #4285F4) 30%, transparent) !important;
 }
@@ -3239,61 +3237,56 @@ html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] #nb-live-quota
     conic-gradient(from var(--gemini-angle), var(--ai-stops-loop)) border-box !important;
   box-shadow: 0 12px 30px -6px rgba(15, 23, 42, 0.16), 0 0 16px -6px color-mix(in srgb, var(--primary, #1a73e8) 22%, transparent) !important;
 }
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="new-chat"],
-  html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="new-chat"]:hover {
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 16%, var(--nb-sb-bg)) 0%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 12%, var(--nb-sb-bg)) 100%) padding-box,
-      conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) border-box !important;
-  }
-  html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="nav-item"][data-nb-sb-active="1"],
-  html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"],
-  html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"]:hover {
-    background:
-      linear-gradient(90deg, var(--nb-sb-selected-solid) 0%, color-mix(in srgb, var(--nb-sb-accent-2, var(--primary, #c58af9)) 14%, var(--nb-sb-bg)) 55%, var(--nb-sb-selected-solid) 100%) padding-box,
-      conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) border-box !important;
-  }
-  html[data-nb-fx-popovers="on"] body [role="menu"][role="menu"][role="menu"]:not([data-state="closed"])::before,
-  html[data-nb-fx-popovers="on"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]:not([data-state="closed"])::before,
-  html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu]:not([data-state="closed"])::before,
-  html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="model"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"])::before,
-  html[data-nb-fx-popovers="on"] body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surface]:not([data-state="closed"])::before,
-  html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popover]:not([data-state="closed"])::before {
-    background: conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) !important;
-  }
-  html[data-nb-fx-popovers="on"] #ag-live-metrics-tooltip[id],
-  html[data-nb-fx-popovers="on"] #nb-live-quota-popover[id] {
-    background:
-      linear-gradient(155deg, color-mix(in srgb, var(--primary, #8ab4f8) 10%, var(--nb-sb-bg)) 0%, var(--nb-sb-bg) 58%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 9%, var(--nb-sb-bg)) 100%) padding-box,
-      conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) border-box !important;
-  }
-  html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] #ag-live-metrics-tooltip[id],
-  html:not([data-ag-color-scheme="dark"])[data-nb-fx-popovers="on"] #nb-live-quota-popover[id] {
-    background:
-      linear-gradient(155deg, color-mix(in srgb, var(--primary, #1a73e8) 6%, var(--nb-sb-bg)) 0%, var(--nb-sb-bg) 100%) padding-box,
-      conic-gradient(from var(--gemini-angle) in oklab, var(--ai-stops-loop)) border-box !important;
-  }
-}
 html[data-nb-fx-popovers="off"] #ag-live-metrics-tooltip[id],
 html[data-nb-fx-popovers="off"] #nb-live-quota-popover[id] {
   animation: none !important;
 }
+html[data-nb-fx-popovers="off"] body [data-mention-menu][data-mention-menu][data-mention-menu] {
+  animation: none !important;
+  border: 1px solid var(--nb-sb-border-selected) !important;
+  background: var(--nb-sb-bg) !important;
+}
 html[data-nb-fx-popovers="off"] body [role="menu"][role="menu"][role="menu"]::before,
 html[data-nb-fx-popovers="off"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]::before,
-html[data-nb-fx-popovers="off"] body [data-mention-menu][data-mention-menu][data-mention-menu]::before,
 html[data-nb-fx-popovers="off"] body [data-nb-menu-surface="model"][data-nb-menu-surface][data-nb-menu-surface]::before,
 html[data-nb-fx-popovers="off"] body [data-nb-menu-surface="usage"][data-nb-menu-surface][data-nb-menu-surface]::before,
 html[data-nb-fx-popovers="off"] body [data-nb-popover="hover-card"][data-nb-popover]::before {
   content: none !important;
   animation: none !important;
 }
+/* 14.5 智能节能态：窗口失焦 / 隐藏 / 无操作闲置超过 15s 时仅冻结主题装饰动效（绝不使用 * 通配符以免影响 Radix 关闭动画） */
+html[data-nb-fx-idle="1"] .surface-composer-card,
+html[data-nb-fx-idle="1"] .nb-glow-ring-rotor,
+html[data-nb-fx-idle="1"] .ai-glow-ring,
+html[data-nb-fx-idle="1"] .ai-glow-breathe,
+html[data-nb-fx-idle="1"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"],
+html[data-nb-fx-idle="1"] #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]::before,
+html[data-nb-fx-idle="1"] #antigravity\.agentSidePanelInputBox button[data-testid="permissions-selector-trigger"],
+html[data-nb-fx-idle="1"] #ag-live-metrics-pill .nb-cockpit-bar,
+html[data-nb-fx-idle="1"] #ag-live-metrics-pill .nb-cp-pulse,
+html[data-nb-fx-idle="1"] #ag-live-metrics-pill .ag-m-dot,
+html[data-nb-fx-idle="1"] [data-testid="voice-live-pill"],
+html[data-nb-fx-idle="1"] button[data-testid="send-button"]:not(:disabled),
+html[data-nb-fx-idle="1"] .agy-send-button:not(:disabled),
+html[data-nb-fx-idle="1"] #ag-suite-update-btn.has-update,
+html[data-nb-fx-idle="1"] [data-nb-sidebar="1"] [data-nb-sb-role],
+html[data-nb-fx-idle="1"] #ag-live-metrics-tooltip[id],
+html[data-nb-fx-idle="1"] #nb-live-quota-popover[id],
+html[data-nb-fx-idle="1"] body [data-mention-menu][data-mention-menu][data-mention-menu],
+html[data-nb-fx-idle="1"] body [role="menu"][role="menu"][role="menu"]::before,
+html[data-nb-fx-idle="1"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]::before,
+html[data-nb-fx-idle="1"] body [data-nb-menu-surface]::before,
+html[data-nb-fx-idle="1"] body [data-nb-popover="hover-card"][data-nb-popover]::before {
+  animation-play-state: paused !important;
+}
 @media (prefers-reduced-motion: reduce) {
+  html #antigravity\.agentSidePanelInputBox .nb-glow-ring-rotor,
   html[data-nb-fx-sidebar="on"] [data-nb-sidebar="1"] [data-nb-sb-role],
   html[data-nb-fx-popovers="on"] #ag-live-metrics-tooltip[id],
   html[data-nb-fx-popovers="on"] #nb-live-quota-popover[id],
+  html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu],
   html[data-nb-fx-popovers="on"] body [role="menu"][role="menu"][role="menu"]::before,
   html[data-nb-fx-popovers="on"] body [data-radix-menu-content][data-radix-menu-content][data-radix-menu-content]::before,
-  html[data-nb-fx-popovers="on"] body [data-mention-menu][data-mention-menu][data-mention-menu]::before,
   html[data-nb-fx-popovers="on"] body [data-nb-menu-surface]::before,
   html[data-nb-fx-popovers="on"] body [data-nb-popover="hover-card"][data-nb-popover]::before {
     animation: none !important;

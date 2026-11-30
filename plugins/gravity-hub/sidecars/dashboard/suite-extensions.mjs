@@ -26,6 +26,7 @@ export const GUARDRAIL_TEMPLATES = {
 3. **问答与执行分离**：只读排查不改文件；明确修改指令按「实查 → 精准修改 → 窄范围实测」闭环交付。
 4. **节俭检索纪律**：大文件先定位行号再切片读（禁盲目整文件连读）；命令输出按需 \`head/tail/grep\` 截断；不重复读取未改动的已读文件；\`edit_file\` 携带 3–5 行唯一锚点。
 5. **诚实验证**：修改后运行最窄范围构建/单测验证并直出结果，严禁伪造日志或将部分/跳过汇报为全量通过；引用文件附 \`[文件名](file:///绝对路径#L行号)\`。
+6. **中文进度输出**：除标识符与路径外，步骤清单 \`update_steps\`、状态 \`update_focus\` 与 \`toolSummary\` 一律用简体中文。
 `,
   standard: `# 防幻觉与节俭护栏 (Standard)
 
@@ -34,6 +35,7 @@ export const GUARDRAIL_TEMPLATES = {
 1. **未读禁猜**：改动或解释前先实查源码或输出，未核查明示「未验证」。
 2. **节俭最小改动**：收敛在任务范围内；大文件定位行号切片读，截断超长命令日志，不重读未变文件。
 3. **诚实验证**：改后跑最窄范围测试并如实汇报，不伪造输出。
+4. **中文进度输出**：步骤清单 \`update_steps\`、状态 \`update_focus\` 与 \`toolSummary\` 一律用简体中文（标识符/路径除外）。
 `,
   lite: `# 极简防幻觉护栏 (Lite)
 
@@ -42,6 +44,7 @@ export const GUARDRAIL_TEMPLATES = {
 - **未读禁猜**：改前先读源码/日志，未查明示「未验证」。
 - **省流定位**：大文件切片读、长日志截断、不重读未变文件。
 - **诚实验证**：改后跑窄范围校验并如实反馈。
+- **中文进度输出**：\`update_steps\`、\`update_focus\` 与 \`toolSummary\` 一律用简体中文。
 `
 };
 
@@ -1403,7 +1406,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.3", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.4", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);

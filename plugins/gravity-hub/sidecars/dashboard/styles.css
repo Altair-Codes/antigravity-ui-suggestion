@@ -46,21 +46,6 @@
   --ai-gradient-conic: conic-gradient(from 0deg, var(--ai-stops-loop));
 }
 
-@supports (background: linear-gradient(90deg in oklab, #4285F4, #34A853)) {
-  :root {
-    --ai-gradient: linear-gradient(90deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-vertical: linear-gradient(180deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-diag: linear-gradient(135deg in oklab, var(--ai-stops-linear));
-    --ai-gradient-flow: linear-gradient(90deg in oklab, var(--ai-stops-loop));
-  }
-}
-
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  :root {
-    --ai-gradient-conic: conic-gradient(from 0deg in oklab, var(--ai-stops-loop));
-  }
-}
-
 @property --ai-ring-angle {
   syntax: "<angle>";
   initial-value: 0deg;
@@ -142,15 +127,11 @@ body {
   background:
     linear-gradient(var(--nb-card, #1e1f20), var(--nb-card, #1e1f20)) padding-box,
     conic-gradient(from var(--ai-ring-angle), var(--ai-stops-loop)) border-box;
-  animation: aiLogoRingSpin 8s linear infinite;
+  animation: aiLogoRingSpin 8s steps(72, end) infinite;
 }
 
-@supports (background: conic-gradient(from 0deg in oklab, #4285F4, #34A853)) {
-  .nb-logo {
-    background:
-      linear-gradient(var(--nb-card, #1e1f20), var(--nb-card, #1e1f20)) padding-box,
-      conic-gradient(from var(--ai-ring-angle) in oklab, var(--ai-stops-loop)) border-box;
-  }
+html[data-nb-fx-idle="1"] .nb-logo {
+  animation-play-state: paused;
 }
 
 .nb-title-wrap {
@@ -1309,7 +1290,7 @@ body {
   min-width: 150px;
 }
 
-/* 紧凑配额活跃度热力图（近 30 / 90 天） */
+/* 紧凑配额活跃度热力图（近 30 / 90 天 / 近 1 年等比自适应防裁切） */
 .nb-heatmap-box {
   margin-top: 8px;
   padding: 9px 11px;
@@ -1319,6 +1300,9 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .nb-heatmap-meta {
@@ -1347,6 +1331,8 @@ body {
   grid-template-columns: repeat(30, minmax(0, 1fr));
   gap: 3px;
   padding: 2px 0;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .nb-heatmap-grid.days-30 .nb-hm-cell {
@@ -1360,20 +1346,30 @@ body {
 }
 
 .nb-heatmap-grid.days-365 {
-  grid-template-columns: unset;
-  grid-template-rows: repeat(7, 9px);
+  grid-template-columns: repeat(52, minmax(0, 1fr));
+  grid-template-rows: repeat(7, auto);
   grid-auto-flow: column;
-  grid-auto-columns: minmax(9px, 1fr);
-  gap: 2.5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding: 3px 1px;
+  grid-auto-columns: unset;
+  gap: 2px;
+  overflow: visible;
+  padding: 3px 2px;
 }
 
 .nb-heatmap-grid.days-365 .nb-hm-cell {
-  min-width: 9px;
-  height: 9px;
+  min-width: 0;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
   border-radius: 2px;
+}
+
+@media (max-width: 440px) {
+  .nb-heatmap-grid.days-365 {
+    gap: 1.5px;
+  }
+  .nb-heatmap-grid.days-365 .nb-hm-cell {
+    border-radius: 1.5px;
+  }
 }
 
 .nb-hm-cell {
@@ -1391,6 +1387,7 @@ body {
 .nb-hm-cell.level-4 { background: #39d353; }
 
 .nb-heatmap-grid .nb-hm-cell:hover {
+  position: relative;
   outline: 1.5px solid var(--nb-blue);
   transform: scale(1.18);
   z-index: 2;
