@@ -183,4 +183,5 @@ test("Windows & folder three-dot menu i18n dictionary and cross-platform expansi
   }
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
   assert.ok(cJs.includes("Workspace$1") && cJs.includes("File Explorer") && cJs.includes("System Tray"));
+  assert.ok(cJs.includes("probeSlashMenuSoon") && cJs.includes("portalHostObsMap") && cJs.includes("visibilitychange"));
 });

@@ -4636,6 +4636,16 @@ try {
   }
   const slashTargetSel = '[data-mention-menu], [data-testid="menu-option-label"], [data-testid="menu-option-description"], [data-testid="hover-card-title"], [data-testid="hover-card-description"]';
   const activeInnerObs = new Map();
+  const portalHostObsMap = new Map();
+  const slashProbeTimers = new Set();
+
+  const isOwnedPortalHost = (el) => {
+    if (!(el instanceof Element)) return false;
+    const id = el.id || "";
+    if (!id) return true;
+    return id !== "root" && id !== "app" && !id.startsWith("ag-") && !id.startsWith("nb-");
+  };
+
   const bindSlashInnerObserver = (node) => {
     if (!(node instanceof Element) || activeInnerObs.has(node)) return;
     const subObs = new MutationObserver(() => {
@@ -4644,6 +4654,48 @@ try {
     subObs.observe(node, { childList: true, subtree: true, characterData: true });
     activeInnerObs.set(node, subObs);
   };
+
+  const bindPortalHostObserver = (portalEl) => {
+    if (!isOwnedPortalHost(portalEl) || portalHostObsMap.has(portalEl)) return;
+    const pObs = new MutationObserver((mutations) => {
+      if (!isChineseModeActive()) return;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        if (!added || added.length === 0) continue;
+        for (let j = 0; j < added.length; j++) {
+          const n = added[j];
+          if (n instanceof Element && (n.matches?.(slashTargetSel) || n.querySelector?.(slashTargetSel))) {
+            syncActiveSlashObservers();
+            scheduleDecorate(true);
+            return;
+          }
+        }
+      }
+    });
+    pObs.observe(portalEl, { childList: true, subtree: true });
+    portalHostObsMap.set(portalEl, pObs);
+  };
+
+  const syncPortalHostObservers = () => {
+    if (!isChineseModeActive() || !document.body) {
+      for (const [, pObs] of portalHostObsMap) {
+        try { pObs.disconnect(); } catch {}
+      }
+      portalHostObsMap.clear();
+      return;
+    }
+    const bodyKids = document.body.children;
+    for (let i = 0; i < bodyKids.length; i++) {
+      bindPortalHostObserver(bodyKids[i]);
+    }
+    for (const [el, pObs] of portalHostObsMap) {
+      if (!el.isConnected) {
+        try { pObs.disconnect(); } catch {}
+        portalHostObsMap.delete(el);
+      }
+    }
+  };
+
   const syncActiveSlashObservers = () => {
     if (!isChineseModeActive()) {
       for (const [, subObs] of activeInnerObs) {
@@ -4657,7 +4709,7 @@ try {
     for (let i = 0; i < menus.length; i++) {
       const m = menus[i];
       const portalRoot = m.closest("body > div") || m.parentElement || m;
-      if (portalRoot && portalRoot.id !== "root" && portalRoot.id !== "app") {
+      if (isOwnedPortalHost(portalRoot)) {
         liveRoots.add(portalRoot);
         bindSlashInnerObserver(portalRoot);
       } else {
@@ -4668,7 +4720,7 @@ try {
     const hoverCards = document.querySelectorAll('[data-testid="hover-card-title"]');
     for (let i = 0; i < hoverCards.length; i++) {
       const cardRoot = hoverCards[i].closest("body > div") || hoverCards[i].parentElement;
-      if (cardRoot && cardRoot.id !== "root" && cardRoot.id !== "app") {
+      if (isOwnedPortalHost(cardRoot)) {
         liveRoots.add(cardRoot);
         bindSlashInnerObserver(cardRoot);
       }
@@ -4680,17 +4732,46 @@ try {
       }
     }
   };
+
+  const clearSlashProbeTimers = () => {
+    for (const tid of slashProbeTimers) {
+      clearTimeout(tid);
+    }
+    slashProbeTimers.clear();
+  };
+
+  const probeSlashMenuSoon = () => {
+    if (!isChineseModeActive()) return;
+    clearSlashProbeTimers();
+    for (const delayMs of [16, 70, 180, 380]) {
+      const tid = setTimeout(() => {
+        slashProbeTimers.delete(tid);
+        if (!isChineseModeActive()) return;
+        syncPortalHostObservers();
+        syncActiveSlashObservers();
+        if (document.querySelector("[data-mention-menu]") || document.querySelector('[data-testid="menu-option-label"]')) {
+          scheduleDecorate(true);
+        }
+      }, delayMs);
+      slashProbeTimers.add(tid);
+    }
+  };
+
   const obs = new MutationObserver((mutations) => {
     if (!isChineseModeActive()) return;
     let relevant = false;
+    let portalListChanged = false;
     for (let i = 0; i < mutations.length; i++) {
       const m = mutations[i];
       if (m.addedNodes && m.addedNodes.length > 0) {
         for (let j = 0; j < m.addedNodes.length; j++) {
           const n = m.addedNodes[j];
-          if (n instanceof Element && (n.matches?.(slashTargetSel) || n.querySelector?.(slashTargetSel))) {
-            relevant = true;
-            break;
+          if (n instanceof Element) {
+            if (isOwnedPortalHost(n)) portalListChanged = true;
+            if (n.matches?.(slashTargetSel) || n.querySelector?.(slashTargetSel)) {
+              relevant = true;
+              break;
+            }
           }
         }
         if (relevant) break;
@@ -4699,24 +4780,49 @@ try {
         syncActiveSlashObservers();
       }
     }
+    if (portalListChanged) syncPortalHostObservers();
     if (relevant) {
       syncActiveSlashObservers();
       scheduleDecorate(true);
     }
   });
   const onSlashTriggerKey = (e) => {
-    if (e.key === "/" || e.key === "@" || e.key === "Escape") {
-      setTimeout(() => {
-        syncActiveSlashObservers();
-        if (document.querySelector("[data-mention-menu]")) scheduleDecorate(true);
-      }, 30);
+    if (
+      e.key === "/" ||
+      e.key === "@" ||
+      e.key === "Escape" ||
+      e.key === "Backspace" ||
+      e.key === "Process" ||
+      e.code === "Slash"
+    ) {
+      probeSlashMenuSoon();
     }
+  };
+  const onSlashInputOrComp = (e) => {
+    const t = e.target;
+    if (!(t instanceof Element)) return;
+    if (!t.closest?.('#antigravity\\.agentSidePanelInputBox, [contenteditable="true"]')) return;
+    const txt = (t.textContent || t.value || "").slice(-32);
+    if (txt.includes("/") || txt.includes("@") || document.querySelector("[data-mention-menu]")) {
+      probeSlashMenuSoon();
+    }
+  };
+  const onSlashFocusRestore = () => {
+    if (document.hidden) return;
+    syncPortalHostObservers();
+    syncActiveSlashObservers();
+    probeSlashMenuSoon();
   };
   const startSlashObservers = () => {
     if (!document.body) return;
     obs.observe(document.body, { childList: true, subtree: false });
+    syncPortalHostObservers();
     syncActiveSlashObservers();
     document.addEventListener("keydown", onSlashTriggerKey, true);
+    document.addEventListener("input", onSlashInputOrComp, true);
+    document.addEventListener("compositionend", onSlashInputOrComp, true);
+    window.addEventListener("focus", onSlashFocusRestore, true);
+    document.addEventListener("visibilitychange", onSlashFocusRestore, true);
   };
   if (document.body) {
     startSlashObservers();
@@ -4728,7 +4834,16 @@ try {
   }
   window.__ag_slash_skill_i18n_observer = obs;
   window.__ag_slash_portal_cleanup = () => {
+    clearSlashProbeTimers();
     document.removeEventListener("keydown", onSlashTriggerKey, true);
+    document.removeEventListener("input", onSlashInputOrComp, true);
+    document.removeEventListener("compositionend", onSlashInputOrComp, true);
+    window.removeEventListener("focus", onSlashFocusRestore, true);
+    document.removeEventListener("visibilitychange", onSlashFocusRestore, true);
+    for (const [, pObs] of portalHostObsMap) {
+      try { pObs.disconnect(); } catch {}
+    }
+    portalHostObsMap.clear();
     for (const [, subObs] of activeInnerObs) {
       try { subObs.disconnect(); } catch {}
     }

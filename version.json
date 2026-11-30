@@ -1,11 +1,10 @@
 {
-  "version": "2.2.7",
-  "publishedAt": "2026-11-30T16:30:00+08:00",
+  "version": "2.2.8",
+  "publishedAt": "2026-11-30T17:05:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "补全文件夹/工作区/项目「...」三点菜单全部漏翻词条：新增 Copy Workspace Name、Copy Project Name、Delete Workspace、Archive/Unarchive/Rename/Remove Workspace & Project 等 29 条工作区与项目操作映射",
-    "Windows 平台全量汉化齐平：显式补充 Reveal/Open in File Explorer、Move to Recycle Bin、Cancel (Ctrl+D)、Keep In System Tray、Exit Antigravity 与 Windows Terminal/PowerShell 词条",
-    "运行时跨平台双生自动扩展：expandCaseInsensitiveI18nDict 自动将全部 Project/项目、Cmd+、Finder、Menu Bar、System Preferences、Quit 词条衍生为 Workspace/工作区、Ctrl+、File Explorer/Explorer、System Tray、System Settings 与 Exit 变体及句首大小写双语映射"
+    "修复切换窗口、切换对话或中文输入法状态下输入 `/` 斜杠菜单偶尔失去汉化的问题：新增持久 Portal 宿主容器轻量监听（portalHostObsMap），解决复用旧 body > div 容器挂载菜单时漏检的问题",
+    "升级多拍防抖探测（probeSlashMenuSoon：16ms / 70ms / 180ms / 380ms），同步覆盖 keydown（兼容输入法 Process 与 Slash 键码）、input、compositionend 以及切回窗口的 focus / visibilitychange 事件"
   ]
 }
