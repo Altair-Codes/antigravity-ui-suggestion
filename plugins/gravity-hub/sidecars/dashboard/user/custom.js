@@ -389,13 +389,45 @@ try {
     }
   } catch {}
 
-  const bridgeFetch = (path, opts = {}) => {
+  const BRIDGE_FALLBACK_ORIGINS = [
+    "http://127.0.0.1:51989",
+    "http://127.0.0.1:51990",
+    "http://127.0.0.1:51991",
+    "http://127.0.0.1:51992",
+    "http://127.0.0.1:51993"
+  ];
+
+  const bridgeFetch = async (path, opts = {}) => {
     const active = window.__AG_SUITE_BRIDGE__ || bridge;
     if (!active || !active.origin || !active.token) {
-      return Promise.reject(new Error("本地桥接服务暂未就绪"));
+      throw new Error("本地桥接服务暂未就绪");
     }
     const headers = Object.assign({}, opts.headers || {}, { "X-Suite-Token": active.token });
-    return fetch(`${active.origin}${path}`, Object.assign({}, opts, { headers }));
+    const reqInit = Object.assign({}, opts, { headers });
+    try {
+      return await fetch(`${active.origin}${path}`, reqInit);
+    } catch (firstErr) {
+      // 当旧 Sidecar 重启切入固定端口段且宿主尚未重注入 CDP 时，用持久化 Token 自动探测存活桥接端口
+      for (const candOrigin of BRIDGE_FALLBACK_ORIGINS) {
+        if (candOrigin === active.origin) continue;
+        const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const tm = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 800) : null;
+        try {
+          const probe = await fetch(`${candOrigin}/api/suite-tps-monitor`, {
+            method: "GET",
+            headers: { "X-Suite-Token": active.token },
+            signal: ac ? ac.signal : undefined
+          });
+          if (probe && probe.ok) {
+            window.__AG_SUITE_BRIDGE__ = { origin: candOrigin, token: active.token };
+            return await fetch(`${candOrigin}${path}`, reqInit);
+          }
+        } catch {} finally {
+          if (tm) clearTimeout(tm);
+        }
+      }
+      throw firstErr;
+    }
   };
 
   function showMiniNotice(text, isError) {
@@ -1632,14 +1664,13 @@ try {
         persistLocalQuotaCache(payload, quotaState.updatedAt);
 
         const [postRes, asRes] = await Promise.allSettled([
-          fetch(`${b.origin}/api/suite-quota`, {
+          bridgeFetch("/api/suite-quota", {
             method: "POST",
-            headers: { "Content-Type": "application/json", "X-Suite-Token": b.token },
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ ...payload, agentBusy })
           }).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${b.origin}/api/suite-auto-switch?busy=${busyParam}`, {
-            method: "GET",
-            headers: { "X-Suite-Token": b.token }
+          bridgeFetch(`/api/suite-auto-switch?busy=${busyParam}`, {
+            method: "GET"
           }).then((r) => (r.ok ? r.json() : null))
         ]);
         if (asRes.status === "fulfilled" && asRes.value && asRes.value.ok) {
@@ -1651,13 +1682,11 @@ try {
       } else {
         // 宿主缺少 csrfToken 或 LS RPC 超时/为空时，直接走 Sidecar Bridge 秒级缓存/直连回退
         const [getRes, asRes] = await Promise.allSettled([
-          fetch(`${b.origin}/api/suite-quota${force ? "?refresh=1" : ""}`, {
-            method: "GET",
-            headers: { "X-Suite-Token": b.token }
+          bridgeFetch(`/api/suite-quota${force ? "?refresh=1" : ""}`, {
+            method: "GET"
           }).then((r) => (r.ok ? r.json() : null)),
-          fetch(`${b.origin}/api/suite-auto-switch?busy=${busyParam}`, {
-            method: "GET",
-            headers: { "X-Suite-Token": b.token }
+          bridgeFetch(`/api/suite-auto-switch?busy=${busyParam}`, {
+            method: "GET"
           }).then((r) => (r.ok ? r.json() : null))
         ]);
         if (asRes.status === "fulfilled" && asRes.value && asRes.value.ok) {

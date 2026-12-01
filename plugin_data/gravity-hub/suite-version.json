@@ -1,11 +1,11 @@
 {
-  "version": "2.2.10",
-  "publishedAt": "2026-12-01T15:00:00+08:00",
+  "version": "2.2.11",
+  "publishedAt": "2026-12-01T16:25:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复手动刷新额度实拉失效根因：兼容 SidecarApp 查询参数并接入宿主窗口 CDP 实时配额兜底，在多账号金库卡片与宿主实时额度浮窗均补齐手动「↻ 刷新额度」按钮与实测反馈",
-    "彻底修复一键热更新：动态读取最新桥接地址与 Token 解决旧弹窗点击无反应问题，新增更新断连 4 轮自愈重连",
-    "macOS 热更升级：install-mac.sh 新增 --update-only 原子热更通道与 GRAVITY_NODE_BIN 优先识别，后端新增代理规范化与 codeload.github.com 压缩包拉取兜底"
+    "彻底根治一键热更新报 Failed to fetch：改用两阶段脱离式更新（先同步热文件并立即返回 HTTP 200，再由独立后台进程延迟同步插件目录避免请求途中被宿主 SIGTERM 终止）",
+    "桥接服务跨重启自愈：持久化 suite-bridge-secret.json 密钥并优先绑定固定端口段 51989..51993，前端断连时自动探测存活端口透明重发",
+    "多账号额度体验升级：新增「✓ 标记离线已重置」按钮，升级两轮顺位候选兜底算法（健康优先 + 超过 30 分钟旧快照防死循环实测），并在离线卡片直接标出下次周重置时间"
   ]
 }

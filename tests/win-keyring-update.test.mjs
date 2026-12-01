@@ -553,4 +553,120 @@ test("Hot-update fixes: dynamic bridgeFetch, macOS --update-only atomic sync, an
   assert.ok(extSrc.includes("function buildProxyChildEnv("));
   assert.ok(extSrc.includes("codeload.github.com/Altair-Codes/antigravity-ui-suggestion"));
   assert.ok(extSrc.includes('"--update-only"'));
+  assert.ok(extSrc.includes("suite-bridge-secret.json") && extSrc.includes("detachedLaunched"));
+  assert.ok(cJs.includes("BRIDGE_FALLBACK_ORIGINS"));
+});
+
+test("Persistent bridgeToken, offline reset button, and two-pass stale candidate fallback work without ping-pong", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-offline-reset-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acct1@gmail.com";
+  const switchCalls = [];
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "acct1@gmail.com", isCurrent: activeEmail === "acct1@gmail.com" },
+        { email: "acct2@gmail.com", isCurrent: activeEmail === "acct2@gmail.com" },
+        { email: "acct3@gmail.com", isCurrent: activeEmail === "acct3@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+
+  // 1. 验证重启 Sidecar 后 bridgeToken 持久化不变
+  const ext1 = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  await ext1.waitReady();
+  const b1 = ext1.getBridgeInfo();
+  assert.ok(b1?.token && b1.token.length >= 32);
+  ext1.closeBridge();
+
+  const ext2 = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    await ext2.waitReady();
+    const b2 = ext2.getBridgeInfo();
+    assert.equal(b2.token, b1.token, "bridgeToken must persist across Sidecar restarts");
+
+    const routes = new Map();
+    ext2.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postQuota = routes.get("POST /api/suite-quota");
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+
+    const now0 = Date.parse("2026-12-01T08:00:00Z");
+    const futureWeekly = "2026-12-06T08:00:00Z";
+    const futureFiveH = "2026-12-01T12:00:00Z";
+
+    // 开启自动切号（周<=10%, 5h<=10%, 冷却 1 分钟）
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 1,
+      reloadWindow: false
+    });
+
+    // 预置快照：acct2 2 小时前周额度 4%（未到重置时间），acct3 1 小时前周额度 100%
+    postQuota({
+      email: "acct2@gmail.com",
+      now: now0 - 2 * 3600 * 1000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 4, weeklyResetTime: futureWeekly, fiveHourPct: 80, fiveHourResetTime: futureFiveH }]
+    });
+    postQuota({
+      email: "acct3@gmail.com",
+      now: now0 - 3600 * 1000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 100, weeklyResetTime: futureWeekly, fiveHourPct: 100, fiveHourResetTime: futureFiveH }]
+    });
+    postQuota({
+      email: "acct1@gmail.com",
+      now: now0,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 90, weeklyResetTime: futureWeekly, fiveHourPct: 60, fiveHourResetTime: futureFiveH }]
+    });
+
+    // 第 1 轮健康优先：即使 acct2 快照超过 30 分钟，也应跳过已知周 4% 的 acct2，优先把 acct3 作为下一顺位
+    const stBefore = getAuto({});
+    assert.equal(stBefore.nextTargetEmail, "acct3@gmail.com");
+
+    // 2. 当 acct3 也曾在 45 分钟前耗尽到 5%（全员快照均 <=10%）时，第 2 轮兜底应挑 >=30m 的 acct2 实测一次
+    postQuota({
+      email: "acct3@gmail.com",
+      now: now0 - 45 * 60 * 1000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 5, weeklyResetTime: futureWeekly, fiveHourPct: 5, fiveHourResetTime: futureFiveH }]
+    });
+    const stFallback = getAuto({ now: now0 });
+    assert.equal(stFallback.nextTargetEmail, "acct2@gmail.com");
+
+    // 3. 点击「✓ 标记离线已重置」：仅离线账号（acct2/acct3）变为 100% 且带 manualResetAt，当前在线 acct1 保持 90%/60%
+    const stAfterReset = postAuto({ resetOfflineSnapshots: true, now: now0 + 1000 });
+    const a1 = stAfterReset.accounts.find((a) => a.email === "acct1@gmail.com");
+    const a2 = stAfterReset.accounts.find((a) => a.email === "acct2@gmail.com");
+    const a3 = stAfterReset.accounts.find((a) => a.email === "acct3@gmail.com");
+    assert.equal(a1.pools.find((p) => p.key === "gemini-weekly").weeklyPct, 90);
+    assert.equal(a1.manualResetAt, 0);
+    assert.equal(a2.pools.find((p) => p.key === "gemini-weekly").weeklyPct, 100);
+    assert.ok(a2.manualResetAt > 0);
+    assert.equal(a3.pools.find((p) => p.key === "gemini-weekly").weeklyPct, 100);
+    assert.ok(a3.manualResetAt > 0);
+
+    const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    assert.ok(idxHtml.includes("nb-btn-reset-offline-quota"));
+    assert.ok(appJs.includes("resetOfflineSnapshots") && appJs.includes("fmtShortReset"));
+  } finally {
+    ext2.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

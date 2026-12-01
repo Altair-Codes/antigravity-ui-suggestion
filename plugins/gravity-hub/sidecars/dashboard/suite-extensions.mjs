@@ -976,8 +976,57 @@ export function initSuiteExtensions({
     };
   }
 
+  function resetOfflineAccountSnapshots(curCfg, now = Date.now()) {
+    const vault = getVaultSnapshot();
+    const activeEmail = String(vault.currentEmail || cachedQuota?.email || "").trim();
+    const activeLower = activeEmail.toLowerCase();
+    const nextSnaps = { ...(curCfg?.accountQuotaSnapshots || {}) };
+
+    for (const acc of vault.accounts || []) {
+      const em = String(acc?.email || "").trim();
+      if (!em || (activeLower && em.toLowerCase() === activeLower)) continue;
+      // 清理可能大小写不一致的旧键
+      for (const k of Object.keys(nextSnaps)) {
+        if (k.toLowerCase() === em.toLowerCase() && k !== em) delete nextSnaps[k];
+      }
+      const prev = nextSnaps[em] && typeof nextSnaps[em] === "object" ? nextSnaps[em] : {};
+      const prevPools = prev.pools && typeof prev.pools === "object" ? prev.pools : {};
+      const baseKeys = new Set(["gemini-weekly", "3p-weekly", ...Object.keys(prevPools)]);
+      const pools = {};
+      const flat = {};
+      for (const pk of baseKeys) {
+        const oldP = prevPools[pk] || {};
+        const defLabel =
+          pk === "gemini-weekly"
+            ? "Gemini 核心池"
+            : pk === "3p-weekly"
+            ? "Claude / GPT"
+            : pk === "gemini-argon-wtu-weekly"
+            ? "Gemini 4 Argon"
+            : oldP.label || pk;
+        pools[pk] = {
+          key: pk,
+          label: oldP.label || defLabel,
+          weeklyPct: 100,
+          weeklyResetTime: "",
+          fiveHourPct: 100,
+          fiveHourResetTime: ""
+        };
+        flat[pk] = 100;
+      }
+      nextSnaps[em] = {
+        ...flat,
+        updatedAt: now,
+        manualResetAt: now,
+        pools
+      };
+    }
+    return nextSnaps;
+  }
+
   function saveAutoSwitchConfig(patch) {
     const cur = loadAutoSwitchConfig();
+    const now = Number(patch?.now) || Date.now();
     const next = {
       ...cur,
       ...(typeof patch?.enabled === "boolean" ? { enabled: patch.enabled } : {}),
@@ -994,6 +1043,9 @@ export function initSuiteExtensions({
       ...(typeof patch?.reloadWindow === "boolean" ? { reloadWindow: patch.reloadWindow } : {}),
       ...(Array.isArray(patch?.accountOrder)
         ? { accountOrder: [...new Set(patch.accountOrder.map((x) => String(x || "").trim()).filter(Boolean))] }
+        : {}),
+      ...(patch?.resetOfflineSnapshots === true
+        ? { accountQuotaSnapshots: resetOfflineAccountSnapshots(cur, now) }
         : {})
     };
     breachStreak = { email: "", ruleKey: "", count: 0, firstAt: 0, lastAt: 0 };
@@ -1159,26 +1211,37 @@ export function initSuiteExtensions({
       if (acc.email.toLowerCase() !== activeLower) rotated.push(acc);
     }
     if (rotated.length === 0) return null;
-    // 严格按用户设定的切换顺序轮换；跳过近 30 分钟内已知任一限额不足且尚未重置的账号
+    // 第 1 轮：严格按顺位优先选择已知余量充足（或未建快照/已到期重置）的候选账号
+    const isBlockedBySnap = (snap) => {
+      if (!snap) return false;
+      const eff = resolveEffectivePoolSnapshot(snap, monitoredBucketId || cfg?.poolKey, now);
+      if (!eff) return false;
+      const wBlocked =
+        checkWeekly &&
+        !eff.resetRecovered &&
+        typeof eff.effectiveWeeklyPct === "number" &&
+        eff.effectiveWeeklyPct <= weeklyTh;
+      const hBlocked =
+        checkFiveHour &&
+        !eff.fiveHourResetRecovered &&
+        typeof eff.effectiveFiveHourPct === "number" &&
+        eff.effectiveFiveHourPct <= fiveHourTh;
+      return Boolean(wBlocked || hBlocked);
+    };
+
     for (const cand of rotated) {
       const snap = findAccountSnapshot(snaps, cand.email);
-      if (snap && now - (snap.updatedAt || 0) < 30 * 60 * 1000) {
-        const eff = resolveEffectivePoolSnapshot(snap, monitoredBucketId || cfg?.poolKey, now);
-        if (eff) {
-          const wBlocked =
-            checkWeekly &&
-            !eff.resetRecovered &&
-            typeof eff.effectiveWeeklyPct === "number" &&
-            eff.effectiveWeeklyPct <= weeklyTh;
-          const hBlocked =
-            checkFiveHour &&
-            !eff.fiveHourResetRecovered &&
-            typeof eff.effectiveFiveHourPct === "number" &&
-            eff.effectiveFiveHourPct <= fiveHourTh;
-          if (wBlocked || hBlocked) continue;
-        }
+      if (!isBlockedBySnap(snap)) {
+        return cand;
       }
-      return cand;
+    }
+
+    // 第 2 轮（提前重置兜底）：若全部候选的本地快照均不足，按顺位挑快照已超过 30 分钟的离线号实测一次（切入后 updatedAt 刷新，不会死循环）
+    for (const cand of rotated) {
+      const snap = findAccountSnapshot(snaps, cand.email);
+      if (snap && now - (snap.updatedAt || 0) >= 30 * 60 * 1000) {
+        return cand;
+      }
     }
     return null;
   }
@@ -1570,7 +1633,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.10", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.11", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -1691,45 +1754,103 @@ export function initSuiteExtensions({
         }
       }
 
-      const cmd = process.platform === "win32" ? "powershell.exe" : "bash";
-      const args = process.platform === "win32"
-        ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1"), "-UpdateOnly"]
-        : [path.join(tmpDir, "install-mac.sh"), "--update-only"];
-
-      const output = await execAsync(cmd, args, { cwd: tmpDir, env: childEnv, timeout: 90000, windowsHide: true });
-
       const newVer = readJsonSafe(path.join(tmpDir, "version.json"), null);
-      if (newVer && newVer.version) {
-        writeJsonSafe(versionFile, newVer);
-        const st = readJsonSafe(updateStateFile, {});
-        writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: Date.now(), dismissedVersion: "" });
-        cachedRemote = newVer;
-        lastRemoteCheckAt = Date.now();
+      const srcCustomJs = path.join(tmpDir, "plugin_data", "gravity-hub", "custom.js");
+      if (!newVer || !newVer.version || !fs.existsSync(srcCustomJs)) {
+        throw new Error("拉取到的更新包不完整（缺少 version.json 或 custom.js），请稍后重试");
       }
+
+      // 第一阶段：趁当前 Sidecar 存活，先将热生效配置/脚本/词典与新版本号写入数据目录并立即触发宿主窗口热注入
+      const normData = path.resolve(dataDir);
+      const normTmp = path.resolve(os.tmpdir());
+      const isTmpTest = Boolean(process.env.NODE_TEST_CONTEXT || normData.startsWith(normTmp));
+      const hotTargetDirs = isTmpTest
+        ? [dataDir]
+        : [
+            ...new Set([
+              dataDir,
+              path.join(appDataDir, "plugin_data", "gravity-hub"),
+              path.join(appDataDir, "sidecar_data", "gravity-hub", "dashboard")
+            ])
+          ];
+      for (const dstDir of hotTargetDirs) {
+        try {
+          fs.mkdirSync(dstDir, { recursive: true });
+          for (const fname of ["custom.css", "custom.js", "i18n.override.json"]) {
+            const sf = path.join(tmpDir, "plugin_data", "gravity-hub", fname);
+            if (fs.existsSync(sf)) fs.copyFileSync(sf, path.join(dstDir, fname));
+          }
+          const cfgSrc = path.join(tmpDir, "plugin_data", "gravity-hub", "config.json");
+          const cfgDst = path.join(dstDir, "config.json");
+          if (fs.existsSync(cfgSrc) && !fs.existsSync(cfgDst)) {
+            fs.copyFileSync(cfgSrc, cfgDst);
+          }
+          writeJsonSafe(path.join(dstDir, "suite-version.json"), newVer);
+        } catch {}
+      }
+
+      writeJsonSafe(versionFile, newVer);
+      const st = readJsonSafe(updateStateFile, {});
+      writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: Date.now(), dismissedVersion: "" });
+      cachedRemote = newVer;
+      lastRemoteCheckAt = Date.now();
 
       if (typeof reloadAll === "function") {
         try { await reloadAll(); } catch {}
       }
 
-      appendHubBootLog(`update success via=${fetchMethod} version=${newVer?.version || getLocalVersionInfo().version}`);
+      // 第二阶段：使用脱离父进程的独立后台进程在 HTTP 200 返回 450ms 后再同步 plugins/ 目录，彻底避免宿主检测到文件变更立即 SIGTERM 杀掉当前 Sidecar 造成 Failed to fetch
+      let detachedLaunched = false;
+      if (process.platform === "win32") {
+        const winArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1"), "-UpdateOnly"];
+        const escPs = (v) => String(v || "").replace(/'/g, "''");
+        const psCmd = [
+          "Start-Sleep -Milliseconds 450",
+          `try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escPs(winArgs[4])}' '${escPs(winArgs[5])}' *> $null } catch {}`,
+          `Remove-Item -LiteralPath '${escPs(tmpDir)}' -Recurse -Force -ErrorAction SilentlyContinue`,
+          `Remove-Item -LiteralPath '${escPs(archivePath)}' -Force -ErrorAction SilentlyContinue`
+        ].join("; ");
+        const bg = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(psCmd, "utf16le").toString("base64")], {
+          cwd: safeCwd,
+          env: childEnv,
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true
+        });
+        bg.unref();
+        detachedLaunched = true;
+      } else {
+        const macArgs = [path.join(tmpDir, "install-mac.sh"), "--update-only"];
+        const shCmd = 'sleep 0.45; /bin/bash "$1" "$2" >> "$3" 2>&1 || true; rm -rf "$4" "$5"';
+        const bg = spawn("/usr/bin/nohup", ["/bin/sh", "-c", shCmd, "_", macArgs[0], macArgs[1], bootLogFile, tmpDir, archivePath], {
+          cwd: safeCwd,
+          env: childEnv,
+          detached: true,
+          stdio: "ignore"
+        });
+        bg.unref();
+        detachedLaunched = true;
+      }
+
+      appendHubBootLog(`update success via=${fetchMethod} version=${newVer.version} detached=${detachedLaunched}`);
+      setTimeout(() => { updateInProgress = false; }, 2500).unref?.();
       return {
         ok: true,
-        updatedTo: newVer?.version || getLocalVersionInfo().version,
+        updatedTo: newVer.version,
         needsRestart: true,
         via: fetchMethod,
-        log: String(output).slice(-800)
+        log: "样式已热生效，后台正在静默完成插件文件同步"
       };
     } catch (err) {
+      updateInProgress = false;
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(archivePath, { force: true }); } catch {}
       const msg = err instanceof Error ? err.message : String(err);
       appendHubBootLog(`update failed: ${msg}`);
       const hint = msg.includes("Unable to read current working directory")
         ? "（当前 Sidecar 工作目录已失效，请重启一次 Antigravity 或在仓库目录执行一次 bash install-mac.sh 后重试）"
         : "";
       return { ok: false, error: `${msg}${hint}` };
-    } finally {
-      updateInProgress = false;
-      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
-      try { fs.rmSync(archivePath, { force: true }); } catch {}
     }
   }
 
@@ -1980,6 +2101,7 @@ export function initSuiteExtensions({
           isNext: Boolean(nextTargetEmail && a.email.toLowerCase() === nextTargetEmail.toLowerCase()),
           lastWeekly: acctSnap,
           snapshotUpdatedAt: acctSnap?.updatedAt || 0,
+          manualResetAt: acctSnap?.manualResetAt || 0,
           pools: formatAccountPools(acctSnap, now)
         };
       })
@@ -2542,8 +2664,27 @@ ${relaunchLine}
     };
   }
 
-  // 启动带随机 Token 的本地 CORS 桥接服务，专供 Antigravity 宿主窗口 (custom.js) 直接调用
-  const bridgeToken = crypto.randomBytes(16).toString("hex");
+  // 启动带持久化密钥与固定优先端口段的本地 CORS 桥接服务，确保 Sidecar 重启后宿主窗口无需重开即可继续通信
+  const isBridgeTestEnv = Boolean(
+    process.env.NODE_TEST_CONTEXT || path.resolve(dataDir).startsWith(path.resolve(os.tmpdir()))
+  );
+  const bridgeSecretFile = isBridgeTestEnv
+    ? path.join(dataDir, "suite-bridge-secret.json")
+    : path.join(appDataDir, "plugin_data", "gravity-hub", "suite-bridge-secret.json");
+  const bridgeToken = (() => {
+    try {
+      const existing = readJsonSafe(bridgeSecretFile, null);
+      if (existing && typeof existing.token === "string" && /^[0-9a-f]{32,}$/i.test(existing.token)) {
+        return existing.token;
+      }
+    } catch {}
+    const generated = crypto.randomBytes(24).toString("hex");
+    try {
+      fs.mkdirSync(path.dirname(bridgeSecretFile), { recursive: true });
+      fs.writeFileSync(bridgeSecretFile, JSON.stringify({ token: generated }, null, 2), { encoding: "utf8", mode: 0o600 });
+    } catch {}
+    return generated;
+  })();
   let bridgeOrigin = "";
 
   const bridgeServer = http.createServer(async (req, res) => {
@@ -2698,13 +2839,48 @@ ${relaunchLine}
     res.end(JSON.stringify(result));
   });
 
-  bridgeServer.listen(0, "127.0.0.1", () => {
-    const addr = bridgeServer.address();
-    if (addr && typeof addr === "object") {
-      bridgeOrigin = `http://127.0.0.1:${addr.port}`;
-      appendHubBootLog(`bridge listening on 127.0.0.1:${addr.port} sidecarPort=${process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || ""}`);
+  let bridgeClosed = false;
+  const bridgeCandidatePorts = isBridgeTestEnv ? [0] : [51989, 51989, 51990, 51991, 51992, 51993, 0];
+  const bridgeReadyPromise = (async () => {
+    for (let idx = 0; idx < bridgeCandidatePorts.length; idx++) {
+      if (bridgeClosed) return null;
+      const port = bridgeCandidatePorts[idx];
+      const bound = await new Promise((resolve) => {
+        const onError = (err) => {
+          bridgeServer.removeListener("listening", onListening);
+          resolve({ ok: false, code: err?.code || "" });
+        };
+        const onListening = () => {
+          bridgeServer.removeListener("error", onError);
+          resolve({ ok: true });
+        };
+        bridgeServer.once("error", onError);
+        bridgeServer.once("listening", onListening);
+        try {
+          bridgeServer.listen(port, "127.0.0.1");
+        } catch (err) {
+          bridgeServer.removeListener("error", onError);
+          bridgeServer.removeListener("listening", onListening);
+          resolve({ ok: false, code: err?.code || "" });
+        }
+      });
+      if (bound.ok) {
+        const addr = bridgeServer.address();
+        if (addr && typeof addr === "object") {
+          bridgeOrigin = `http://127.0.0.1:${addr.port}`;
+          appendHubBootLog(`bridge listening on 127.0.0.1:${addr.port} sidecarPort=${process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || ""}`);
+        }
+        return bridgeOrigin;
+      }
+      if (idx === 0 && bound.code === "EADDRINUSE") {
+        await new Promise((r) => {
+          const t = setTimeout(r, 180);
+          t.unref?.();
+        });
+      }
     }
-  });
+    return null;
+  })();
 
   function parseBody(e) {
     if (!e) return {};
@@ -2846,9 +3022,11 @@ ${relaunchLine}
 
   return {
     getBridgeInfo: () => (bridgeOrigin ? { origin: bridgeOrigin, token: bridgeToken } : null),
+    waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
     registerOnOe,
     closeBridge: () => {
+      bridgeClosed = true;
       try { historyIndex.close(); } catch {}
       try { bridgeServer.close(); } catch {}
     }

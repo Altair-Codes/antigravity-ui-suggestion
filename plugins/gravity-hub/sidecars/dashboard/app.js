@@ -510,6 +510,17 @@
           if (/gemini/i.test(key || lbl || "")) return "Gemini";
           return lbl || key;
         };
+        const fmtShortReset = (iso) => {
+          if (!iso) return "";
+          const ms = Date.parse(iso);
+          if (!Number.isFinite(ms)) return "";
+          const d = new Date(ms);
+          const mm = String(d.getMonth() + 1).padStart(2, "0");
+          const dd = String(d.getDate()).padStart(2, "0");
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mi = String(d.getMinutes()).padStart(2, "0");
+          return `${mm}/${dd} ${hh}:${mi}重置`;
+        };
         listEl.innerHTML = accounts
           .map((a, idx) => {
             const pools = Array.isArray(a.pools) ? a.pools : [];
@@ -521,14 +532,21 @@
                       const hPct = typeof p.effectiveFiveHourPct === "number" ? p.effectiveFiveHourPct : p.fiveHourPct;
                       const minPct = hPct !== null && typeof hPct === "number" ? Math.min(wPct, hPct) : wPct;
                       const col = pctColor(minPct);
-                      const wTxt = p.resetRecovered ? "周已重置≈100%" : `周 ${wPct}%`;
+                      const wResetHint =
+                        !a.isCurrent && !p.resetRecovered && typeof wPct === "number" && wPct < 100 && p.weeklyResetTime
+                          ? `(${fmtShortReset(p.weeklyResetTime)})`
+                          : "";
+                      const wTxt = p.resetRecovered ? "周已重置≈100%" : `周 ${wPct}%${wResetHint}`;
                       const hTxt = hPct !== null && typeof hPct === "number" ? ` · ${p.fiveHourResetRecovered ? "5h已重置≈100%" : `5h ${hPct}%`}` : "";
                       const txt = `${shortPoolName(p.label, p.key)} ${wTxt}${hTxt}`;
                       return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44">${esc(txt)}</span>`;
                     })
                     .join("")}</div>`
                 : "";
-            const agoTxt = a.snapshotUpdatedAt ? `<span class="nb-muted" style="font-size:10.5px;">${fmtSyncAgo(a.snapshotUpdatedAt)}</span>` : "";
+            const agoLabel = !a.isCurrent && a.manualResetAt
+              ? "手动标记已重置"
+              : (a.snapshotUpdatedAt ? fmtSyncAgo(a.snapshotUpdatedAt) : "");
+            const agoTxt = agoLabel ? `<span class="nb-muted" style="font-size:10.5px;">${esc(agoLabel)}</span>` : "";
             return `
               <div class="nb-order-item${a.isNext ? " is-next" : ""}">
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;">
@@ -682,6 +700,22 @@
       const j = await r.json();
       showToast(j.ok ? "已将当前登录账号凭据保存至引力金库" : `保存失败：${j.error || ""}`);
       syncAutoSwitch();
+    } finally {
+      b.disabled = false;
+    }
+  });
+  document.getElementById("nb-btn-reset-offline-quota")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await apiFetch("/api/suite-auto-switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resetOfflineSnapshots: true })
+      });
+      const j = await r.json();
+      showToast(j.ok ? "✓ 已将离线备选账号标记为 100% 已重置（切入后将自动回写最新实测额度）" : "操作失败，请重试");
+      await syncAutoSwitch();
     } finally {
       b.disabled = false;
     }
