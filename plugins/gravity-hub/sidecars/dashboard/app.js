@@ -325,6 +325,39 @@
     } catch {}
   }
 
+  let maskAccountsState = lsGet("nb.analytics.maskAccounts", "0") === "1";
+
+  function maskAccountLocal(str) {
+    const s = String(str || "").trim();
+    if (!s || !maskAccountsState) return s;
+    if (s.length >= 7) return `${s.slice(0, 3)}****${s.slice(-3)}`;
+    if (s.length >= 4) return `${s.slice(0, 2)}****${s.slice(-1)}`;
+    if (s.length >= 2) return `${s.slice(0, 1)}***`;
+    return "*";
+  }
+
+  function maskAccountEmail(email) {
+    const s = String(email || "").trim();
+    if (!s || !maskAccountsState) return s;
+    const at = s.indexOf("@");
+    if (at <= 0) return maskAccountLocal(s);
+    return `${maskAccountLocal(s.slice(0, at))}@${s.slice(at + 1)}`;
+  }
+
+  function maskEmailsInText(text) {
+    const raw = String(text || "");
+    if (!raw || !maskAccountsState) return raw;
+    return raw.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (em) => maskAccountEmail(em));
+  }
+
+  function syncMaskAccountsBtn() {
+    const btn = document.getElementById("nb-btn-mask-accounts");
+    if (!btn) return;
+    btn.classList.toggle("is-active", maskAccountsState);
+    btn.textContent = maskAccountsState ? "👁 显示账号" : "🙈 隐藏账号";
+  }
+  syncMaskAccountsBtn();
+
   async function refreshQuota(force = false) {
     try {
       const r = await apiFetch(`/api/suite-quota${force ? "?refresh=1" : ""}`, { method: "GET" });
@@ -340,7 +373,7 @@
         return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: 0 };
       }
       if (badge) {
-        badge.textContent = `${data.planName || "Google AI"}${data.email ? " · " + data.email : ""}`;
+        badge.textContent = `${data.planName || "Google AI"}${data.email ? " · " + maskAccountEmail(data.email) : ""}`;
       }
       if (updEl && data.updatedAt) {
         const dt = new Date(data.updatedAt);
@@ -460,7 +493,7 @@
       if (activeBadge) {
         activeBadge.style.display = cfg.enabled ? "inline-flex" : "none";
         activeBadge.textContent = j.nextTargetEmail
-          ? `${ruleText} → ${j.nextTargetEmail.split("@")[0]}`
+          ? `${ruleText} → ${maskAccountLocal(j.nextTargetEmail.split("@")[0])}`
           : `${ruleText} 自动切号`;
       }
       if (summaryEl) {
@@ -486,10 +519,11 @@
         const lastLog = cfg.lastSwitchAt
           ? ` · 上次自动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}（${cfg.lastTriggerReason || ""}）`
           : "";
-        summaryEl.textContent =
+        const rawSummary =
           j.vaultCount >= 2
             ? `${monNote}轮换队列已就绪（共 ${j.vaultCount} 个账号${j.nextTargetEmail ? "，下一顺位：" + j.nextTargetEmail : ""}），可用 ↑/↓ 调整顺位${guardNote}${coolNote}${lastLog}`
             : `${monNote}当前金库已存 ${j.vaultCount} 个账号。先点「+ 保存当前账号入库」，切换登录其他账号后再保存一次即可启用自动轮换${guardNote}${lastLog}`;
+        summaryEl.textContent = maskEmailsInText(rawSummary);
       }
       if (listEl) {
         const accounts = j.accounts || [];
@@ -552,7 +586,7 @@
                 <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;">
                   <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
                     <span class="nb-order-idx">#${a.orderIndex || idx + 1}</span>
-                    <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(a.email)}</span>
+                    <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(maskAccountEmail(a.email))}</span>
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
                     ${a.isNext ? `<span class="nb-badge">下一顺位</span>` : ""}
                     ${agoTxt}
@@ -600,7 +634,7 @@
                 body: JSON.stringify({ email, reloadWindow: document.getElementById("nb-as-reload")?.checked !== false })
               });
               const resJson = await r.json();
-              showToast(resJson.ok ? `已切换至 ${email}，正在刷新宿主窗口...` : `切换失败：${resJson.error || ""}`);
+              showToast(resJson.ok ? `已切换至 ${maskAccountEmail(email)}，正在刷新宿主窗口...` : `切换失败：${resJson.error || ""}`);
               syncAutoSwitch();
             } finally {
               btn.disabled = false;
@@ -630,7 +664,7 @@
                 body: JSON.stringify({ email })
               });
               const resJson = await r.json();
-              showToast(resJson.ok ? `已从金库移除 ${email}` : `移除失败：${resJson.error || ""}`);
+              showToast(resJson.ok ? `已从金库移除 ${maskAccountEmail(email)}` : `移除失败：${resJson.error || ""}`);
               syncAutoSwitch();
             } finally {
               btn.disabled = false;
@@ -719,6 +753,13 @@
     } finally {
       b.disabled = false;
     }
+  });
+  document.getElementById("nb-btn-mask-accounts")?.addEventListener("click", async () => {
+    maskAccountsState = !maskAccountsState;
+    syncMaskAccountsBtn();
+    await persistAccountPrefs({ maskAccounts: maskAccountsState });
+    await Promise.all([refreshQuota(false), syncAutoSwitch()]);
+    showToast(maskAccountsState ? "🙈 已开启账号隐私脱敏，可安心截图分享" : "👁 已恢复完整账号显示");
   });
 
   // 5. 全量会话与全局 SQLite 遥测引擎 + 交互式图表 + 热力图
@@ -940,7 +981,8 @@
   let accountPrefs = {
     hideUntracked: lsGet("nb.analytics.hideUntracked", "0") === "1",
     assignUntrackedTo: lsGet("nb.analytics.assignUntrackedTo", ""),
-    heatmapDays: normalizeHeatmapDays(lsGet("nb.analytics.heatmapDays", "30"))
+    heatmapDays: normalizeHeatmapDays(lsGet("nb.analytics.heatmapDays", "30")),
+    maskAccounts: maskAccountsState
   };
   let customStart = lsGet("nb.analytics.customStart", formatDateKeyLocal(new Date(Date.now() - 6 * 86400000)));
   let customEnd = lsGet("nb.analytics.customEnd", formatDateKeyLocal(new Date()));
@@ -2039,7 +2081,7 @@
       const prevVal = accountPrefs.assignUntrackedTo || "";
       assignSel.innerHTML =
         `<option value="">单独列出（不归属）</option>` +
-        realEmails.map((em) => `<option value="${esc(em)}">归属至 ${esc(em)}</option>`).join("");
+        realEmails.map((em) => `<option value="${esc(em)}">归属至 ${esc(maskAccountEmail(em))}</option>`).join("");
       assignSel.value = realEmails.includes(prevVal) ? prevVal : "";
       assignSel.disabled = realEmails.length === 0;
     }
@@ -2055,9 +2097,14 @@
   async function persistAccountPrefs(patch) {
     accountPrefs = { ...accountPrefs, ...patch };
     accountPrefs.heatmapDays = normalizeHeatmapDays(accountPrefs.heatmapDays);
+    if (typeof patch?.maskAccounts === "boolean") {
+      maskAccountsState = patch.maskAccounts;
+    }
+    accountPrefs.maskAccounts = Boolean(maskAccountsState);
     lsSet("nb.analytics.hideUntracked", accountPrefs.hideUntracked ? "1" : "0");
     lsSet("nb.analytics.assignUntrackedTo", accountPrefs.assignUntrackedTo || "");
     lsSet("nb.analytics.heatmapDays", String(accountPrefs.heatmapDays));
+    lsSet("nb.analytics.maskAccounts", maskAccountsState ? "1" : "0");
     try {
       await apiFetch("/api/suite-account-prefs", {
         method: "POST",
@@ -2279,10 +2326,10 @@
 
         const untrackedAssignBtn =
           a.isUntracked && primaryRealEmail
-            ? `<button type="button" class="nb-btn ghost nb-btn-sm" data-nb-assign-untracked="${esc(primaryRealEmail)}" title="将开启账号追踪前的早期历史合并计入主账号">一键归属至 ${esc(primaryRealEmail.split("@")[0])}</button>`
+            ? `<button type="button" class="nb-btn ghost nb-btn-sm" data-nb-assign-untracked="${esc(primaryRealEmail)}" title="将开启账号追踪前的早期历史合并计入主账号">一键归属至 ${esc(maskAccountLocal(primaryRealEmail.split("@")[0]))}</button>`
             : "";
 
-        const dispAcctName = a.isUntracked ? "早期未跟踪历史数据" : a.account;
+        const dispAcctName = a.isUntracked ? "早期未跟踪历史数据" : maskAccountEmail(a.account);
         return `
           <div class="nb-acct-row">
             <div class="nb-acct-top">
@@ -4348,11 +4395,17 @@
       if (r.ok) {
         const j = await r.json();
         if (j && j.ok) {
+          maskAccountsState = Boolean(j.maskAccounts);
+          lsSet("nb.analytics.maskAccounts", maskAccountsState ? "1" : "0");
+          syncMaskAccountsBtn();
           accountPrefs = {
             hideUntracked: Boolean(j.hideUntracked),
             assignUntrackedTo: typeof j.assignUntrackedTo === "string" ? j.assignUntrackedTo : "",
-            heatmapDays: normalizeHeatmapDays(j.heatmapDays)
+            heatmapDays: normalizeHeatmapDays(j.heatmapDays),
+            maskAccounts: maskAccountsState
           };
+          refreshQuota(false);
+          syncAutoSwitch();
         }
       }
     } catch {}

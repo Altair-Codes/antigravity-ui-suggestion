@@ -402,6 +402,12 @@ html[data-nb-fx-idle="1"] .nb-logo {
   color: var(--nb-fg);
 }
 
+.nb-btn.ghost.is-active {
+  background: rgba(138, 180, 248, 0.16);
+  border-color: rgba(138, 180, 248, 0.55);
+  color: #a8c7fa;
+}
+
 .nb-select,
 .nb-input-num {
   background: rgba(255, 255, 255, 0.05);
@@ -1793,6 +1799,12 @@ html[data-theme="light"] .nb-btn.ghost {
   background: rgba(0, 0, 0, 0.03);
   border-color: rgba(0, 0, 0, 0.12);
   color: #3c4043;
+}
+
+html[data-theme="light"] .nb-btn.ghost.is-active {
+  background: rgba(26, 115, 232, 0.1);
+  border-color: rgba(26, 115, 232, 0.45);
+  color: #1a73e8;
 }
 
 html[data-theme="light"] .nb-seg {

@@ -670,3 +670,71 @@ test("Persistent bridgeToken, offline reset button, and two-pass stale candidate
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("Account privacy masking persists maskAccounts pref and masks cockpit email displays", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-mask-pref-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const ext = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub") });
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const getPrefs = routes.get("GET /api/suite-account-prefs");
+    const postPrefs = routes.get("POST /api/suite-account-prefs");
+
+    assert.equal(getPrefs().maskAccounts, false);
+    const savedOn = postPrefs({ maskAccounts: true });
+    assert.equal(savedOn.maskAccounts, true);
+    assert.equal(getPrefs().maskAccounts, true);
+    const savedOff = postPrefs({ maskAccounts: false });
+    assert.equal(savedOff.maskAccounts, false);
+
+    const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const cssTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    assert.ok(idxHtml.includes("nb-btn-mask-accounts"));
+    assert.ok(cssTxt.includes(".nb-btn.ghost.is-active"));
+    assert.ok(appJs.includes("maskAccountEmail") && appJs.includes("maskEmailsInText"));
+
+    // 校验脱敏函数风格：song2219463270@gmail.com -> son****270@gmail.com
+    const fnMatch = appJs.match(/function maskAccountLocal[\s\S]*?return "\*";\s*\}/);
+    assert.ok(fnMatch);
+    const maskLocal = new Function("maskAccountsState", `${fnMatch[0]} return maskAccountLocal;`);
+    assert.equal(maskLocal(true)("song2219463270"), "son****270");
+    assert.equal(maskLocal(true)("abcd"), "ab****d");
+    assert.equal(maskLocal(false)("song2219463270"), "song2219463270");
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Model selector keeps inline leading space before High/Medium/Low and translates Orchestrator model effort suffixes", async () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  const cssSrc = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const i18nDict = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
+
+  // 验证注入函数内的空格保留规则（不裁单行前导单空格，仍裁多行缩进）
+  const idxFn = mainSrc.indexOf("if(at.test(f)&&rt.test(h)&&");
+  assert.ok(idxFn > 0, "main.mjs must preserve inline leading space before CJK translation");
+  assert.ok(cssSrc.includes('button[data-testid="model-selector-trigger"] span [class*="opacity-"]'), "custom.css must space effort span");
+  assert.equal(i18nDict["Upgrade to AI Ultra"], "升级至 AI Ultra");
+
+  // 直接解析并评估注入引擎模板中的正则，确保内嵌脚本无转义语法错且匹配预期文案
+  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
+  const idxPatEnd = mainSrc.indexOf("],", idxPat);
+  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
+  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
+  const patterns = new Function(`return ${rawArrLiteral}`)();
+  const applyPattern = (input) => {
+    const trimmed = input.trim();
+    for (const p of patterns) {
+      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
+    }
+    return input;
+  };
+  assert.equal(applyPattern("Gemini 4 Neon High"), "Gemini 4 Neon 高");
+  assert.equal(applyPattern(" Gemini 4 Carbon Medium"), " Gemini 4 Carbon 中");
+  assert.equal(applyPattern("Claude Opus 5.5 Low"), "Claude Opus 5.5 低");
+  assert.equal(applyPattern("Gemini 4 Neon XHigh"), "Gemini 4 Neon 极高");
+});

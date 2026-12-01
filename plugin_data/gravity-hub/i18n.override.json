@@ -219,5 +219,9 @@
   "Our fastest model": "响应最快的模型",
   "This model is being deprecated and will be removed soon.": "该模型即将弃用并下线。",
   "This model will be removed soon.": "该模型即将下线。",
-  "This model is leaving soon.": "该模型即将下线。"
+  "This model is leaving soon.": "该模型即将下线。",
+  "Upgrade to AI Ultra": "升级至 AI Ultra",
+  "XHigh": "极高",
+  "Extra High": "极高",
+  "Minimal": "极简"
 }

@@ -820,7 +820,8 @@ export function initSuiteExtensions({
       ok: true,
       hideUntracked: Boolean(raw?.hideUntracked),
       assignUntrackedTo: typeof raw?.assignUntrackedTo === "string" ? raw.assignUntrackedTo.trim() : "",
-      heatmapDays: normalizeHeatmapDays(raw?.heatmapDays)
+      heatmapDays: normalizeHeatmapDays(raw?.heatmapDays),
+      maskAccounts: Boolean(raw?.maskAccounts)
     };
   }
 
@@ -829,7 +830,8 @@ export function initSuiteExtensions({
     const next = {
       hideUntracked: typeof patch?.hideUntracked === "boolean" ? patch.hideUntracked : cur.hideUntracked,
       assignUntrackedTo: typeof patch?.assignUntrackedTo === "string" ? patch.assignUntrackedTo.trim().slice(0, 160) : cur.assignUntrackedTo,
-      heatmapDays: patch?.heatmapDays !== undefined ? normalizeHeatmapDays(patch.heatmapDays) : cur.heatmapDays
+      heatmapDays: patch?.heatmapDays !== undefined ? normalizeHeatmapDays(patch.heatmapDays) : cur.heatmapDays,
+      maskAccounts: typeof patch?.maskAccounts === "boolean" ? patch.maskAccounts : cur.maskAccounts
     };
     writeJsonSafe(accountPrefsFile, next);
     return { ok: true, ...next };
@@ -1633,7 +1635,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.11", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.12", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);

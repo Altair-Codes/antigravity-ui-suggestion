@@ -395,6 +395,9 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill::before {
   white-space: nowrap !important;
   min-width: 0 !important;
 }
+#antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"] span [class*="opacity-"] {
+  margin-left: 3px !important;
+}
 
 #antigravity\.agentSidePanelInputBox button[data-testid="model-selector-trigger"]::before {
   content: "";
