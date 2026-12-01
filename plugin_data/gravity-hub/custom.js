@@ -381,9 +381,21 @@ try {
   if (!bridge || !bridge.origin || !bridge.token) return;
   window.__AG_SUITE_BRIDGE__ = bridge;
 
+  // 若热重载注入了新版脚本，移除旧版尚未开始更新的悬浮更新弹窗，防止继续触发旧闭包
+  try {
+    const staleToast = document.getElementById("ag-suite-update-toast");
+    if (staleToast && staleToast.dataset.updating !== "1") {
+      staleToast.remove();
+    }
+  } catch {}
+
   const bridgeFetch = (path, opts = {}) => {
-    const headers = Object.assign({}, opts.headers || {}, { "X-Suite-Token": bridge.token });
-    return fetch(`${bridge.origin}${path}`, Object.assign({}, opts, { headers }));
+    const active = window.__AG_SUITE_BRIDGE__ || bridge;
+    if (!active || !active.origin || !active.token) {
+      return Promise.reject(new Error("本地桥接服务暂未就绪"));
+    }
+    const headers = Object.assign({}, opts.headers || {}, { "X-Suite-Token": active.token });
+    return fetch(`${active.origin}${path}`, Object.assign({}, opts, { headers }));
   };
 
   function showMiniNotice(text, isError) {
@@ -667,18 +679,18 @@ try {
         const prevText = lbl ? lbl.textContent : "更新";
         if (lbl) lbl.textContent = "检查中...";
         try {
-          const hdr = { "Content-Type": "application/json", "X-Suite-Token": b.token };
-          await fetch(`${b.origin}/api/suite-reload`, { method: "POST", headers: hdr }).catch(() => {});
-          const r = await fetch(`${b.origin}/api/suite-update/action`, {
+          await bridgeFetch("/api/suite-reload", { method: "POST" }).catch(() => {});
+          const r = await bridgeFetch("/api/suite-update/action", {
             method: "POST",
-            headers: hdr,
+            headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "check" })
           });
           const info = r.ok ? await r.json() : null;
           if (info && info.hasUpdate) {
             updBtn.classList.add("has-update");
             if (lbl) lbl.textContent = `新版 v${info.latestVersion}`;
-            renderUpdateToast({ ...info, shouldNotify: true });
+            const toastFn = window.__ag_suite_render_update_toast || renderUpdateToast;
+            toastFn({ ...info, shouldNotify: true });
             showMiniNotice(`发现套件新版本 v${info.latestVersion}（当前 v${info.currentVersion}）`, false);
           } else {
             updBtn.classList.remove("has-update");
@@ -985,7 +997,7 @@ try {
           ${asTag}
         </div>
         <div class="nb-qp-actions">
-          <button type="button" class="nb-qp-icon-btn" data-nb-act="refresh" title="立即刷新实时额度">↻</button>
+          <button type="button" class="nb-qp-refresh-btn" data-nb-act="refresh" title="立即向 Antigravity 强制拉取最新模型额度"><span class="nb-qp-spin-ico">↻</span><span>刷新额度</span></button>
           <button type="button" class="nb-qp-icon-btn" data-nb-act="open-hub" title="打开引力中枢控制台">✦</button>
         </div>
       </div>
@@ -999,10 +1011,29 @@ try {
     pop.querySelector('[data-nb-act="refresh"]')?.addEventListener("click", (e) => {
       e.stopPropagation();
       const btn = e.currentTarget;
+      const lblEl = btn.querySelector("span:last-child");
+      btn.disabled = true;
       btn.classList.add("spinning");
-      syncNativeModelQuotas(true).finally(() => {
-        if (btn.isConnected) btn.classList.remove("spinning");
-      });
+      if (lblEl) lblEl.textContent = "刷新中...";
+      syncNativeModelQuotas(true)
+        .then((res) => {
+          if (res?.refreshed) {
+            const act = pickActiveQuotaGroup(Array.isArray(quotaState.payload?.groups) ? quotaState.payload.groups : []);
+            const detail = act
+              ? `${act.label} 周 ${typeof act.weeklyPct === "number" ? act.weeklyPct + "%" : "--"}${typeof act.fiveHourPct === "number" ? " / 5h " + act.fiveHourPct + "%" : ""}`
+              : "最新额度已同步";
+            showMiniNotice(`↻ 已实时刷新额度：${detail}`, false);
+          } else {
+            showMiniNotice("↻ 已重读最近缓存额度（实时接口暂未响应）", false);
+          }
+        })
+        .finally(() => {
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.classList.remove("spinning");
+            if (lblEl) lblEl.textContent = "刷新额度";
+          }
+        });
     });
     pop.querySelector('[data-nb-act="open-hub"]')?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1482,15 +1513,22 @@ try {
   async function syncNativeModelQuotas(force = false) {
     const b = window.__AG_SUITE_BRIDGE__;
     const csrf = window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken;
-    if (!b) return;
+    if (!b) return { ok: false, refreshed: false, updatedAt: quotaState.updatedAt || 0 };
+    if (quotaState.inFlightPromise) {
+      if (!force) return await quotaState.inFlightPromise;
+      try { await quotaState.inFlightPromise; } catch {}
+    }
     const now = Date.now();
-    if (quotaState.inFlight) return;
-    if (!force && now - quotaState.lastSyncAttemptAt < 7000) return;
+    if (!force && now - quotaState.lastSyncAttemptAt < 7000) {
+      return { ok: Boolean(quotaState.payload), refreshed: false, updatedAt: quotaState.updatedAt || 0 };
+    }
     quotaState.inFlight = true;
     quotaState.lastSyncAttemptAt = now;
-    try {
-      let payload = null;
-      let autoSwitchNotice = null;
+    const run = (async () => {
+      let liveOk = false;
+      try {
+        let payload = null;
+        let autoSwitchNotice = null;
 
       if (csrf) {
         const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -1587,6 +1625,7 @@ try {
       const busyParam = agentBusy ? "1" : "0";
 
       if (payload && Array.isArray(payload.groups) && payload.groups.length > 0) {
+        liveOk = true;
         quotaState.payload = payload;
         quotaState.updatedAt = Date.now();
         recordQuotaBaseline(payload);
@@ -1626,6 +1665,7 @@ try {
         }
         if (getRes.status === "fulfilled" && getRes.value && getRes.value.ok) {
           const d = getRes.value.data;
+          if (getRes.value.refreshed) liveOk = true;
           if (d && Array.isArray(d.groups) && d.groups.length > 0) {
             const bridgePayload = {
               email: d.email || "",
@@ -1673,7 +1713,12 @@ try {
       window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
     } catch {} finally {
       quotaState.inFlight = false;
+      quotaState.inFlightPromise = null;
     }
+    return { ok: Boolean(quotaState.payload), refreshed: liveOk, updatedAt: quotaState.updatedAt || 0 };
+  })();
+  quotaState.inFlightPromise = run;
+  return await run;
   }
 
   // 3. GitHub 扩展套件新版本非侵入式提醒气泡
@@ -1687,8 +1732,18 @@ try {
   }
 
   function renderUpdateToast(info) {
-    if (!info || !info.shouldNotify) return;
-    if (document.getElementById("ag-suite-update-toast")) return;
+    if (!info || !info.hasUpdate) {
+      const existing = document.getElementById("ag-suite-update-toast");
+      if (existing && existing.dataset.updating !== "1") existing.remove();
+      clearTopUpdateBadge();
+      return;
+    }
+    if (!info.shouldNotify) return;
+    const prevCard = document.getElementById("ag-suite-update-toast");
+    if (prevCard) {
+      if (prevCard.dataset.updating === "1") return;
+      prevCard.remove();
+    }
     const card = document.createElement("div");
     card.id = "ag-suite-update-toast";
     const items = (info.highlights || []).slice(0, 3).map((x) => `<li>${x}</li>`).join("");
@@ -1726,6 +1781,7 @@ try {
       statusEl.style.display = text ? "flex" : "none";
     };
     const completeUpdateSuccess = (ver) => {
+      delete card.dataset.updating;
       stopElapsedTimer();
       clearTopUpdateBadge();
       card.remove();
@@ -1749,6 +1805,7 @@ try {
     });
     updateBtn?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
+      card.dataset.updating = "1";
       btn.disabled = true;
       if (dismissBtn) dismissBtn.disabled = true;
       btn.textContent = "正在同步更新...";
@@ -1774,21 +1831,24 @@ try {
         }
         errMsg = (j && j.error) || "同步脚本返回失败";
       } catch (err) {
-        // reloadAll() 期间可能导致当前 fetch 连接瞬断，延迟复查一次真实本地版本
-        await new Promise((res) => setTimeout(res, 500));
-        try {
-          const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
-          if (chk.ok) {
-            const fresh = await chk.json();
-            if (fresh && fresh.ok && !fresh.hasUpdate) {
-              completeUpdateSuccess(fresh.currentVersion);
-              return;
+        // Sidecar 热更重建或 reloadAll() 期间可能导致连接瞬断，轮询新 Sidecar 复查本地版本
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await new Promise((res) => setTimeout(res, 900));
+          try {
+            const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
+            if (chk.ok) {
+              const fresh = await chk.json();
+              if (fresh && fresh.ok && (!fresh.hasUpdate || fresh.currentVersion === info.latestVersion)) {
+                completeUpdateSuccess(fresh.currentVersion);
+                return;
+              }
             }
-          }
-        } catch {}
+          } catch {}
+        }
         errMsg = (err && err.message) || "网络连接中断或 Sidecar 超时，请检查网络或代理状态";
       }
 
+      delete card.dataset.updating;
       stopElapsedTimer();
       btn.disabled = false;
       if (dismissBtn) dismissBtn.disabled = false;
@@ -1797,6 +1857,7 @@ try {
       showMiniNotice(`更新失败：${errMsg}；如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新`, true);
     });
   }
+  window.__ag_suite_render_update_toast = renderUpdateToast;
 
   async function checkUpdatesOnce() {
     try {

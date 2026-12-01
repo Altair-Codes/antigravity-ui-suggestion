@@ -2,11 +2,31 @@
 set -e
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.9 · 纯 Node.js 全中文三扩展)..."
+UPDATE_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --update-only|-UpdateOnly) UPDATE_ONLY=1 ;;
+  esac
+done
 
-NODE_BIN="$(command -v node || true)"
+if [ "$UPDATE_ONLY" -eq 1 ]; then
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.10)..."
+else
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.10 · 纯 Node.js 全中文三扩展)..."
+fi
+
+NODE_BIN=""
+if [ -n "${GRAVITY_NODE_BIN:-}" ] && [ -x "$GRAVITY_NODE_BIN" ]; then
+  NODE_BIN="$GRAVITY_NODE_BIN"
+fi
+if [ -z "$NODE_BIN" ]; then
+  NODE_BIN="$(command -v node || true)"
+fi
 if [ -z "$NODE_BIN" ] && [ -d "$HOME/.nvm/versions/node" ]; then
   NODE_BIN="$(find "$HOME/.nvm/versions/node" -maxdepth 3 -name node -type f | sort -V | tail -n 1)"
+fi
+if [ -z "$NODE_BIN" ] && [ -d "$HOME/Library/Application Support/fnm/node-versions" ]; then
+  NODE_BIN="$(find "$HOME/Library/Application Support/fnm/node-versions" -maxdepth 4 -name node -type f | sort -V | tail -n 1)"
 fi
 if [ -z "$NODE_BIN" ] && [ -x "/opt/homebrew/bin/node" ]; then
   NODE_BIN="/opt/homebrew/bin/node"
@@ -28,42 +48,44 @@ GRAVITY_SIDECAR_DATA_DST="$HOME/.gemini/antigravity/sidecar_data/gravity-hub/das
 mkdir -p "$PLUGINS_DST" "$GRAVITY_DATA_DST" "$GRAVITY_SIDECAR_DATA_DST"
 
 # 0. 平滑迁移旧版 nebula-hub 与 aura-dashboard 的账号金库、时间线与偏好配置，并清理旧版插件目录
-MIGRATED=0
-for LEGACY_DIR in \
-  "$HOME/.gemini/antigravity/plugin_data/nebula-hub" \
-  "$HOME/.gemini/antigravity/sidecar_data/nebula-hub/dashboard" \
-  "$HOME/.gemini/antigravity/plugin_data/aura-dashboard" \
-  "$HOME/.gemini/antigravity/sidecar_data/aura-dashboard/dashboard"
-do
-  if [ -d "$LEGACY_DIR" ]; then
-    for mf in accounts_vault.json account_timeline.json suite-auto-switch.json suite-last-route.json suite-update-state.json suite-account-prefs.json suite-auto-compact.json; do
-      if [ -f "$LEGACY_DIR/$mf" ] && [ ! -f "$GRAVITY_DATA_DST/$mf" ]; then
-        cp -p "$LEGACY_DIR/$mf" "$GRAVITY_DATA_DST/$mf"
-        MIGRATED=1
-      fi
-      if [ -f "$LEGACY_DIR/$mf" ] && [ ! -f "$GRAVITY_SIDECAR_DATA_DST/$mf" ]; then
-        cp -p "$LEGACY_DIR/$mf" "$GRAVITY_SIDECAR_DATA_DST/$mf"
-      fi
-    done
+if [ "$UPDATE_ONLY" -eq 0 ]; then
+  MIGRATED=0
+  for LEGACY_DIR in \
+    "$HOME/.gemini/antigravity/plugin_data/nebula-hub" \
+    "$HOME/.gemini/antigravity/sidecar_data/nebula-hub/dashboard" \
+    "$HOME/.gemini/antigravity/plugin_data/aura-dashboard" \
+    "$HOME/.gemini/antigravity/sidecar_data/aura-dashboard/dashboard"
+  do
+    if [ -d "$LEGACY_DIR" ]; then
+      for mf in accounts_vault.json account_timeline.json suite-auto-switch.json suite-last-route.json suite-update-state.json suite-account-prefs.json suite-auto-compact.json; do
+        if [ -f "$LEGACY_DIR/$mf" ] && [ ! -f "$GRAVITY_DATA_DST/$mf" ]; then
+          cp -p "$LEGACY_DIR/$mf" "$GRAVITY_DATA_DST/$mf"
+          MIGRATED=1
+        fi
+        if [ -f "$LEGACY_DIR/$mf" ] && [ ! -f "$GRAVITY_SIDECAR_DATA_DST/$mf" ]; then
+          cp -p "$LEGACY_DIR/$mf" "$GRAVITY_SIDECAR_DATA_DST/$mf"
+        fi
+      done
+    fi
+  done
+  if [ "$MIGRATED" -eq 1 ]; then
+    echo "  • 已从旧版插件无损迁移多账号金库与用户配置至引力中枢 (gravity-hub)"
   fi
-done
-if [ "$MIGRATED" -eq 1 ]; then
-  echo "  • 已从旧版插件无损迁移多账号金库与用户配置至引力中枢 (gravity-hub)"
+
+  rm -rf \
+    "$PLUGINS_DST/aura-dashboard" \
+    "$PLUGINS_DST/nebula-hub" \
+    "$PLUGINS_DST/workspace-file-tree" \
+    "$PLUGINS_DST/file-launcher" \
+    "/Applications/Antigravity Aura.app" \
+    "/Applications/Antigravity Nebula.app"
 fi
 
-rm -rf \
-  "$PLUGINS_DST/aura-dashboard" \
-  "$PLUGINS_DST/nebula-hub" \
-  "$PLUGINS_DST/workspace-file-tree" \
-  "$PLUGINS_DST/file-launcher" \
-  "/Applications/Antigravity Aura.app" \
-  "/Applications/Antigravity Nebula.app"
-
-# 1. 安装全自研纯 Node.js 三扩展（引力中枢 / 引力目录 / 引力文库）—— 原地同步以保留运行中 Sidecar 目录 inode
+# 1. 同步 3 个纯 Node.js 扩展（排除 sidecar.json 防覆盖正在使用的 Node 绝对路径，也不污染源码目录）
 for p in gravity-hub gravity-explorer gravity-vault; do
   mkdir -p "$PLUGINS_DST/$p"
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete "$HERE/plugins/$p/" "$PLUGINS_DST/$p/"
+    rsync -a --delete "$HERE/plugins/$p/" "$PLUGINS_DST/$p/" --exclude='sidecar.json'
   else
     cp -R "$HERE/plugins/$p/." "$PLUGINS_DST/$p/"
   fi
@@ -76,31 +98,43 @@ for f in config.json custom.css custom.js i18n.override.json; do
   cp "$HERE/plugin_data/gravity-hub/$f" "$GRAVITY_SIDECAR_DATA_DST/$f"
   cp "$HERE/plugin_data/gravity-hub/$f" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/$f"
 done
+
+# 3. 原子合并源端 sidecar.json 元数据与当前 Node 绝对路径（.tmp -> rename 零竞争窗口），最后原子同步 suite-version.json
+"$NODE_BIN" -e '
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const here = process.argv[1];
+const nodeBin = process.argv[2];
+const home = os.homedir();
+const pairs = [
+  ["plugins/gravity-hub/sidecars/dashboard/sidecar.json", ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"],
+  ["plugins/gravity-explorer/sidecars/panel/sidecar.json", ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json"],
+  ["plugins/gravity-vault/sidecars/dock/sidecar.json", ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"]
+];
+for (const [srcRel, dstRel] of pairs) {
+  const srcPath = path.join(here, srcRel);
+  const dstPath = path.join(home, dstRel);
+  const data = JSON.parse(fs.readFileSync(srcPath, "utf8"));
+  data.command = nodeBin;
+  fs.mkdirSync(path.dirname(dstPath), { recursive: true });
+  const tmpPath = `${dstPath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  fs.renameSync(tmpPath, dstPath);
+}
+console.log("  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配");
+' "$HERE" "$NODE_BIN"
+
 if [ -f "$HERE/version.json" ]; then
   cp "$HERE/version.json" "$GRAVITY_DATA_DST/suite-version.json"
   cp "$HERE/version.json" "$GRAVITY_SIDECAR_DATA_DST/suite-version.json"
   cp "$HERE/version.json" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/suite-version.json"
 fi
 
-# 3. 使用 Node.js 将当前 Mac 的 node 绝对路径写入全部 3 个扩展的 sidecar.json
-"$NODE_BIN" -e '
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const nodeBin = process.argv[1];
-const home = os.homedir();
-const targets = [
-  path.join(home, ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"),
-  path.join(home, ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json"),
-  path.join(home, ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json")
-];
-for (const p of targets) {
-  const data = JSON.parse(fs.readFileSync(p, "utf8"));
-  data.command = nodeBin;
-  fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n", "utf8");
-}
-console.log("  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配");
-' "$NODE_BIN"
+if [ "$UPDATE_ONLY" -eq 1 ]; then
+  echo "✅ 引力套件 (Gravity Suite v2.2.10) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  exit 0
+fi
 
 # 4. 保护官方代码签名：不修改 app.asar（若存在旧版 .bak 则还原），创建无侵入启动器 Antigravity Gravity.app
 ASAR_DIR="/Applications/Antigravity.app/Contents/Resources"
@@ -135,9 +169,9 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.9</string>
+  <string>2.2.10</string>
   <key>CFBundleVersion</key>
-  <string>13</string>
+  <string>14</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -235,4 +269,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.9) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.10) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"

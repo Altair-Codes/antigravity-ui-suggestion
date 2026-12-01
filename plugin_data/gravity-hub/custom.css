@@ -1640,6 +1640,44 @@ html:not([data-ag-color-scheme="dark"]) .nb-menu-qrefresh {
   animation: geminiFluidSpin 0.9s linear infinite;
 }
 
+#nb-live-quota-popover .nb-qp-refresh-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(138, 180, 248, 0.35);
+  background: rgba(66, 133, 244, 0.14);
+  color: #8ab4f8;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+#nb-live-quota-popover .nb-qp-refresh-btn:hover:not(:disabled) {
+  border-color: rgba(138, 180, 248, 0.7);
+  color: #ffffff;
+  background: rgba(66, 133, 244, 0.26);
+}
+
+#nb-live-quota-popover .nb-qp-refresh-btn:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+#nb-live-quota-popover .nb-qp-refresh-btn .nb-qp-spin-ico {
+  display: inline-block;
+  font-size: 12px;
+}
+
+#nb-live-quota-popover .nb-qp-refresh-btn.spinning .nb-qp-spin-ico {
+  animation: geminiFluidSpin 0.9s linear infinite;
+}
+
 #nb-live-quota-popover .nb-qp-pools {
   display: flex;
   flex-direction: column;
@@ -1782,6 +1820,15 @@ html:not([data-ag-color-scheme="dark"]) #nb-live-quota-popover .nb-qp-icon-btn {
   background: #ffffff;
   border-color: rgba(0, 0, 0, 0.12);
   color: #3c4043;
+}
+html:not([data-ag-color-scheme="dark"]) #nb-live-quota-popover .nb-qp-refresh-btn {
+  background: rgba(26, 115, 232, 0.08);
+  border-color: rgba(26, 115, 232, 0.28);
+  color: #1a73e8;
+}
+html:not([data-ag-color-scheme="dark"]) #nb-live-quota-popover .nb-qp-refresh-btn:hover:not(:disabled) {
+  background: rgba(26, 115, 232, 0.16);
+  color: #174ea6;
 }
 html:not([data-ag-color-scheme="dark"]) #nb-live-quota-popover .nb-qp-foot {
   border-top-color: rgba(0, 0, 0, 0.08);

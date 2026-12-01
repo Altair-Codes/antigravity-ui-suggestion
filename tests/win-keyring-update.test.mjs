@@ -454,4 +454,103 @@ test("main.mjs wires refreshAccountBeforeSwitch and notifyManualAccountSwitch fo
   assert.ok(mainSrc.includes("async refreshAccountBeforeSwitch("));
   assert.ok(mainSrc.includes("notifyManualAccountSwitch"));
   assert.ok(mainSrc.includes("__agSuiteNotifyManualSwitch"));
+  assert.ok(mainSrc.includes("async triggerHostQuotaRefresh()"));
+});
+
+test("Manual quota refresh honors SidecarApp e.refresh query object and triggers CDP host fallback", async () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-manual-quota-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let hostFallbackCount = 0;
+  const routes = new Map();
+  const fakeOe = {
+    api(p, handler, method = "POST") {
+      routes.set(`${method.toUpperCase()} ${p}`, handler);
+    }
+  };
+  let extRef = null;
+  extRef = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    triggerHostQuotaRefresh: async () => {
+      hostFallbackCount += 1;
+      const postHandler = routes.get("POST /api/suite-quota");
+      postHandler({
+        email: "live@gmail.com",
+        planName: "Pro",
+        groups: [
+          {
+            key: "gemini-weekly",
+            weeklyBucketId: "gemini-weekly",
+            label: "Gemini 核心池",
+            weeklyPct: 88,
+            fiveHourPct: 95
+          }
+        ]
+      });
+      return true;
+    }
+  });
+
+  try {
+    extRef.registerOnOe(fakeOe, class {});
+    const postQuota = routes.get("POST /api/suite-quota");
+    const getQuota = routes.get("GET /api/suite-quota");
+    assert.ok(typeof postQuota === "function" && typeof getQuota === "function");
+
+    // 预置旧缓存
+    postQuota({
+      email: "live@gmail.com",
+      now: Date.now() - 10000,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 90, fiveHourPct: 99 }]
+    });
+
+    // SidecarApp GET /api/suite-quota?refresh=1 仅传第 1 参数 e={refresh:"1"}，第 2 参数 req 为 undefined
+    const res = await getQuota({ refresh: "1" });
+    assert.equal(res.ok, true);
+    assert.equal(hostFallbackCount, 1);
+    assert.equal(res.refreshed, true);
+    assert.equal(res.source, "live");
+    assert.equal(res.data.groups[0].weeklyPct, 88);
+    assert.equal(res.data.groups[0].fiveHourPct, 95);
+
+    // 验证前端双卡片、宿主浮窗与样式均有手动刷新入口
+    const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+    const cCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+    assert.ok(idxHtml.includes("nb-btn-refresh-quota") && idxHtml.includes("nb-btn-refresh-vault-quota"));
+    assert.ok(appJs.includes("runManualQuotaRefresh") && appJs.includes("nb-btn-refresh-vault-quota"));
+    assert.ok(cJs.includes("nb-qp-refresh-btn") && cJs.includes("quotaState.inFlightPromise"));
+    assert.ok(cCss.includes(".nb-qp-refresh-btn"));
+  } finally {
+    if (prevLsAddr !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    else delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    if (prevCsrf !== undefined) process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+    else delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    extRef.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Hot-update fixes: dynamic bridgeFetch, macOS --update-only atomic sync, and tarball fallback stay wired", () => {
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const shSrc = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+
+  assert.ok(cJs.includes("window.__AG_SUITE_BRIDGE__ || bridge"));
+  assert.ok(cJs.includes("window.__ag_suite_render_update_toast = renderUpdateToast"));
+  assert.ok(cJs.includes('dataset.updating = "1"'));
+
+  assert.ok(shSrc.includes("--update-only"));
+  assert.ok(shSrc.includes("GRAVITY_NODE_BIN"));
+  assert.ok(shSrc.includes("--exclude='sidecar.json'"));
+
+  assert.ok(extSrc.includes("function buildProxyChildEnv("));
+  assert.ok(extSrc.includes("codeload.github.com/Altair-Codes/antigravity-ui-suggestion"));
+  assert.ok(extSrc.includes('"--update-only"'));
 });

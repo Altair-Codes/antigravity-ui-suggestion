@@ -203,6 +203,29 @@ function detectSystemProxyEnv() {
   return proxy;
 }
 
+function buildProxyChildEnv(extra = {}) {
+  const proxyEnv = detectSystemProxyEnv();
+  const childEnv = { ...process.env, ...extra };
+  if (proxyEnv.HTTPS_PROXY) {
+    childEnv.HTTPS_PROXY = proxyEnv.HTTPS_PROXY;
+    childEnv.https_proxy = proxyEnv.HTTPS_PROXY;
+  }
+  if (proxyEnv.HTTP_PROXY) {
+    childEnv.HTTP_PROXY = proxyEnv.HTTP_PROXY;
+    childEnv.http_proxy = proxyEnv.HTTP_PROXY;
+  }
+  if (!proxyEnv.HTTPS_PROXY && !proxyEnv.HTTP_PROXY && proxyEnv.ALL_PROXY) {
+    const socks = proxyEnv.ALL_PROXY.replace(/^socks5:\/\//i, "socks5h://");
+    childEnv.ALL_PROXY = socks;
+    childEnv.all_proxy = socks;
+  }
+  if (proxyEnv.NO_PROXY) {
+    childEnv.NO_PROXY = proxyEnv.NO_PROXY;
+    childEnv.no_proxy = proxyEnv.NO_PROXY;
+  }
+  return childEnv;
+}
+
 function resolveAgyCliPath() {
   const home = os.homedir();
   const candidates = process.platform === "win32"
@@ -403,11 +426,7 @@ function launchAgyCli({ cwd, model, dryRun } = {}) {
 
 async function fetchRemoteVersionJson(branch = DEFAULT_UPDATE_BRANCH) {
   const remoteUrl = buildRemoteVersionUrl(branch);
-  const proxyEnv = detectSystemProxyEnv();
-  const childEnv = { ...process.env };
-  if (proxyEnv.HTTPS_PROXY) childEnv.HTTPS_PROXY = proxyEnv.HTTPS_PROXY;
-  if (proxyEnv.HTTP_PROXY) childEnv.HTTP_PROXY = proxyEnv.HTTP_PROXY;
-  if (proxyEnv.ALL_PROXY) childEnv.ALL_PROXY = proxyEnv.ALL_PROXY;
+  const childEnv = buildProxyChildEnv();
 
   // 1. 优先尝试 curl（自动注入检测到的系统代理，4 秒超时）
   try {
@@ -448,6 +467,7 @@ export function initSuiteExtensions({
   accountVault,
   recordAccountSwitch,
   reloadHostWindow,
+  triggerHostQuotaRefresh = null,
   disableThemeBeforeUninstall
 }) {
   ensureValidProcessCwd();
@@ -1550,7 +1570,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.9", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.10", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -1613,31 +1633,70 @@ export function initSuiteExtensions({
     const local = getLocalVersionInfo();
     const branch = String(local.branch || DEFAULT_UPDATE_BRANCH).trim() || DEFAULT_UPDATE_BRANCH;
     const tmpDir = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}`);
-    const proxyEnv = detectSystemProxyEnv();
-    const gitEnv = { ...process.env };
-    if (proxyEnv.HTTPS_PROXY) gitEnv.HTTPS_PROXY = proxyEnv.HTTPS_PROXY;
-    if (proxyEnv.HTTP_PROXY) gitEnv.HTTP_PROXY = proxyEnv.HTTP_PROXY;
-    if (proxyEnv.ALL_PROXY) gitEnv.ALL_PROXY = proxyEnv.ALL_PROXY;
+    const archivePath = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}.${process.platform === "win32" ? "zip" : "tar.gz"}`);
+    const childEnv = buildProxyChildEnv({ GRAVITY_NODE_BIN: process.execPath });
 
-    try {
-      await new Promise((resolve, reject) => {
-        execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: gitEnv, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
-          if (err) reject(new Error(stderr || err.message));
-          else resolve(stdout);
+    const execAsync = (bin, args, opts) =>
+      new Promise((resolve, reject) => {
+        execFile(bin, args, opts, (err, stdout, stderr) => {
+          if (err) reject(new Error(String(stderr || stdout || err.message).slice(-600)));
+          else resolve(stdout || "");
         });
       });
+
+    try {
+      let fetchMethod = "git";
+      try {
+        await new Promise((resolve, reject) => {
+          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
+            if (err) reject(new Error(String(stderr || err.message).slice(-600)));
+            else resolve(stdout || "");
+          });
+        });
+      } catch (gitErr) {
+        fetchMethod = "tarball";
+        appendHubBootLog(`update git clone fallback (${gitErr instanceof Error ? gitErr.message : String(gitErr)})`);
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+        fs.mkdirSync(tmpDir, { recursive: true });
+        if (process.platform === "win32") {
+          const zipUrl = `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/zip/refs/heads/${encodeURIComponent(branch)}`;
+          await execAsync(
+            "curl.exe",
+            ["-fsSL", "--max-time", "45", "-o", archivePath, zipUrl],
+            { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true }
+          );
+          const escPs = (v) => String(v || "").replace(/'/g, "''");
+          await execAsync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `Expand-Archive -LiteralPath '${escPs(archivePath)}' -DestinationPath '${escPs(tmpDir)}' -Force; $sub = Get-ChildItem -LiteralPath '${escPs(tmpDir)}' -Directory | Select-Object -First 1; if ($sub) { Get-ChildItem -LiteralPath $sub.FullName -Force | Move-Item -Destination '${escPs(tmpDir)}' -Force; Remove-Item -LiteralPath $sub.FullName -Force }`
+            ],
+            { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }
+          );
+        } else {
+          const tarUrl = `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
+          await execAsync(
+            "curl",
+            ["-fsSL", "--max-time", "45", "-o", archivePath, tarUrl],
+            { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true }
+          );
+          await execAsync(
+            "tar",
+            ["-xzf", archivePath, "--strip-components=1", "-C", tmpDir],
+            { cwd: safeCwd, env: childEnv, timeout: 30000, windowsHide: true }
+          );
+        }
+      }
 
       const cmd = process.platform === "win32" ? "powershell.exe" : "bash";
       const args = process.platform === "win32"
         ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1"), "-UpdateOnly"]
-        : [path.join(tmpDir, "install-mac.sh")];
+        : [path.join(tmpDir, "install-mac.sh"), "--update-only"];
 
-      const output = await new Promise((resolve, reject) => {
-        execFile(cmd, args, { cwd: tmpDir, env: gitEnv, timeout: 90000, windowsHide: true }, (err, stdout, stderr) => {
-          if (err) reject(new Error((stderr || stdout || err.message).slice(-600)));
-          else resolve(stdout || "");
-        });
-      });
+      const output = await execAsync(cmd, args, { cwd: tmpDir, env: childEnv, timeout: 90000, windowsHide: true });
 
       const newVer = readJsonSafe(path.join(tmpDir, "version.json"), null);
       if (newVer && newVer.version) {
@@ -1652,14 +1711,17 @@ export function initSuiteExtensions({
         try { await reloadAll(); } catch {}
       }
 
+      appendHubBootLog(`update success via=${fetchMethod} version=${newVer?.version || getLocalVersionInfo().version}`);
       return {
         ok: true,
         updatedTo: newVer?.version || getLocalVersionInfo().version,
         needsRestart: true,
+        via: fetchMethod,
         log: String(output).slice(-800)
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      appendHubBootLog(`update failed: ${msg}`);
       const hint = msg.includes("Unable to read current working directory")
         ? "（当前 Sidecar 工作目录已失效，请重启一次 Antigravity 或在仓库目录执行一次 bash install-mac.sh 后重试）"
         : "";
@@ -1667,6 +1729,7 @@ export function initSuiteExtensions({
     } finally {
       updateInProgress = false;
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(archivePath, { force: true }); } catch {}
     }
   }
 
@@ -1757,10 +1820,13 @@ export function initSuiteExtensions({
     if (!force && now - lastLsFetchAt < 8000 && cachedQuota) return cachedQuota;
     if (lsQuotaInFlight) return await lsQuotaInFlight;
 
+    const baseUrl = /^https?:\/\//i.test(lsAddress) ? lsAddress.replace(/\/+$/, "") : `http://${lsAddress}`;
+    const timeoutMs = force ? 3500 : 2500;
+
     lsQuotaInFlight = (async () => {
       lastLsFetchAt = Date.now();
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2500);
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
         const opts = {
           method: "POST",
@@ -1769,8 +1835,8 @@ export function initSuiteExtensions({
           signal: ctrl.signal
         };
         const [statusRes, summaryRes] = await Promise.allSettled([
-          fetch(`http://${lsAddress}/exa.language_server_pb.LanguageServerService/GetUserStatus`, opts).then((r) => (r.ok ? r.json() : null)),
-          fetch(`http://${lsAddress}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`, opts).then((r) => (r.ok ? r.json() : null))
+          fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`, opts).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`, opts).then((r) => (r.ok ? r.json() : null))
         ]);
         const us = statusRes.status === "fulfilled" && statusRes.value?.userStatus ? statusRes.value.userStatus : null;
         const summary = summaryRes.status === "fulfilled" ? summaryRes.value : null;
@@ -1816,14 +1882,32 @@ export function initSuiteExtensions({
   async function getQuotaCacheAsync({ force = false } = {}) {
     const empty = !cachedQuota || !Array.isArray(cachedQuota.groups) || cachedQuota.groups.length === 0;
     const stale = !cachedQuota || Date.now() - (cachedQuota.updatedAt || 0) > 20000;
+    const beforeAt = cachedQuota?.updatedAt || 0;
     if (force || empty) {
       await fetchQuotaFromLanguageServer(true);
+      if ((cachedQuota?.updatedAt || 0) <= beforeAt && typeof triggerHostQuotaRefresh === "function") {
+        let timer = null;
+        try {
+          await Promise.race([
+            Promise.resolve(triggerHostQuotaRefresh()),
+            new Promise((resolve) => {
+              timer = setTimeout(resolve, 4500);
+              if (typeof timer.unref === "function") timer.unref();
+            })
+          ]);
+        } catch {} finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
     } else if (stale) {
       fetchQuotaFromLanguageServer(false).catch(() => {});
     }
+    const refreshed = Boolean((cachedQuota?.updatedAt || 0) > beforeAt);
     return {
       ok: true,
       data: cachedQuota,
+      refreshed,
+      source: refreshed ? "live" : "cache",
       autoSwitch: lastAutoSwitchResult
     };
   }
@@ -2641,11 +2725,14 @@ ${relaunchLine}
     }, "GET");
     Oe.api("/api/launch-cli", (e) => launchAgyCli(parseBody(e)), "POST");
 
-    Oe.api("/api/suite-update", async () => await checkSuiteUpdate({ force: false }), "GET");
+    Oe.api("/api/suite-update", async (e) => await checkSuiteUpdate({ force: e?.force === "1" || e?.force === true }), "GET");
     Oe.api("/api/suite-update/action", async (e) => await handleUpdateAction(parseBody(e)), "POST");
 
     Oe.api("/api/suite-quota", async (e, req) => {
-      const force = Boolean(req?.url && String(req.url).includes("refresh=1"));
+      const force =
+        e?.refresh === "1" ||
+        e?.refresh === true ||
+        Boolean(req?.url && String(req.url).includes("refresh=1"));
       return await getQuotaCacheAsync({ force });
     }, "GET");
     Oe.api("/api/suite-quota", (e) => {
@@ -2658,7 +2745,16 @@ ${relaunchLine}
 
     Oe.api("/api/suite-auto-switch", (e, req) => {
       const u = String(req?.url || "");
-      const busy = u.includes("busy=1") ? true : (u.includes("busy=0") ? false : undefined);
+      const busy =
+        e?.busy === "1" || e?.busy === true
+          ? true
+          : e?.busy === "0" || e?.busy === false
+          ? false
+          : u.includes("busy=1")
+          ? true
+          : u.includes("busy=0")
+          ? false
+          : undefined;
       return getAutoSwitchState({ busy });
     }, "GET");
     Oe.api("/api/suite-auto-switch", (e) => {
@@ -2730,7 +2826,8 @@ ${relaunchLine}
     }, "POST");
     Oe.api("/api/suite-history/navigate", (e, req) => {
       const u = new URL(String(req?.url || "/api/suite-history/navigate"), "http://127.0.0.1");
-      return consumePendingHistoryNav(u.searchParams.get("peek") === "1");
+      const peek = e?.peek === "1" || e?.peek === true || u.searchParams.get("peek") === "1";
+      return consumePendingHistoryNav(peek);
     }, "GET");
     Oe.api("/api/suite-history/navigate", (e) => setPendingHistoryNav(parseBody(e)), "POST");
     Oe.api("/api/suite-history/day-sync", () => getHistoryDaySyncState(), "GET");

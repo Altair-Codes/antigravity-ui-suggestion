@@ -1,11 +1,11 @@
 {
-  "version": "2.2.9",
-  "publishedAt": "2026-12-01T12:45:00+08:00",
+  "version": "2.2.10",
+  "publishedAt": "2026-12-01T15:00:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复 4 账号登录未完整进入备选金库问题：兼容新版无 id_token_email 的 Keychain OAuth 载荷格式，自动补齐全量 4 账号入库与顺位切换",
-    "强化切号防回弹与令牌预刷新：切号写入前轮换随机 writer_id 并自动预刷新过期或临期 access_token；切号后 90s 内监测若被客户端弹回旧号将自动纠偏，同时支持手动切号清空回弹哨兵避免误弹回",
-    "新增模型选择列表 (i) 提示气泡英文短语汉化，并接管侧边栏文件夹右键菜单为主体一致的中文浮层菜单"
+    "修复手动刷新额度实拉失效根因：兼容 SidecarApp 查询参数并接入宿主窗口 CDP 实时配额兜底，在多账号金库卡片与宿主实时额度浮窗均补齐手动「↻ 刷新额度」按钮与实测反馈",
+    "彻底修复一键热更新：动态读取最新桥接地址与 Token 解决旧弹窗点击无反应问题，新增更新断连 4 轮自愈重连",
+    "macOS 热更升级：install-mac.sh 新增 --update-only 原子热更通道与 GRAVITY_NODE_BIN 优先识别，后端新增代理规范化与 codeload.github.com 压缩包拉取兜底"
   ]
 }

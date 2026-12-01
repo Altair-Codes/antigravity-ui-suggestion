@@ -328,16 +328,16 @@
   async function refreshQuota(force = false) {
     try {
       const r = await apiFetch(`/api/suite-quota${force ? "?refresh=1" : ""}`, { method: "GET" });
-      if (!r.ok) return;
+      if (!r.ok) return { ok: false, refreshed: false };
       const j = await r.json();
       const data = j.data;
       const grid = document.getElementById("nb-quota-grid");
       const badge = document.getElementById("nb-quota-plan-badge");
       const updEl = document.getElementById("nb-quota-updated-at");
-      if (!grid) return;
+      if (!grid) return { ok: Boolean(j.ok), refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
       if (!data || !Array.isArray(data.groups) || data.groups.length === 0) {
         grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
-        return;
+        return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: 0 };
       }
       if (badge) {
         badge.textContent = `${data.planName || "Google AI"}${data.email ? " · " + data.email : ""}`;
@@ -381,18 +381,38 @@
           `;
         })
         .join("");
-    } catch {}
+      return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
+    } catch {
+      return { ok: false, refreshed: false };
+    }
+  }
+
+  async function runManualQuotaRefresh(btn, idleLabel) {
+    if (!btn) return;
+    btn.disabled = true;
+    btn.textContent = "↻ 刷新中...";
+    try {
+      const qRes = await refreshQuota(true);
+      await syncAutoSwitch();
+      if (qRes?.refreshed) {
+        const dt = qRes.updatedAt ? new Date(qRes.updatedAt) : new Date();
+        const tm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
+        showToast(`已实时刷新当前账号配额与金库状态（同步于 ${tm}）`);
+      } else {
+        showToast("已同步最近缓存配额（未连上实时接口，请确认 Antigravity 窗口已打开）");
+      }
+    } finally {
+      btn.textContent = idleLabel;
+      btn.disabled = false;
+    }
   }
 
   document.getElementById("nb-btn-refresh-quota")?.addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    try {
-      await Promise.all([refreshQuota(true), syncAutoSwitch()]);
-      showToast("已刷新当前账号模型额度池与自动切号状态");
-    } finally {
-      b.disabled = false;
-    }
+    await runManualQuotaRefresh(e.currentTarget, "↻ 刷新配额");
+  });
+
+  document.getElementById("nb-btn-refresh-vault-quota")?.addEventListener("click", async (e) => {
+    await runManualQuotaRefresh(e.currentTarget, "↻ 刷新额度");
   });
 
   // 4. 多账号备选金库与自动切号
