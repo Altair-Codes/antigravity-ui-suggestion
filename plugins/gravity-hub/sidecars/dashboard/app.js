@@ -459,6 +459,8 @@
           ? " · ⏳ 已触达阈值，等待当前对话任务完成后自动切号"
           : j.pendingConfirm
           ? " · 🔍 已检测到初次触线，正在进行 2 次独立实测确认"
+          : j.switchBounceWarning?.message
+          ? ` · ⚠️ ${j.switchBounceWarning.message}`
           : "";
         const coolNote = j.cooldownRemainingSec > 0 ? ` · 冷却剩余 ${Math.ceil(j.cooldownRemainingSec / 60)} 分钟` : "";
         const lastLog = cfg.lastSwitchAt

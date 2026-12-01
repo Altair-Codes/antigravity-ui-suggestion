@@ -7,8 +7,12 @@ import {
   decodeWinCredBlob,
   encodeWinCredBlob,
   parseSecurityArgs,
+  parseKeychainPayload,
+  isTokenExpiringSoon,
+  prepareSwitchPayload,
   createCrossPlatformKeychainExec
 } from "../plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs";
+import { initSuiteExtensions } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
 
 function makePayload(email, tokenSuffix = "tok") {
   const json = JSON.stringify({
@@ -177,11 +181,277 @@ test("Windows & folder three-dot menu i18n dictionary and cross-platform expansi
     "Open in File Explorer",
     "Cancel (Ctrl+D)",
     "Keep In System Tray",
-    "Exit Antigravity"
+    "Exit Antigravity",
+    "For most deep reasoning and complex problems"
   ]) {
     assert.ok(typeof dict[key] === "string" && dict[key].length > 0, `i18n.override.json missing ${key}`);
   }
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
   assert.ok(cJs.includes("Workspace$1") && cJs.includes("File Explorer") && cJs.includes("System Tray"));
   assert.ok(cJs.includes("probeSlashMenuSoon") && cJs.includes("portalHostObsMap") && cJs.includes("visibilitychange"));
+  assert.ok(cJs.includes("translateModelTipText") && cJs.includes("window.__ag_i18n_dict"));
+  assert.ok(cJs.includes("onSidebarProjectContextMenu") && cJs.includes("__ag_sidebar_ctxmenu_fn"));
+});
+
+test("parseKeychainPayload handles token without id_token_email and prepareSwitchPayload rotates writer_id", () => {
+  const newFormatJson = JSON.stringify({
+    token: {
+      access_token: "ya29.new",
+      token_type: "Bearer",
+      refresh_token: "1//0g.new",
+      expiry: "2026-12-01T12:00:00+08:00"
+    },
+    auth_method: "consumer",
+    writer_id: "OLD_WRITER_ID_123"
+  });
+  const newFormatPayload = "go-keyring-base64:" + Buffer.from(newFormatJson, "utf8").toString("base64");
+  assert.equal(parseKeychainPayload(newFormatPayload, ""), null);
+  const parsed = parseKeychainPayload(newFormatPayload, "fourth@gmail.com");
+  assert.equal(parsed?.email, "fourth@gmail.com");
+  assert.equal(parsed?.payload, newFormatPayload);
+
+  const switched = prepareSwitchPayload(newFormatPayload, "fourth@gmail.com");
+  assert.ok(switched.startsWith("go-keyring-base64:"));
+  const switchedJson = JSON.parse(Buffer.from(switched.slice(18), "base64").toString("utf8"));
+  assert.equal(switchedJson.id_token_email, "fourth@gmail.com");
+  assert.notEqual(switchedJson.writer_id, "OLD_WRITER_ID_123");
+  assert.ok(switchedJson.writer_id.length >= 32);
+});
+
+test("Auto-switch exempts bounce-back cooldown and triggers post-switch anti-bounce recovery", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-autoswitch-bounce-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acctA@gmail.com";
+  let switchCalls = [];
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "acctA@gmail.com", isCurrent: activeEmail === "acctA@gmail.com" },
+        { email: "acctB@gmail.com", isCurrent: activeEmail === "acctB@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault
+  });
+
+  try {
+    let bridge = null;
+    for (let i = 0; i < 40; i++) {
+      bridge = ext.getBridgeInfo();
+      if (bridge) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(bridge?.origin);
+
+    const callBridge = (p, opts = {}) =>
+      fetch(`${bridge.origin}${p}`, {
+        ...opts,
+        headers: { "X-Suite-Token": bridge.token, "Content-Type": "application/json", ...(opts.headers || {}) }
+      }).then((r) => r.json());
+
+    await callBridge("/api/suite-auto-switch", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: true,
+        poolKey: "gemini-weekly",
+        weeklyEnabled: true,
+        thresholdPct: 10,
+        fiveHourEnabled: true,
+        fiveHourThresholdPct: 10,
+        cooldownMinutes: 10,
+        reloadWindow: false
+      })
+    });
+
+    const mkQuota = (email, fiveH, nowTs) => ({
+      email,
+      now: nowTs,
+      agentBusy: false,
+      groups: [
+        {
+          key: "gemini-weekly",
+          weeklyBucketId: "gemini-weekly",
+          label: "Gemini 核心池",
+          weeklyPct: 50,
+          fiveHourPct: fiveH
+        }
+      ]
+    });
+
+    const t0 = Date.now();
+    // 第 1 次触线进入 1/2 确认
+    const r1 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkQuota("acctA@gmail.com", 10, t0)) });
+    assert.equal(r1.autoSwitch.reason, "confirming_1_of_2");
+
+    // 4 秒后第 2 次实测确认，应切换至 acctB
+    const r2 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkQuota("acctA@gmail.com", 10, t0 + 4000)) });
+    assert.equal(r2.autoSwitch.triggered, true);
+    assert.equal(r2.autoSwitch.toEmail, "acctB@gmail.com");
+    assert.deepEqual(switchCalls, ["acctB@gmail.com"]);
+
+    // 模拟 30 秒后客户端在 90 秒守护期内被弹回 acctA：立即触发防弹回纠偏切回 acctB
+    const r3 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkQuota("acctA@gmail.com", 1, t0 + 34000)) });
+    assert.equal(r3.autoSwitch.triggered, true);
+    assert.equal(r3.autoSwitch.bounceRecovered, true);
+    assert.equal(r3.autoSwitch.toEmail, "acctB@gmail.com");
+    assert.deepEqual(switchCalls, ["acctB@gmail.com", "acctB@gmail.com"]);
+
+    // 模拟 3 分钟后（已超过 90 秒防弹回守护期，但仍在 10 分钟冷却期内）再次看到旧号 acctA 且额度 <=10%：豁免长冷却并重新切换至 acctB
+    const r4 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkQuota("acctA@gmail.com", 1, t0 + 180000)) });
+    assert.equal(r4.autoSwitch.reason, "confirming_1_of_2");
+    const r5 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkQuota("acctA@gmail.com", 1, t0 + 184000)) });
+    assert.equal(r5.autoSwitch.triggered, true);
+    assert.equal(r5.autoSwitch.toEmail, "acctB@gmail.com");
+    assert.equal(switchCalls.length, 3);
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("isTokenExpiringSoon detects expired/expiring tokens and prepareSwitchPayload applies tokenPatch", () => {
+  const baseNow = Date.parse("2026-12-01T12:00:00Z");
+  const mkTok = (expiry, accessToken = "ya29.orig") => {
+    const obj = {
+      id_token_email: "acct@gmail.com",
+      writer_id: "ORIG_WRITER",
+      token: { access_token: accessToken, refresh_token: "1//0g.ref", expiry }
+    };
+    return "go-keyring-base64:" + Buffer.from(JSON.stringify(obj), "utf8").toString("base64");
+  };
+
+  assert.equal(isTokenExpiringSoon(mkTok("2026-12-01T11:50:00Z"), 5 * 60 * 1000, baseNow), true);
+  assert.equal(isTokenExpiringSoon(mkTok("2026-12-01T12:04:00Z"), 5 * 60 * 1000, baseNow), true);
+  assert.equal(isTokenExpiringSoon(mkTok("2026-12-01T12:50:00Z"), 5 * 60 * 1000, baseNow), false);
+  assert.equal(isTokenExpiringSoon(mkTok("2026-12-01T12:50:00Z", ""), 5 * 60 * 1000, baseNow), true);
+
+  const patched = prepareSwitchPayload(mkTok("2026-12-01T11:50:00Z"), "acct@gmail.com", {
+    access_token: "ya29.refreshed",
+    expiry: "2026-12-01T12:50:00.000Z"
+  });
+  const parsed = JSON.parse(Buffer.from(patched.slice(18), "base64").toString("utf8"));
+  assert.equal(parsed.id_token_email, "acct@gmail.com");
+  assert.notEqual(parsed.writer_id, "ORIG_WRITER");
+  assert.equal(parsed.token.access_token, "ya29.refreshed");
+  assert.equal(parsed.token.expiry, "2026-12-01T12:50:00.000Z");
+  assert.equal(isTokenExpiringSoon(patched, 5 * 60 * 1000, baseNow), false);
+});
+
+test("notifyManualAccountSwitch clears pendingSwitchGuard and confirming prewarms candidate token", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-manual-guard-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acctA@gmail.com";
+  const switchCalls = [];
+  const prewarmCalls = [];
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "acctA@gmail.com", isCurrent: activeEmail === "acctA@gmail.com" },
+        { email: "acctB@gmail.com", isCurrent: activeEmail === "acctB@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    refreshAccountBeforeSwitch: async (email) => {
+      prewarmCalls.push(email);
+      return { refreshed: true };
+    },
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault
+  });
+
+  try {
+    let bridge = null;
+    for (let i = 0; i < 40; i++) {
+      bridge = ext.getBridgeInfo();
+      if (bridge) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(bridge?.origin);
+    const callBridge = (p, opts = {}) =>
+      fetch(`${bridge.origin}${p}`, {
+        ...opts,
+        headers: { "X-Suite-Token": bridge.token, "Content-Type": "application/json", ...(opts.headers || {}) }
+      }).then((r) => r.json());
+
+    await callBridge("/api/suite-auto-switch", {
+      method: "POST",
+      body: JSON.stringify({
+        enabled: true,
+        poolKey: "gemini-weekly",
+        weeklyEnabled: true,
+        thresholdPct: 10,
+        fiveHourEnabled: true,
+        fiveHourThresholdPct: 10,
+        cooldownMinutes: 10,
+        reloadWindow: false
+      })
+    });
+
+    const mkHealthyOrHit = (email, fiveH, nowTs) => ({
+      email,
+      now: nowTs,
+      agentBusy: false,
+      groups: [
+        {
+          key: "gemini-weekly",
+          weeklyBucketId: "gemini-weekly",
+          label: "Gemini 核心池",
+          weeklyPct: 50,
+          fiveHourPct: fiveH
+        }
+      ]
+    });
+
+    const t0 = Date.now();
+    const r1 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkHealthyOrHit("acctA@gmail.com", 10, t0)) });
+    assert.equal(r1.autoSwitch.reason, "confirming_1_of_2");
+    assert.deepEqual(prewarmCalls, ["acctB@gmail.com"]);
+
+    const r2 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkHealthyOrHit("acctA@gmail.com", 10, t0 + 4000)) });
+    assert.equal(r2.autoSwitch.triggered, true);
+    assert.equal(r2.autoSwitch.toEmail, "acctB@gmail.com");
+    assert.equal(switchCalls.length, 1);
+
+    // 用户手动切回 acctA：应清空 90 秒防回弹守护哨兵
+    activeEmail = "acctA@gmail.com";
+    ext.notifyManualAccountSwitch("acctA@gmail.com");
+
+    // 紧接着 10 秒后上报 acctA 额度为 40%（健康）或触发中但尚未达到 2/2 确认，都不应触发 bounceRecovered
+    const r3 = await callBridge("/api/suite-quota", { method: "POST", body: JSON.stringify(mkHealthyOrHit("acctA@gmail.com", 40, t0 + 14000)) });
+    assert.equal(Boolean(r3.autoSwitch.bounceRecovered), false);
+    assert.equal(r3.autoSwitch.triggered, false);
+    assert.equal(switchCalls.length, 1);
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("main.mjs wires refreshAccountBeforeSwitch and notifyManualAccountSwitch for manual switch", () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("isTokenExpiringSoon as _isTokenExpiringSoon"));
+  assert.ok(mainSrc.includes("async refreshAccountBeforeSwitch("));
+  assert.ok(mainSrc.includes("notifyManualAccountSwitch"));
+  assert.ok(mainSrc.includes("__agSuiteNotifyManualSwitch"));
 });

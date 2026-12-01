@@ -548,6 +548,17 @@ export function initSuiteExtensions({
     const email = String(emailRaw || "").trim().toLowerCase();
     if (!email) return getHistoryPrefs();
     const cur = getHistoryPrefs();
+    if (accountVault && typeof accountVault.saveCurrentAccount === "function") {
+      try {
+        const snap = getVaultSnapshot();
+        const exists = snap.accounts.some((a) => a && a.email && a.email.toLowerCase() === email);
+        if (!exists) {
+          setTimeout(() => {
+            try { accountVault.saveCurrentAccount(emailRaw); } catch {}
+          }, 400).unref?.();
+        }
+      } catch {}
+    }
     if (cur.lastAccountEmail && cur.lastAccountEmail === email) {
       return cur;
     }
@@ -562,11 +573,6 @@ export function initSuiteExtensions({
       accountEpoch: nextEpoch
     };
     writeJsonSafe(historyPrefsFile, next);
-    if (accountVault && typeof accountVault.saveCurrentAccount === "function") {
-      setTimeout(() => {
-        try { accountVault.saveCurrentAccount(); } catch {}
-      }, 1200).unref?.();
-    }
     return { ok: true, ...next };
   }
 
@@ -929,6 +935,10 @@ export function initSuiteExtensions({
   let hostAgentBusyState = { busy: false, updatedAt: 0 };
   let breachStreak = { email: "", ruleKey: "", count: 0, firstAt: 0, lastAt: 0 };
   let confirmRecheckTimer = null;
+  let pendingSwitchGuard = null;
+  let switchBounceWarning = null;
+  let guardVerifyTimers = [];
+  const tokenPrewarmAt = new Map();
 
   function loadAutoSwitchConfig() {
     const raw = readJsonSafe(autoSwitchFile, {});
@@ -1241,6 +1251,114 @@ export function initSuiteExtensions({
     if (typeof confirmRecheckTimer.unref === "function") confirmRecheckTimer.unref();
   }
 
+  function clearGuardVerifyTimers() {
+    for (const t of guardVerifyTimers) {
+      clearTimeout(t);
+    }
+    guardVerifyTimers = [];
+  }
+
+  function prewarmNextCandidateToken(vault, curEmail, poolKey, cfg, now = Date.now()) {
+    if (!accountVault || typeof accountVault.refreshAccountBeforeSwitch !== "function") return;
+    try {
+      const ordered = buildOrderedAccounts(vault?.accounts || [], cfg?.accountOrder);
+      if (ordered.length < 2) return;
+      const cand = pickNextCandidate(ordered, curEmail, poolKey || cfg?.poolKey, cfg, cfg?.accountQuotaSnapshots || {}, now);
+      const email = String(cand?.email || "").trim();
+      if (!email) return;
+      const key = email.toLowerCase();
+      const lastPrewarm = Number(tokenPrewarmAt.get(key) || 0);
+      if (now - lastPrewarm < 180000) return;
+      tokenPrewarmAt.set(key, now);
+      Promise.resolve(accountVault.refreshAccountBeforeSwitch(email)).catch(() => {});
+    } catch {}
+  }
+
+  function notifyManualAccountSwitch(email = "") {
+    pendingSwitchGuard = null;
+    switchBounceWarning = null;
+    clearGuardVerifyTimers();
+    resetBreachStreak();
+    const clean = String(email || "").trim();
+    if (clean.includes("@")) {
+      notifyHistoryAccount(clean);
+    }
+  }
+
+  function scheduleGuardVerifications() {
+    clearGuardVerifyTimers();
+    if (!process.env.ANTIGRAVITY_LS_ADDRESS || !process.env.ANTIGRAVITY_CSRF_TOKEN) return;
+    for (const delayMs of [3000, 8000, 18000]) {
+      const t = setTimeout(() => {
+        fetchQuotaFromLanguageServer(true).catch(() => {});
+      }, delayMs);
+      if (typeof t.unref === "function") t.unref();
+      guardVerifyTimers.push(t);
+    }
+  }
+
+  function verifyPostSwitchState(liveEmailRaw, now = Date.now(), cfgOverride = null) {
+    if (!pendingSwitchGuard) return null;
+    if (now > pendingSwitchGuard.expiresAt) {
+      pendingSwitchGuard = null;
+      clearGuardVerifyTimers();
+      return null;
+    }
+    const liveLower = String(liveEmailRaw || "").trim().toLowerCase();
+    if (!liveLower) return null;
+    const toLower = String(pendingSwitchGuard.toEmail || "").toLowerCase();
+    const fromLower = String(pendingSwitchGuard.fromEmail || "").toLowerCase();
+    if (liveLower === toLower) {
+      pendingSwitchGuard = null;
+      switchBounceWarning = null;
+      clearGuardVerifyTimers();
+      return null;
+    }
+    if (liveLower === fromLower) {
+      if (
+        pendingSwitchGuard.retries < 2 &&
+        now - pendingSwitchGuard.lastRetryAt >= 2500 &&
+        accountVault &&
+        typeof accountVault.switchAccount === "function"
+      ) {
+        pendingSwitchGuard.retries += 1;
+        pendingSwitchGuard.lastRetryAt = now;
+        try {
+          const toEmail = pendingSwitchGuard.toEmail;
+          accountVault.switchAccount(toEmail);
+          notifyHistoryAccount(toEmail);
+          if (typeof recordAccountSwitch === "function") {
+            try { recordAccountSwitch(toEmail); } catch {}
+          }
+          const cfg = cfgOverride || loadAutoSwitchConfig();
+          if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
+            setTimeout(() => {
+              Promise.resolve(reloadHostWindow()).catch(() => {});
+            }, 600).unref?.();
+          }
+          return {
+            triggered: true,
+            bounceRecovered: true,
+            fromEmail: liveEmailRaw,
+            toEmail,
+            reason: `检测到切号回弹至 ${liveEmailRaw}，已自动纠偏切换至 ${toEmail}`
+          };
+        } catch {}
+      } else if (pendingSwitchGuard.retries >= 2 && now - pendingSwitchGuard.lastRetryAt >= 5000) {
+        switchBounceWarning = {
+          fromEmail: liveEmailRaw,
+          toEmail: pendingSwitchGuard.toEmail,
+          at: now,
+          reason: "bounce_detected",
+          message: `切号至 ${pendingSwitchGuard.toEmail} 后被客户端弹回 ${liveEmailRaw}，请关闭多余窗口或重启一次客户端后重试`
+        };
+        pendingSwitchGuard = null;
+        clearGuardVerifyTimers();
+      }
+    }
+    return null;
+  }
+
   function evaluateAutoSwitch(quotaPayload, opts = {}) {
     const now = Number(opts?.now) || Date.now();
     if (typeof opts?.agentBusy === "boolean") {
@@ -1282,10 +1400,12 @@ export function initSuiteExtensions({
       return { triggered: false };
     }
 
-    // 闸门 2：账号一致性核验（防止切号过渡期旧账号残留数据误触发）
+    // 闸门 2：账号一致性核验（仅当未在金库内的新过渡态才拦截，已入库账号直接参与监控）
     const vault = getVaultSnapshot();
     const activeEmail = vault.currentEmail || "";
-    if (!curEmail || (activeEmail && curEmail.toLowerCase() !== activeEmail.toLowerCase())) {
+    const curLower = curEmail.toLowerCase();
+    const curInVault = vault.accounts.some((a) => a && a.email && a.email.toLowerCase() === curLower);
+    if (!curEmail || (activeEmail && curLower !== activeEmail.toLowerCase() && !curInVault)) {
       resetBreachStreak();
       return { triggered: false, reason: "account_mismatch" };
     }
@@ -1302,7 +1422,7 @@ export function initSuiteExtensions({
     }
 
     // 闸门 4：连续 2 次独立实测确认（防单次接口毛刺或瞬间抖动误切）
-    const emailLower = curEmail.toLowerCase();
+    const emailLower = curLower;
     const ruleKey = [
       weeklyHit ? `w:${metrics.weekly.bucketId}` : "",
       fiveHourHit ? `h:${metrics.fiveHour.bucketId}` : ""
@@ -1315,26 +1435,35 @@ export function initSuiteExtensions({
 
     if (!sameStreak) {
       breachStreak = { email: emailLower, ruleKey, count: 1, firstAt: now, lastAt: now };
+      prewarmNextCandidateToken(vault, curEmail, monitored?.bucketId || cfg.poolKey, cfg, now);
       scheduleConfirmRecheck();
       return { triggered: false, reason: "confirming_1_of_2", pendingConfirm: true, monitored, metrics };
     }
     if (now - breachStreak.firstAt < 3000) {
       breachStreak.lastAt = now;
+      prewarmNextCandidateToken(vault, curEmail, monitored?.bucketId || cfg.poolKey, cfg, now);
       scheduleConfirmRecheck();
       return { triggered: false, reason: "confirming_1_of_2", pendingConfirm: true, monitored, metrics };
     }
     breachStreak.count = Math.max(2, breachStreak.count + 1);
     breachStreak.lastAt = now;
 
-    // 闸门 5：智能体空闲保护（回复/代码修改期间延后切号，绝不中途打断）
+    // 闸门 5：智能体空闲保护（回复/代码修改期间延后切号，绝不中途打断；保持计数不过期以便空闲瞬间立即切换）
     const isAgentBusy = hostAgentBusyState.busy && now - hostAgentBusyState.updatedAt < 45000;
     if (isAgentBusy) {
+      prewarmNextCandidateToken(vault, curEmail, monitored?.bucketId || cfg.poolKey, cfg, now);
       return { triggered: false, reason: "deferred_agent_busy", deferred: true, monitored, metrics };
     }
 
-    // 闸门 6：切号冷却保护
+    // 闸门 6：切号冷却保护（若刚切走的旧号又弹回并继续消耗，豁免长冷却避免烧干到 1%）
     const cooldownMs = cfg.cooldownMinutes * 60 * 1000;
-    if (cfg.lastSwitchAt && now - cfg.lastSwitchAt < cooldownMs) {
+    const bouncedBackToOld = Boolean(
+      cfg.lastSwitchFrom &&
+      cfg.lastSwitchTo &&
+      curLower === cfg.lastSwitchFrom.toLowerCase() &&
+      now - (cfg.lastSwitchAt || 0) >= 15000
+    );
+    if (!bouncedBackToOld && cfg.lastSwitchAt && now - cfg.lastSwitchAt < cooldownMs) {
       return { triggered: false, reason: "cooldown", monitored, metrics };
     }
 
@@ -1347,20 +1476,20 @@ export function initSuiteExtensions({
     const effectiveActive = activeEmail || curEmail;
     const target = pickNextCandidate(
       orderedAccounts,
-      effectiveActive,
+      curEmail,
       monitored?.bucketId || cfg.poolKey,
       cfg,
       cfg.accountQuotaSnapshots || {},
       now
     );
-    if (!target || !target.email || target.email.toLowerCase() === effectiveActive.toLowerCase()) {
+    if (!target || !target.email || target.email.toLowerCase() === curLower) {
       return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
     }
 
     try {
       // 切换前先自动保存当前账号最新凭据并清理确认计数
       if (typeof accountVault.saveCurrentAccount === "function") {
-        try { accountVault.saveCurrentAccount(); } catch {}
+        try { accountVault.saveCurrentAccount(curEmail); } catch {}
       }
       const switched = accountVault.switchAccount(target.email);
       const toEmail = switched.email || target.email;
@@ -1368,6 +1497,16 @@ export function initSuiteExtensions({
       if (typeof recordAccountSwitch === "function") {
         try { recordAccountSwitch(toEmail); } catch {}
       }
+      pendingSwitchGuard = {
+        fromEmail: curEmail,
+        toEmail,
+        at: now,
+        expiresAt: now + 90000,
+        retries: 0,
+        lastRetryAt: now
+      };
+      switchBounceWarning = null;
+      scheduleGuardVerifications();
       const reasonParts = [];
       if (weeklyHit) reasonParts.push(`${metrics.weekly.label} 每周剩余 ${metrics.weekly.pct}% ≤ ${cfg.thresholdPct}%`);
       if (fiveHourHit) reasonParts.push(`${metrics.fiveHour.label} 5小时剩余 ${metrics.fiveHour.pct}% ≤ ${cfg.fiveHourThresholdPct}%`);
@@ -1411,7 +1550,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.8", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.9", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -1653,14 +1792,20 @@ export function initSuiteExtensions({
 
   function updateQuotaCache(payload, opts = {}) {
     if (!payload || typeof payload !== "object") return { ok: false, error: "Invalid quota payload" };
-    if (payload.email) notifyHistoryAccount(payload.email);
+    const now = Number(opts?.now) || Date.now();
+    let bounceRecovery = null;
+    if (payload.email) {
+      notifyHistoryAccount(payload.email);
+      bounceRecovery = verifyPostSwitchState(payload.email, now);
+    }
     cachedQuota = {
       ...payload,
-      updatedAt: Number(opts?.now) || Date.now()
+      updatedAt: now
     };
     try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
-    lastAutoSwitchResult = evaluateAutoSwitch(cachedQuota, {
+    lastAutoSwitchResult = bounceRecovery || evaluateAutoSwitch(cachedQuota, {
       ...opts,
+      now,
       agentBusy: typeof opts?.agentBusy === "boolean"
         ? opts.agentBusy
         : (typeof payload.agentBusy === "boolean" ? payload.agentBusy : undefined)
@@ -1736,6 +1881,7 @@ export function initSuiteExtensions({
       cooldownRemainingSec,
       pendingConfirm,
       deferredBusy,
+      switchBounceWarning,
       switchHistory: Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [],
       lastEvaluation: lastAutoSwitchResult,
       vaultCount: ordered.length,
@@ -2603,6 +2749,7 @@ ${relaunchLine}
 
   return {
     getBridgeInfo: () => (bridgeOrigin ? { origin: bridgeOrigin, token: bridgeToken } : null),
+    notifyManualAccountSwitch,
     registerOnOe,
     closeBridge: () => {
       try { historyIndex.close(); } catch {}

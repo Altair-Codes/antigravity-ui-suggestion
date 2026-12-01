@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 const READ_CACHE_TTL_MS = 4000;
@@ -218,6 +219,127 @@ function getEncodedPsScript() {
   return encodedScriptCache;
 }
 
+function extractEmailFromIdToken(idToken) {
+  if (typeof idToken !== "string" || !idToken.includes(".")) return "";
+  try {
+    const parts = idToken.split(".");
+    if (parts.length < 2) return "";
+    const claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    return typeof claims?.email === "string" && claims.email.includes("@") ? claims.email.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * 解析 Antigravity Keychain / 凭据管理器令牌（兼容新版无 id_token_email 格式）。
+ * @param {string} raw
+ * @param {string} [fallbackEmail=""]
+ * @returns {{ email: string, payload: string, rawJson: object } | null}
+ */
+export function parseKeychainPayload(raw, fallbackEmail = "") {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return null;
+  let jsonText = trimmed;
+  if (trimmed.startsWith("go-keyring-base64:")) {
+    try {
+      jsonText = Buffer.from(trimmed.slice(18), "base64").toString("utf8");
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== "object") return null;
+    const directEmail =
+      parsed.id_token_email ||
+      parsed.email ||
+      parsed.token?.id_token_email ||
+      extractEmailFromIdToken(parsed.token?.id_token || parsed.id_token);
+    if (typeof directEmail === "string" && directEmail.includes("@")) {
+      return { email: directEmail.trim(), payload: trimmed, rawJson: parsed };
+    }
+    const hasOAuthToken = Boolean(
+      parsed.token?.refresh_token ||
+      parsed.token?.access_token ||
+      parsed.refresh_token ||
+      parsed.access_token
+    );
+    const fb = String(fallbackEmail || "").trim();
+    if (hasOAuthToken && fb.includes("@")) {
+      return { email: fb, payload: trimmed, rawJson: parsed };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 判断缓存 Keychain 凭据的 access_token 是否已过期或即将过期。
+ * @param {string} rawPayload
+ * @param {number} [bufferMs=300000]
+ * @param {number} [now=Date.now()]
+ * @returns {boolean}
+ */
+export function isTokenExpiringSoon(rawPayload, bufferMs = 5 * 60 * 1000, now = Date.now()) {
+  const parsed = parseKeychainPayload(rawPayload, "probe@local");
+  if (!parsed || !parsed.rawJson || typeof parsed.rawJson !== "object") return true;
+  const rawJson = parsed.rawJson;
+  const accessToken = rawJson.token?.access_token || rawJson.access_token;
+  if (typeof accessToken !== "string" || !accessToken.trim()) return true;
+  const expiryRaw = rawJson.token?.expiry || rawJson.expiry;
+  if (typeof expiryRaw !== "string" || !expiryRaw.trim()) return false;
+  const expMs = Date.parse(expiryRaw);
+  if (!Number.isFinite(expMs)) return false;
+  return expMs <= now + bufferMs;
+}
+
+/**
+ * 切号写入前生成全新随机 writer_id 并补全 id_token_email，防止被旧语言服务或缓存覆盖回弹；
+ * 若提供 tokenPatch，同步更新 access_token 与 expiry。
+ * @param {string} rawPayload
+ * @param {string} targetEmail
+ * @param {{ access_token?: string, expiry?: string } | null} [tokenPatch=null]
+ * @returns {string}
+ */
+export function prepareSwitchPayload(rawPayload, targetEmail, tokenPatch = null) {
+  const trimmed = String(rawPayload || "").trim();
+  if (!trimmed) return "";
+  const isB64 = trimmed.startsWith("go-keyring-base64:");
+  const jsonText = isB64 ? Buffer.from(trimmed.slice(18), "base64").toString("utf8") : trimmed;
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== "object") return trimmed;
+    const next = { ...parsed, writer_id: crypto.randomBytes(32).toString("base64url") };
+    const cleanEmail = String(targetEmail || "").trim();
+    if (cleanEmail.includes("@")) {
+      next.id_token_email = cleanEmail;
+    }
+    if (
+      tokenPatch &&
+      typeof tokenPatch === "object" &&
+      typeof tokenPatch.access_token === "string" &&
+      tokenPatch.access_token.trim()
+    ) {
+      const freshTok = tokenPatch.access_token.trim();
+      const freshExpiry =
+        typeof tokenPatch.expiry === "string" && tokenPatch.expiry.trim() ? tokenPatch.expiry.trim() : "";
+      if (next.token && typeof next.token === "object") {
+        next.token = { ...next.token, access_token: freshTok };
+        if (freshExpiry) next.token.expiry = freshExpiry;
+      } else {
+        next.access_token = freshTok;
+        if (freshExpiry) next.expiry = freshExpiry;
+      }
+    }
+    const serialized = JSON.stringify(next);
+    return isB64 ? `go-keyring-base64:${Buffer.from(serialized, "utf8").toString("base64")}` : serialized;
+  } catch {
+    return trimmed;
+  }
+}
+
 function looksLikeValidPayloadString(str) {
   const s = String(str || "").trim();
   if (!s) return false;
@@ -226,7 +348,8 @@ function looksLikeValidPayloadString(str) {
       const decoded = Buffer.from(s.slice(18), "base64").toString("utf8");
       const obj = JSON.parse(decoded);
       const email = obj?.id_token_email || obj?.email || obj?.token?.id_token_email;
-      return typeof email === "string" && email.includes("@");
+      if (typeof email === "string" && email.includes("@")) return true;
+      return Boolean(obj?.token?.refresh_token || obj?.token?.access_token || obj?.refresh_token);
     } catch {
       return true;
     }
@@ -236,7 +359,7 @@ function looksLikeValidPayloadString(str) {
       const obj = JSON.parse(s);
       const email = obj?.id_token_email || obj?.email || obj?.token?.id_token_email;
       if (typeof email === "string" && email.includes("@")) return true;
-      return typeof obj?.refresh_token === "string" || typeof obj?.token?.refresh_token === "string";
+      return Boolean(obj?.token?.refresh_token || obj?.token?.access_token || obj?.refresh_token);
     } catch {
       return false;
     }

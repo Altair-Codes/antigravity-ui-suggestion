@@ -198,6 +198,10 @@ try {
         try { document.body.removeEventListener("pointerover", window.__ag_sidebar_hover_fn); } catch {}
         window.__ag_sidebar_hover_fn = null;
       }
+      if (window.__ag_sidebar_ctxmenu_fn) {
+        try { document.removeEventListener("contextmenu", window.__ag_sidebar_ctxmenu_fn, true); } catch {}
+        window.__ag_sidebar_ctxmenu_fn = null;
+      }
       window.__ag_sidebar_obs_v1 = false;
       for (const attr of stripAttrs) {
         document.querySelectorAll(`[${attr}]`).forEach((el) => el.removeAttribute(attr));
@@ -1359,13 +1363,16 @@ try {
     if (sig) lastMetricsSignature = sig;
 
     if (finishedTurn) {
+      const needFastSwitchCheck = Boolean(
+        quotaState.autoSwitch?.deferredBusy || quotaState.autoSwitch?.pendingConfirm
+      );
       clearTimeout(turnSyncTimer);
       turnSyncTimer = setTimeout(() => {
-        if (Date.now() - quotaState.lastSyncAttemptAt >= 8000) {
-          syncNativeModelQuotas(false);
+        if (needFastSwitchCheck || Date.now() - quotaState.lastSyncAttemptAt >= 8000) {
+          syncNativeModelQuotas(needFastSwitchCheck);
         }
         window.__NB_QUOTA_UI__?.refreshCacheHitStat?.(true);
-      }, 1200);
+      }, needFastSwitchCheck ? 500 : 1200);
     }
   }
 
@@ -1638,6 +1645,7 @@ try {
 
       if (autoSwitchNotice && autoSwitchNotice.triggered) {
         quotaState.lastDeferredNoticeAt = 0;
+        quotaState.lastBounceWarnAt = 0;
         showMiniNotice(
           `⚡ ${autoSwitchNotice.reason}，已自动切换账号至 ${autoSwitchNotice.toEmail}`,
           false
@@ -1649,6 +1657,12 @@ try {
       ) {
         quotaState.lastDeferredNoticeAt = Date.now();
         showMiniNotice("⏳ 额度已触达切号阈值，将在当前任务完成后自动切号", false);
+      } else if (
+        quotaState.autoSwitch?.switchBounceWarning?.message &&
+        Date.now() - (quotaState.lastBounceWarnAt || 0) > 60000
+      ) {
+        quotaState.lastBounceWarnAt = Date.now();
+        showMiniNotice(`⚠️ ${quotaState.autoSwitch.switchBounceWarning.message}`, true);
       }
       ensureLiveQuotaPill();
       renderLiveQuotaPill();
@@ -2894,12 +2908,74 @@ try {
     "Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.": "控制模型在回复前投入多少思考时间与额度。更高的思考深度可提升复杂问题的准确度，但会增加响应耗时并消耗更多额度。"
   };
 
+  const MONTH_EN_TO_NUM = {
+    january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4,
+    may: 5, june: 6, jun: 6, july: 7, jul: 7, august: 8, aug: 8,
+    september: 9, sep: 9, sept: 9, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12
+  };
+
+  function translateModelTipText(norm) {
+    if (!norm || norm.length > 320 || !/[A-Za-z]{3}/.test(norm)) return "";
+    const rmMatch = norm.match(/^(.+?)\s+will be removed(?:\s+from\s+Antigravity)?\s+on\s+([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\.?$/i);
+    if (rmMatch) {
+      const mNum = MONTH_EN_TO_NUM[rmMatch[2].toLowerCase()];
+      const dateStr = mNum ? `${rmMatch[4]} 年 ${mNum} 月 ${rmMatch[3]} 日` : `${rmMatch[2]} ${rmMatch[3]}, ${rmMatch[4]}`;
+      return `${rmMatch[1].trim()} 将于 ${dateStr} 从 Antigravity 下线。`;
+    }
+    if (/\b(?:is being deprecated|will be removed soon|is leaving soon)\b/i.test(norm)) {
+      return norm.includes("deprecated") ? "该模型即将弃用并下线。" : "该模型即将下线。";
+    }
+    if (/\bplan(?:ning|s)?\b/i.test(norm) && /\bexecut(?:e|es|or|ion)\b/i.test(norm)) {
+      return "编排器组合模式：使用强推理模型规划与审阅，搭配轻量高速模型执行编码与检索。";
+    }
+    if (
+      /^(?:For|Best for|Ideal for|Designed for|Built for|Great for|Fast,|Lightweight|Balanced|High intelligence|Our (?:most|fastest))/i.test(norm) &&
+      /\b(?:reasoning|complex|problems?|tasks?|coding|everyday|fast|lightweight|agentic|frontier|balanced|capable|throughput|cost-effective|efficiency)\b/i.test(norm)
+    ) {
+      const tags = [];
+      if (/\b(?:most|deep|hardest|frontier|complex)\b/i.test(norm) && /\breasoning\b/i.test(norm)) tags.push("深度推理");
+      else if (/\breasoning\b/i.test(norm)) tags.push("逻辑推理");
+      if (/\bcomplex\b/i.test(norm) && /\bcoding\b/i.test(norm)) tags.push("复杂编码");
+      else if (/\bcoding\b/i.test(norm)) tags.push("日常编码");
+      if (/\bcomplex\s+problems?\b/i.test(norm)) tags.push("复杂难题");
+      else if (/\bcomplex\s+tasks?\b/i.test(norm)) tags.push("复杂任务");
+      if (/\bagentic\b/i.test(norm)) tags.push("智能体任务");
+      if (/\beveryday\b/i.test(norm)) tags.push("日常高频任务");
+      if (/\b(?:fast|fastest|quick|high-throughput)\b/i.test(norm)) tags.push("极速响应");
+      if (/\b(?:lightweight|cost-effective)\b/i.test(norm)) tags.push("轻量高性价比");
+      if (/\bbalanced\b/i.test(norm)) tags.push("性能与速度均衡");
+      if (tags.length > 0) {
+        const uniq = Array.from(new Set(tags));
+        const dot = norm.endsWith(".") ? "。" : "";
+        return `适用于${uniq.join("与")}${dot}`;
+      }
+    }
+    return "";
+  }
+
   function translateDynamicPopoverText(raw) {
     const t = String(raw || "").trim();
     if (!t) return "";
     if (POPOVER_PHRASE_MAP[t]) return POPOVER_PHRASE_MAP[t];
     const norm = t.replace(/\s+/g, " ");
     if (POPOVER_PHRASE_MAP[norm]) return POPOVER_PHRASE_MAP[norm];
+
+    const globalDict = window.__ag_i18n_dict;
+    if (globalDict && typeof globalDict === "object") {
+      if (typeof globalDict[t] === "string" && globalDict[t]) return globalDict[t];
+      if (typeof globalDict[norm] === "string" && globalDict[norm]) return globalDict[norm];
+      if (norm.endsWith(".")) {
+        const noDot = globalDict[norm.slice(0, -1)];
+        if (typeof noDot === "string" && noDot) return noDot.endsWith("。") || noDot.endsWith(".") ? noDot : `${noDot}。`;
+      } else {
+        const withDot = globalDict[`${norm}.`];
+        if (typeof withDot === "string" && withDot) return withDot.replace(/。$/, "");
+      }
+    }
+
+    const modelTipZh = translateModelTipText(norm);
+    if (modelTipZh) return modelTipZh;
+
     const shortcutMatch = t.match(/^(.+?)\s+([⌥⌘⌃⇧]+[A-Za-z0-9⌫⏎⎋]*|(?:Ctrl|Alt|Shift|Cmd|Opt|Meta)(?:\+[A-Za-z0-9]+)+)$/i);
     if (shortcutMatch && POPOVER_PHRASE_MAP[shortcutMatch[1].trim()]) {
       return `${POPOVER_PHRASE_MAP[shortcutMatch[1].trim()]} ${shortcutMatch[2]}`;
@@ -3192,6 +3268,19 @@ try {
               if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
             }
           }
+          // 兼容被拆分成多段内联 span 的纯文本提示 Tooltip
+          if (
+            kind === "tooltip" &&
+            !pop.querySelector("button, a, input, textarea, [role='menuitem']")
+          ) {
+            const curNorm = (pop.textContent || "").replace(/\s+/g, " ").trim();
+            if (curNorm && /[A-Za-z]{3}/.test(curNorm)) {
+              const fullZh = translateDynamicPopoverText(curNorm);
+              if (fullZh && fullZh !== curNorm) {
+                pop.textContent = fullZh;
+              }
+            }
+          }
           // 兼容将 "4" / " of " / "23" 拆成多个 span 的计数节点
           const splitLeaves = pop.querySelectorAll("span, div, p");
           for (let s = 0; s < splitLeaves.length; s++) {
@@ -3434,6 +3523,81 @@ try {
       document.addEventListener("pointerdown", onMenuTriggerInteract, true);
       document.addEventListener("click", onMenuTriggerInteract, true);
       window.__nb_model_trigger_click_fn = onMenuTriggerInteract;
+
+      if (window.__ag_sidebar_ctxmenu_fn) {
+        try { document.removeEventListener("contextmenu", window.__ag_sidebar_ctxmenu_fn, true); } catch {}
+        window.__ag_sidebar_ctxmenu_fn = null;
+      }
+      const onSidebarProjectContextMenu = (e) => {
+        if (!isSuiteActive() || !isChineseModeActive()) return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (!target) return;
+        if (target.closest('input, textarea, [contenteditable="true"], [data-nb-sb-role="conv-row"]')) return;
+        const projRow = target.closest('[data-nb-sidebar="1"] [data-nb-sb-role="project-row"]');
+        if (!projRow) return;
+
+        const projRect = projRow.getBoundingClientRect();
+        const searchScopes = [projRow];
+        if (projRow.parentElement && projRow.parentElement.getBoundingClientRect().height < 84) {
+          searchScopes.push(projRow.parentElement);
+        }
+
+        let menuBtn = null;
+        for (let s = 0; s < searchScopes.length && !menuBtn; s++) {
+          const scope = searchScopes[s];
+          const explicit = scope.querySelector(
+            'button[aria-haspopup="menu"], button[aria-label*="More" i], button[aria-label*="options" i], button[aria-label*="更多"], button[title*="More" i], button[title*="更多"]'
+          );
+          if (explicit && explicit !== projRow && !explicit.closest('[data-nb-sb-role="conv-row"]')) {
+            menuBtn = explicit;
+            break;
+          }
+        }
+        if (!menuBtn) {
+          const iconBtns = [];
+          for (let s = 0; s < searchScopes.length; s++) {
+            const scope = searchScopes[s];
+            const btns = scope.querySelectorAll("button, [role='button']");
+            for (let b = 0; b < btns.length; b++) {
+              const btn = btns[b];
+              if (btn === projRow || btn.closest('[data-nb-sb-role="conv-row"]')) continue;
+              const r = btn.getBoundingClientRect();
+              if (r.width <= 0 || r.width > 38 || r.height <= 0 || r.height > 38) continue;
+              if (r.bottom < projRect.top - 4 || r.top > projRect.bottom + 4) continue;
+              const hint = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
+              if (/\b(?:new|add|plus|create)\b|新建/i.test(hint)) continue;
+              iconBtns.push({ btn, left: r.left });
+            }
+          }
+          iconBtns.sort((a, b) => a.left - b.left);
+          if (iconBtns.length >= 2) {
+            menuBtn = iconBtns[0].btn;
+          } else if (iconBtns.length === 1 && iconBtns[0].left >= projRect.left + projRect.width * 0.45) {
+            menuBtn = iconBtns[0].btn;
+          }
+        }
+        if (!menuBtn) return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+
+        try {
+          menuBtn.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              ctrlKey: false,
+              pointerType: "mouse"
+            })
+          );
+        } catch {}
+        try { menuBtn.click(); } catch {}
+        scheduleDecorateSidebar({ sidebar: false, popover: false, menu: true });
+      };
+      document.addEventListener("contextmenu", onSidebarProjectContextMenu, true);
+      window.__ag_sidebar_ctxmenu_fn = onSidebarProjectContextMenu;
     } catch {}
   }
 
