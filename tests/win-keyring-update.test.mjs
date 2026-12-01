@@ -738,3 +738,110 @@ test("Model selector keeps inline leading space before High/Medium/Low and trans
   assert.equal(applyPattern("Claude Opus 5.5 Low"), "Claude Opus 5.5 低");
   assert.equal(applyPattern("Gemini 4 Neon XHigh"), "Gemini 4 Neon 极高");
 });
+
+test("Auto-switch rotates exhausted fromEmail to tail (#N) and demotes lastSwitchFrom when accountOrder is empty", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-fifo-rotate-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "633@gmail.com";
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      // 故意让刚换下的 633 拥有较高 lastUsedAt 模拟 listAccounts 默认排序把它顶到 #2 的历史问题
+      accounts: [
+        { email: "270@gmail.com", isCurrent: activeEmail === "270@gmail.com" },
+        { email: "633@gmail.com", isCurrent: activeEmail === "633@gmail.com" },
+        { email: "616@gmail.com", isCurrent: activeEmail === "616@gmail.com" },
+        { email: "592@gmail.com", isCurrent: activeEmail === "592@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    switchAccount: (email) => {
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+
+  // 场景 A：空 accountOrder + 已知 lastSwitchFrom = 633 时，默认排序自动把 633 沉至 #4 末位
+  fs.writeFileSync(
+    path.join(dataDir, "suite-auto-switch.json"),
+    JSON.stringify({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: [],
+      lastSwitchFrom: "633@gmail.com",
+      lastSwitchTo: "270@gmail.com"
+    }),
+    "utf8"
+  );
+  activeEmail = "270@gmail.com";
+  const extA = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    const routesA = new Map();
+    extA.registerOnOe({ api(p, h, m = "POST") { routesA.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const stEmpty = routesA.get("GET /api/suite-auto-switch")({});
+    assert.deepEqual(
+      stEmpty.accounts.map((a) => a.email),
+      ["270@gmail.com", "616@gmail.com", "592@gmail.com", "633@gmail.com"]
+    );
+    assert.equal(stEmpty.nextTargetEmail, "616@gmail.com");
+  } finally {
+    extA.closeBridge();
+  }
+
+  // 场景 B：有明确顺位 [633, 270, 616, 592] 时，633 触发切号至 270 后应将 270 置 #1、633 沉至 #4 队尾并持久化
+  activeEmail = "633@gmail.com";
+  const extB = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    const routesB = new Map();
+    extB.registerOnOe({ api(p, h, m = "POST") { routesB.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routesB.get("POST /api/suite-auto-switch");
+    const getAuto = routesB.get("GET /api/suite-auto-switch");
+    const postQuota = routesB.get("POST /api/suite-quota");
+
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 1,
+      reloadWindow: false,
+      accountOrder: ["633@gmail.com", "270@gmail.com", "616@gmail.com", "592@gmail.com"]
+    });
+
+    const t0 = Date.now();
+    const mk633 = (nowTs) => ({
+      email: "633@gmail.com",
+      now: nowTs,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 77, fiveHourPct: 9 }]
+    });
+    const r1 = postQuota(mk633(t0));
+    assert.equal(r1.autoSwitch.reason, "confirming_1_of_2");
+    const r2 = postQuota(mk633(t0 + 4000));
+    assert.equal(r2.autoSwitch.triggered, true);
+    assert.equal(r2.autoSwitch.toEmail, "270@gmail.com");
+
+    const stAfter = getAuto({});
+    assert.deepEqual(
+      stAfter.config.accountOrder,
+      ["270@gmail.com", "616@gmail.com", "592@gmail.com", "633@gmail.com"]
+    );
+    assert.deepEqual(
+      stAfter.accounts.map((a) => a.email),
+      ["270@gmail.com", "616@gmail.com", "592@gmail.com", "633@gmail.com"]
+    );
+    assert.equal(stAfter.nextTargetEmail, "616@gmail.com");
+  } finally {
+    extB.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

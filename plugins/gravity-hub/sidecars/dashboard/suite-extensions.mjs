@@ -1055,29 +1055,120 @@ export function initSuiteExtensions({
     return next;
   }
 
-  function buildOrderedAccounts(vaultAccounts, savedOrder) {
+  function buildOrderedAccounts(vaultAccounts, savedOrder, opts = null) {
     const byLower = new Map();
     for (const a of vaultAccounts || []) {
       if (a && a.email) byLower.set(a.email.toLowerCase(), a);
     }
     const ordered = [];
     const seen = new Set();
-    for (const em of savedOrder || []) {
+    const hasSavedOrder = Array.isArray(savedOrder) && savedOrder.some((em) => {
       const k = String(em || "").toLowerCase();
-      if (byLower.has(k) && !seen.has(k)) {
-        ordered.push(byLower.get(k));
-        seen.add(k);
+      return k && byLower.has(k);
+    });
+    if (hasSavedOrder) {
+      for (const em of savedOrder || []) {
+        const k = String(em || "").toLowerCase();
+        if (byLower.has(k) && !seen.has(k)) {
+          ordered.push(byLower.get(k));
+          seen.add(k);
+        }
       }
+      for (const a of vaultAccounts || []) {
+        if (!a || !a.email) continue;
+        const k = a.email.toLowerCase();
+        if (!seen.has(k)) {
+          ordered.push(a);
+          seen.add(k);
+        }
+      }
+      return ordered;
     }
+
+    const rawList = [];
     for (const a of vaultAccounts || []) {
       if (!a || !a.email) continue;
       const k = a.email.toLowerCase();
       if (!seen.has(k)) {
-        ordered.push(a);
+        rawList.push(a);
         seen.add(k);
       }
     }
-    return ordered;
+    if (!opts || typeof opts !== "object" || rawList.length < 2) {
+      return rawList;
+    }
+    const activeLower = String(opts.activeEmail || "").trim().toLowerCase();
+    const lastFromLower = String(opts.lastSwitchFrom || "").trim().toLowerCase();
+    const isDemoted = typeof opts.isDemoted === "function" ? opts.isDemoted : () => false;
+
+    const curGroup = [];
+    const healthyOffline = [];
+    const demotedOffline = [];
+    for (const a of rawList) {
+      const k = a.email.toLowerCase();
+      if (activeLower && k === activeLower) {
+        curGroup.push(a);
+      } else if ((lastFromLower && k === lastFromLower) || isDemoted(a.email)) {
+        demotedOffline.push(a);
+      } else {
+        healthyOffline.push(a);
+      }
+    }
+    // 同为降级离线号时，刚被替换的 lastSwitchFrom 固定置于队尾末位
+    demotedOffline.sort((a, b) => {
+      const aLast = a.email.toLowerCase() === lastFromLower ? 1 : 0;
+      const bLast = b.email.toLowerCase() === lastFromLower ? 1 : 0;
+      return aLast - bLast;
+    });
+    return [...curGroup, ...healthyOffline, ...demotedOffline];
+  }
+
+  /**
+   * 切号发生后将新切入账号置首（#1）、被替换的低额度旧账号沉至队尾（#N），其余按环顺位后移。
+   * @param {Array<{email: string}>} orderedAccounts
+   * @param {string} fromEmail
+   * @param {string} toEmail
+   * @returns {string[]}
+   */
+  function rotateAccountOrderOnSwitch(orderedAccounts, fromEmail, toEmail) {
+    const list = Array.isArray(orderedAccounts) ? orderedAccounts.filter((a) => a && a.email) : [];
+    const toClean = String(toEmail || "").trim();
+    const fromClean = String(fromEmail || "").trim();
+    if (!toClean) return list.map((a) => a.email);
+    const toLower = toClean.toLowerCase();
+    const fromLower = fromClean.toLowerCase();
+
+    const byLower = new Map();
+    for (const a of list) byLower.set(a.email.toLowerCase(), a.email);
+    const actualTo = byLower.get(toLower) || toClean;
+    const actualFrom = fromLower ? (byLower.get(fromLower) || fromClean) : "";
+
+    const toIdx = list.findIndex((a) => a.email.toLowerCase() === toLower);
+    const rest = [];
+    if (toIdx >= 0) {
+      for (let i = 1; i < list.length; i++) {
+        const em = list[(toIdx + i) % list.length].email;
+        const k = em.toLowerCase();
+        if (k !== toLower && k !== fromLower) rest.push(em);
+      }
+    } else {
+      for (const a of list) {
+        const k = a.email.toLowerCase();
+        if (k !== toLower && k !== fromLower) rest.push(a.email);
+      }
+    }
+
+    const out = [actualTo, ...rest];
+    if (actualFrom && fromLower !== toLower) {
+      out.push(actualFrom);
+    }
+    const seen = new Set();
+    return out.filter((em) => {
+      const k = em.toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }
 
   function findAccountSnapshot(snaps, email) {
@@ -1197,12 +1288,39 @@ export function initSuiteExtensions({
     return out;
   }
 
-  function pickNextCandidate(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now) {
-    if (!Array.isArray(orderedAccounts) || orderedAccounts.length < 2) return null;
+  function isSnapshotBelowThreshold(snap, poolKey, cfg, now = Date.now()) {
+    if (!snap) return false;
     const weeklyTh = Number(cfg?.thresholdPct ?? 10);
     const fiveHourTh = Number(cfg?.fiveHourThresholdPct ?? 10);
     const checkWeekly = cfg?.weeklyEnabled !== false;
     const checkFiveHour = cfg?.fiveHourEnabled !== false;
+    const bucket = poolKey === "any-weekly" ? "" : (poolKey || cfg?.poolKey);
+    const eff = resolveEffectivePoolSnapshot(snap, bucket, now);
+    if (!eff) return false;
+    const wBlocked =
+      checkWeekly &&
+      !eff.resetRecovered &&
+      typeof eff.effectiveWeeklyPct === "number" &&
+      eff.effectiveWeeklyPct <= weeklyTh;
+    const hBlocked =
+      checkFiveHour &&
+      !eff.fiveHourResetRecovered &&
+      typeof eff.effectiveFiveHourPct === "number" &&
+      eff.effectiveFiveHourPct <= fiveHourTh;
+    return Boolean(wBlocked || hBlocked);
+  }
+
+  function makeOrderOpts(activeEmail, cfg, poolKey, now = Date.now()) {
+    const snaps = cfg?.accountQuotaSnapshots || {};
+    return {
+      activeEmail,
+      lastSwitchFrom: cfg?.lastSwitchFrom || "",
+      isDemoted: (email) => isSnapshotBelowThreshold(findAccountSnapshot(snaps, email), poolKey, cfg, now)
+    };
+  }
+
+  function pickNextCandidate(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now) {
+    if (!Array.isArray(orderedAccounts) || orderedAccounts.length < 2) return null;
 
     const activeLower = String(activeEmail || "").toLowerCase();
     const curIdx = orderedAccounts.findIndex((a) => a.email.toLowerCase() === activeLower);
@@ -1213,27 +1331,11 @@ export function initSuiteExtensions({
       if (acc.email.toLowerCase() !== activeLower) rotated.push(acc);
     }
     if (rotated.length === 0) return null;
-    // 第 1 轮：严格按顺位优先选择已知余量充足（或未建快照/已到期重置）的候选账号
-    const isBlockedBySnap = (snap) => {
-      if (!snap) return false;
-      const eff = resolveEffectivePoolSnapshot(snap, monitoredBucketId || cfg?.poolKey, now);
-      if (!eff) return false;
-      const wBlocked =
-        checkWeekly &&
-        !eff.resetRecovered &&
-        typeof eff.effectiveWeeklyPct === "number" &&
-        eff.effectiveWeeklyPct <= weeklyTh;
-      const hBlocked =
-        checkFiveHour &&
-        !eff.fiveHourResetRecovered &&
-        typeof eff.effectiveFiveHourPct === "number" &&
-        eff.effectiveFiveHourPct <= fiveHourTh;
-      return Boolean(wBlocked || hBlocked);
-    };
 
+    // 第 1 轮：严格按顺位优先选择已知余量充足（或未建快照/已到期重置）的候选账号
     for (const cand of rotated) {
       const snap = findAccountSnapshot(snaps, cand.email);
-      if (!isBlockedBySnap(snap)) {
+      if (!isSnapshotBelowThreshold(snap, monitoredBucketId || cfg?.poolKey, cfg, now)) {
         return cand;
       }
     }
@@ -1346,7 +1448,7 @@ export function initSuiteExtensions({
   function prewarmNextCandidateToken(vault, curEmail, poolKey, cfg, now = Date.now()) {
     if (!accountVault || typeof accountVault.refreshAccountBeforeSwitch !== "function") return;
     try {
-      const ordered = buildOrderedAccounts(vault?.accounts || [], cfg?.accountOrder);
+      const ordered = buildOrderedAccounts(vault?.accounts || [], cfg?.accountOrder, makeOrderOpts(curEmail, cfg, poolKey || cfg?.poolKey, now));
       if (ordered.length < 2) return;
       const cand = pickNextCandidate(ordered, curEmail, poolKey || cfg?.poolKey, cfg, cfg?.accountQuotaSnapshots || {}, now);
       const email = String(cand?.email || "").trim();
@@ -1553,7 +1655,11 @@ export function initSuiteExtensions({
     }
 
     // 闸门 7：严格顺位候选校验（必须存在不同账号且未双限额同时不足）
-    const orderedAccounts = buildOrderedAccounts(vault.accounts, cfg.accountOrder);
+    const orderedAccounts = buildOrderedAccounts(
+      vault.accounts,
+      cfg.accountOrder,
+      makeOrderOpts(activeEmail || curEmail, cfg, monitored?.bucketId || cfg.poolKey, now)
+    );
     if (orderedAccounts.length < 2) {
       return { triggered: false, reason: "no_candidate_accounts", monitored, metrics };
     }
@@ -1605,8 +1711,10 @@ export function initSuiteExtensions({
         fiveHourPct: metrics.fiveHour?.pct ?? null
       };
       const prevHistory = Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [];
+      const rotatedOrder = rotateAccountOrderOnSwitch(orderedAccounts, effectiveActive, toEmail);
       writeJsonSafe(autoSwitchFile, {
         ...cfg,
+        accountOrder: rotatedOrder,
         lastSwitchAt: now,
         lastSwitchFrom: effectiveActive,
         lastSwitchTo: toEmail,
@@ -1635,7 +1743,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.12", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.13", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -2052,8 +2160,12 @@ export function initSuiteExtensions({
     const cfg = loadAutoSwitchConfig();
     const vault = getVaultSnapshot();
     const activeEmail = vault.currentEmail || cachedQuota?.email || "";
-    const ordered = buildOrderedAccounts(vault.accounts, cfg.accountOrder);
     const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
+    const ordered = buildOrderedAccounts(
+      vault.accounts,
+      cfg.accountOrder,
+      makeOrderOpts(activeEmail, cfg, monitoredBucket || cfg.poolKey, now)
+    );
     const nextCand = pickNextCandidate(
       ordered,
       activeEmail,
