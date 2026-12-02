@@ -203,7 +203,7 @@ function detectSystemProxyEnv() {
   return proxy;
 }
 
-function buildProxyChildEnv(extra = {}) {
+export function buildProxyChildEnv(extra = {}) {
   const proxyEnv = detectSystemProxyEnv();
   const childEnv = { ...process.env, ...extra };
   if (proxyEnv.HTTPS_PROXY) {
@@ -468,6 +468,7 @@ export function initSuiteExtensions({
   recordAccountSwitch,
   reloadHostWindow,
   triggerHostQuotaRefresh = null,
+  queryHostAgentBusy = null,
   disableThemeBeforeUninstall
 }) {
   ensureValidProcessCwd();
@@ -957,6 +958,8 @@ export function initSuiteExtensions({
   let hostAgentBusyState = { busy: false, updatedAt: 0 };
   let breachStreak = { email: "", ruleKey: "", count: 0, firstAt: 0, lastAt: 0 };
   let confirmRecheckTimer = null;
+  let deferredBusyTimer = null;
+  let adoptionWaitActive = false;
   let pendingSwitchGuard = null;
   let switchBounceWarning = null;
   let guardVerifyTimers = [];
@@ -1426,6 +1429,10 @@ export function initSuiteExtensions({
       clearTimeout(confirmRecheckTimer);
       confirmRecheckTimer = null;
     }
+    if (deferredBusyTimer) {
+      clearTimeout(deferredBusyTimer);
+      deferredBusyTimer = null;
+    }
   }
 
   function scheduleConfirmRecheck() {
@@ -1434,8 +1441,35 @@ export function initSuiteExtensions({
     confirmRecheckTimer = setTimeout(() => {
       confirmRecheckTimer = null;
       fetchQuotaFromLanguageServer(true).catch(() => {});
-    }, 4000);
+    }, 1800);
     if (typeof confirmRecheckTimer.unref === "function") confirmRecheckTimer.unref();
+  }
+
+  function scheduleDeferredBusyRecheck() {
+    if (deferredBusyTimer) return;
+    deferredBusyTimer = setTimeout(async () => {
+      deferredBusyTimer = null;
+      let liveBusy = null;
+      if (typeof queryHostAgentBusy === "function") {
+        try {
+          const res = await queryHostAgentBusy();
+          if (typeof res === "boolean") liveBusy = res;
+        } catch {}
+      }
+      if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) {
+        try {
+          const beforeAt = cachedQuota?.updatedAt || 0;
+          await fetchQuotaFromLanguageServer(true);
+          if ((cachedQuota?.updatedAt || 0) > beforeAt) return;
+        } catch {}
+      }
+      if (liveBusy === false && cachedQuota) {
+        updateQuotaCache(cachedQuota, { agentBusy: false });
+      } else if (liveBusy === true) {
+        scheduleDeferredBusyRecheck();
+      }
+    }, 2800);
+    if (typeof deferredBusyTimer.unref === "function") deferredBusyTimer.unref();
   }
 
   function clearGuardVerifyTimers() {
@@ -1461,14 +1495,104 @@ export function initSuiteExtensions({
     } catch {}
   }
 
-  function notifyManualAccountSwitch(email = "") {
+  async function waitForLsAccountAdoptionAndReload(toEmail, fromEmail = "", { reloadWindow = true } = {}) {
+    if (!reloadWindow || typeof reloadHostWindow !== "function") {
+      return { adopted: false, reloaded: false };
+    }
+    const toLower = String(toEmail || "").trim().toLowerCase();
+    const fromLower = String(fromEmail || "").trim().toLowerCase();
+    const sleep = (ms) =>
+      new Promise((resolve) => {
+        const t = setTimeout(resolve, ms);
+        if (typeof t.unref === "function") t.unref();
+      });
+
+    adoptionWaitActive = true;
+    let adopted = false;
+    try {
+      if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN && toLower) {
+        const delays = [750, 650, 800];
+        for (let i = 0; i < delays.length; i++) {
+          await sleep(delays[i]);
+          try { await fetchQuotaFromLanguageServer(true); } catch {}
+          const liveLower = String(cachedQuota?.email || "").trim().toLowerCase();
+          if (liveLower === toLower) {
+            adopted = true;
+            break;
+          }
+          if (i === 1 && (!liveLower || liveLower === fromLower || liveLower !== toLower)) {
+            if (accountVault) {
+              if (typeof accountVault.refreshAccountBeforeSwitch === "function") {
+                try { await accountVault.refreshAccountBeforeSwitch(toEmail); } catch {}
+              }
+              if (typeof accountVault.switchAccount === "function") {
+                try { accountVault.switchAccount(toEmail); } catch {}
+              }
+            }
+          }
+        }
+      } else {
+        await sleep(1100);
+      }
+    } finally {
+      adoptionWaitActive = false;
+    }
+
+    let reloaded = false;
+    try {
+      reloaded = Boolean(await reloadHostWindow());
+    } catch {}
+
+    const postTimer = setTimeout(() => {
+      Promise.resolve(fetchQuotaFromLanguageServer(true)).catch(() => {});
+      if (typeof triggerHostQuotaRefresh === "function") {
+        Promise.resolve(triggerHostQuotaRefresh()).catch(() => {});
+      }
+    }, 1500);
+    if (typeof postTimer.unref === "function") postTimer.unref();
+
+    return { adopted, reloaded };
+  }
+
+  function notifyManualAccountSwitch(email = "", fromEmail = "") {
     pendingSwitchGuard = null;
     switchBounceWarning = null;
     clearGuardVerifyTimers();
     resetBreachStreak();
     const clean = String(email || "").trim();
+    const fromClean = String(fromEmail || "").trim();
     if (clean.includes("@")) {
       notifyHistoryAccount(clean);
+    }
+    if (clean.includes("@") && fromClean.includes("@") && clean.toLowerCase() !== fromClean.toLowerCase()) {
+      const now = Date.now();
+      try {
+        const cfg = loadAutoSwitchConfig();
+        const vault = getVaultSnapshot();
+        const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
+        const ordered = buildOrderedAccounts(
+          vault.accounts,
+          cfg.accountOrder,
+          makeOrderOpts(clean, cfg, monitoredBucket || cfg.poolKey, now)
+        );
+        const rotatedOrder = rotateAccountOrderOnSwitch(ordered, fromClean, clean);
+        writeJsonSafe(autoSwitchFile, {
+          ...cfg,
+          accountOrder: rotatedOrder,
+          lastSwitchAt: now,
+          lastSwitchFrom: fromClean,
+          lastSwitchTo: clean
+        });
+      } catch {}
+      pendingSwitchGuard = {
+        fromEmail: fromClean,
+        toEmail: clean,
+        at: now,
+        expiresAt: now + 90000,
+        retries: 0,
+        lastRetryAt: now
+      };
+      scheduleGuardVerifications();
     }
   }
 
@@ -1486,6 +1610,7 @@ export function initSuiteExtensions({
 
   function verifyPostSwitchState(liveEmailRaw, now = Date.now(), cfgOverride = null) {
     if (!pendingSwitchGuard) return null;
+    if (adoptionWaitActive) return null;
     if (now > pendingSwitchGuard.expiresAt) {
       pendingSwitchGuard = null;
       clearGuardVerifyTimers();
@@ -1626,7 +1751,7 @@ export function initSuiteExtensions({
       scheduleConfirmRecheck();
       return { triggered: false, reason: "confirming_1_of_2", pendingConfirm: true, monitored, metrics };
     }
-    if (now - breachStreak.firstAt < 3000) {
+    if (now - breachStreak.firstAt < 1500) {
       breachStreak.lastAt = now;
       prewarmNextCandidateToken(vault, curEmail, monitored?.bucketId || cfg.poolKey, cfg, now);
       scheduleConfirmRecheck();
@@ -1635,22 +1760,34 @@ export function initSuiteExtensions({
     breachStreak.count = Math.max(2, breachStreak.count + 1);
     breachStreak.lastAt = now;
 
-    // 闸门 5：智能体空闲保护（回复/代码修改期间延后切号，绝不中途打断；保持计数不过期以便空闲瞬间立即切换）
+    // 闸门 5：智能体空闲保护（回复/代码修改期间延后切号，绝不中途打断；保持计数不过期并挂起 2.8s 探测兜底以便空闲瞬间立即切换）
     const isAgentBusy = hostAgentBusyState.busy && now - hostAgentBusyState.updatedAt < 45000;
     if (isAgentBusy) {
       prewarmNextCandidateToken(vault, curEmail, monitored?.bucketId || cfg.poolKey, cfg, now);
+      scheduleDeferredBusyRecheck();
       return { triggered: false, reason: "deferred_agent_busy", deferred: true, monitored, metrics };
     }
+    if (deferredBusyTimer) {
+      clearTimeout(deferredBusyTimer);
+      deferredBusyTimer = null;
+    }
 
-    // 闸门 6：切号冷却保护（若刚切走的旧号又弹回并继续消耗，豁免长冷却避免烧干到 1%）
+    // 闸门 6：切号冷却保护（15s 窗口稳定期后，弹回旧号与连续多跳换号均豁免 10 分钟长冷却，避免新号耗尽被卡死）
     const cooldownMs = cfg.cooldownMinutes * 60 * 1000;
+    const sinceLastSwitch = cfg.lastSwitchAt ? now - cfg.lastSwitchAt : Infinity;
+    const inStabilizeWindow = Boolean(cfg.lastSwitchAt && sinceLastSwitch >= 0 && sinceLastSwitch < 15000);
     const bouncedBackToOld = Boolean(
       cfg.lastSwitchFrom &&
       cfg.lastSwitchTo &&
       curLower === cfg.lastSwitchFrom.toLowerCase() &&
-      now - (cfg.lastSwitchAt || 0) >= 15000
+      sinceLastSwitch >= 15000
     );
-    if (!bouncedBackToOld && cfg.lastSwitchAt && now - cfg.lastSwitchAt < cooldownMs) {
+    const switchedToNewAndExhausted = Boolean(
+      cfg.lastSwitchFrom &&
+      curLower !== cfg.lastSwitchFrom.toLowerCase() &&
+      sinceLastSwitch >= 15000
+    );
+    if (inStabilizeWindow || (!bouncedBackToOld && !switchedToNewAndExhausted && cfg.lastSwitchAt && sinceLastSwitch < cooldownMs)) {
       return { triggered: false, reason: "cooldown", monitored, metrics };
     }
 
@@ -1675,6 +1812,16 @@ export function initSuiteExtensions({
     );
     if (!target || !target.email || target.email.toLowerCase() === curLower) {
       return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
+    }
+    if (
+      switchedToNewAndExhausted &&
+      !bouncedBackToOld &&
+      cfg.lastSwitchAt &&
+      sinceLastSwitch < cooldownMs &&
+      cfg.lastSwitchFrom &&
+      target.email.toLowerCase() === cfg.lastSwitchFrom.toLowerCase()
+    ) {
+      return { triggered: false, reason: "cooldown", monitored, metrics };
     }
 
     try {
@@ -1724,9 +1871,7 @@ export function initSuiteExtensions({
       resetBreachStreak();
 
       if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
-        setTimeout(() => {
-          Promise.resolve(reloadHostWindow()).catch(() => {});
-        }, 1200);
+        waitForLsAccountAdoptionAndReload(toEmail, curEmail, { reloadWindow: true }).catch(() => {});
       }
 
       return {
@@ -1743,7 +1888,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.13", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.14", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -1981,6 +2126,13 @@ export function initSuiteExtensions({
     return { ok: false, error: `未知操作: ${action}` };
   }
 
+  function extractLsBucketPct(bk) {
+    if (!bk || typeof bk !== "object") return null;
+    if (typeof bk.remainingFraction === "number") return Math.round(bk.remainingFraction * 100);
+    if (bk.disabled === true || (bk.resetTime && bk.remainingFraction === undefined)) return 0;
+    return null;
+  }
+
   function normalizeLsQuotaPayload(us, summary) {
     const summaryGroups = summary?.response?.groups || [];
     let groups = [];
@@ -1989,8 +2141,8 @@ export function initSuiteExtensions({
         const buckets = Array.isArray(g.buckets) ? g.buckets : [];
         const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
         const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
-        const weeklyPct = weekly && typeof weekly.remainingFraction === "number" ? Math.round(weekly.remainingFraction * 100) : null;
-        const fiveHourPct = fiveH && typeof fiveH.remainingFraction === "number" ? Math.round(fiveH.remainingFraction * 100) : null;
+        const weeklyPct = extractLsBucketPct(weekly);
+        const fiveHourPct = extractLsBucketPct(fiveH);
         let cnLabel = g.displayName || "模型池";
         if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
         else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
@@ -2074,7 +2226,14 @@ export function initSuiteExtensions({
         if (us || summary) {
           const payload = normalizeLsQuotaPayload(us, summary);
           if (payload.groups.length > 0 || payload.email) {
-            updateQuotaCache(payload);
+            let liveBusy;
+            if (typeof queryHostAgentBusy === "function") {
+              try {
+                const res = await queryHostAgentBusy();
+                if (typeof res === "boolean") liveBusy = res;
+              } catch {}
+            }
+            updateQuotaCache(payload, typeof liveBusy === "boolean" ? { agentBusy: liveBusy } : {});
           }
         }
       } catch {} finally {
@@ -2143,10 +2302,10 @@ export function initSuiteExtensions({
     };
   }
 
-  // 启动后快速预拉取一次实时配额并每 30 秒静默刷新，确保浮窗与面板毫秒级秒开
+  // 启动后快速预拉取一次实时配额并每 15 秒静默刷新，确保浮窗与面板毫秒级秒开并及时触发自动切号
   const lsInitTimer = setTimeout(() => { fetchQuotaFromLanguageServer(false).catch(() => {}); }, 350);
   if (typeof lsInitTimer.unref === "function") lsInitTimer.unref();
-  const lsPollTimer = setInterval(() => { fetchQuotaFromLanguageServer(false).catch(() => {}); }, 30000);
+  const lsPollTimer = setInterval(() => { fetchQuotaFromLanguageServer(false).catch(() => {}); }, 15000);
   if (typeof lsPollTimer.unref === "function") lsPollTimer.unref();
 
   function getAutoSwitchState(opts = {}) {
@@ -3045,7 +3204,10 @@ ${relaunchLine}
           : u.includes("busy=0")
           ? false
           : undefined;
-      return getAutoSwitchState({ busy });
+      return getAutoSwitchState({
+        busy,
+        now: Number(e?.now) || undefined
+      });
     }, "GET");
     Oe.api("/api/suite-auto-switch", (e) => {
       saveAutoSwitchConfig(parseBody(e));
@@ -3138,9 +3300,21 @@ ${relaunchLine}
     getBridgeInfo: () => (bridgeOrigin ? { origin: bridgeOrigin, token: bridgeToken } : null),
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
+    waitForLsAccountAdoptionAndReload,
     registerOnOe,
     closeBridge: () => {
       bridgeClosed = true;
+      clearTimeout(lsInitTimer);
+      clearInterval(lsPollTimer);
+      clearGuardVerifyTimers();
+      if (confirmRecheckTimer) {
+        clearTimeout(confirmRecheckTimer);
+        confirmRecheckTimer = null;
+      }
+      if (deferredBusyTimer) {
+        clearTimeout(deferredBusyTimer);
+        deferredBusyTimer = null;
+      }
       try { historyIndex.close(); } catch {}
       try { bridgeServer.close(); } catch {}
     }

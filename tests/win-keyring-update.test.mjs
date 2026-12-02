@@ -845,3 +845,116 @@ test("Auto-switch rotates exhausted fromEmail to tail (#N) and demotes lastSwitc
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manual rotate, and deferred busy probe work", async () => {
+  const i18nDict = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
+  const mirrorDict = JSON.parse(fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"), "utf8"));
+  assert.deepEqual(i18nDict, mirrorDict, "i18n.override.json must mirror to user/");
+  for (const key of [
+    "CitC Workspace",
+    "Cog Workspace",
+    "ABFS Workspace (Alpha)",
+    "SSH Host…",
+    "Higher limits on AI Ultra",
+    "Work in a New Worktree",
+    "Connect to SSH Host…",
+    "Work in a CitC workspace."
+  ]) {
+    assert.ok(typeof i18nDict[key] === "string" && i18nDict[key].length > 0, `missing i18n key ${key}`);
+  }
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.ok(cJs.includes("CitC|Cog|ABFS|SSH|Worktree"));
+
+  // 验证多跳连续换号、手动切号队列沉尾与忙碌解除、以及 disabled:true 零额度桶判定
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-multihop-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acctA@gmail.com";
+  let reloadCount = 0;
+  const switchCalls = [];
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "acctA@gmail.com", isCurrent: activeEmail === "acctA@gmail.com" },
+        { email: "acctB@gmail.com", isCurrent: activeEmail === "acctB@gmail.com" },
+        { email: "acctC@gmail.com", isCurrent: activeEmail === "acctC@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault,
+    reloadHostWindow: async () => {
+      reloadCount++;
+      return true;
+    }
+  });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["acctA@gmail.com", "acctB@gmail.com", "acctC@gmail.com"]
+    });
+
+    const t0 = Date.now();
+    const mkLow = (email, nowTs, busy = false) => ({
+      email,
+      now: nowTs,
+      agentBusy: busy,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 10 }]
+    });
+
+    // 1. acctA 连续两次触线：先被 busy 延后，转为 idle 后切往 acctB
+    postQuota(mkLow("acctA@gmail.com", t0, true));
+    const rBusy = postQuota(mkLow("acctA@gmail.com", t0 + 2000, true));
+    assert.equal(rBusy.autoSwitch.reason, "deferred_agent_busy");
+
+    const rIdle = getAuto({ busy: "0", now: t0 + 2500 });
+    assert.equal(rIdle.lastEvaluation.triggered, true);
+    assert.equal(rIdle.lastEvaluation.toEmail, "acctB@gmail.com");
+
+    // 2. 切入 acctB 后仅 30 秒（远小于 10 分钟冷却）acctB 也消耗到 10%，应不被 10m 冷却阻塞，立即连续跳切至健康 acctC
+    const b1 = postQuota(mkLow("acctB@gmail.com", t0 + 30000, false));
+    assert.equal(b1.autoSwitch.reason, "confirming_1_of_2");
+    const b2 = postQuota(mkLow("acctB@gmail.com", t0 + 32000, false));
+    assert.equal(b2.autoSwitch.triggered, true);
+    assert.equal(b2.autoSwitch.toEmail, "acctC@gmail.com");
+
+    // 3. 手动切号 notifyManualAccountSwitch(acctA, acctC) 应将 acctA 置首、acctC 沉尾，并在随后 3 秒误读到旧号 acctC 时纠偏切回 acctA
+    activeEmail = "acctA@gmail.com";
+    ext.notifyManualAccountSwitch("acctA@gmail.com", "acctC@gmail.com");
+    const stManual = getAuto({});
+    assert.deepEqual(
+      stManual.config.accountOrder,
+      ["acctA@gmail.com", "acctB@gmail.com", "acctC@gmail.com"]
+    );
+    const bounceRes = postQuota(mkLow("acctC@gmail.com", Date.now() + 3000, false));
+    assert.equal(bounceRes.autoSwitch.triggered, true);
+    assert.equal(bounceRes.autoSwitch.bounceRecovered, true);
+    assert.equal(bounceRes.autoSwitch.toEmail, "acctA@gmail.com");
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

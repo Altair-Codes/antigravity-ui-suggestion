@@ -229,7 +229,7 @@ try {
         if (root.getAttribute("data-ag-preset") !== target) root.setAttribute("data-ag-preset", target);
       }
 
-      const I18N_PROPER_NOUN_RE = /^(?:Google|Claude|Gemini|Antigravity|GitHub|Chrome|Safari|Edge|Mac|macOS|Windows|Linux|Electron|Notion|Figma|Canva|Firebase|BigQuery|Android|Flutter|Dart|Swift|Python|Java|Go|Rust|Node|React|Vue|Pro|Ultra|Plus|Max|Free|Enterprise|Standard|Neon|Carbon|Argon|Hydrogen|Flash|Opus|Sonnet|Haiku|Medium|High|Low|Auto|Markdown|English|Chinese|Japanese|Korean|Spanish|French|German|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Subagent|Subagents|Aura|Gravity)$/;
+      const I18N_PROPER_NOUN_RE = /^(?:Google|Claude|Gemini|Antigravity|GitHub|Chrome|Safari|Edge|Mac|macOS|Windows|Linux|Electron|Notion|Figma|Canva|Firebase|BigQuery|Android|Flutter|Dart|Swift|Python|Java|Go|Rust|Node|React|Vue|Pro|Ultra|Plus|Max|Free|Enterprise|Standard|Neon|Carbon|Argon|Hydrogen|Flash|Opus|Sonnet|Haiku|Medium|High|Low|Auto|Markdown|English|Chinese|Japanese|Korean|Spanish|French|German|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Subagent|Subagents|Aura|Gravity|CitC|Cog|ABFS|SSH|Worktree|Worktrees|Piper|Fig|Alpha|PII|NTK)$/;
       function expandCaseInsensitiveI18nDict(dict) {
         if (!dict || typeof dict !== "object" || dict.__nbCaseExpanded) return;
         dict.__nbCaseExpanded = true;
@@ -1431,11 +1431,9 @@ try {
       );
       clearTimeout(turnSyncTimer);
       turnSyncTimer = setTimeout(() => {
-        if (needFastSwitchCheck || Date.now() - quotaState.lastSyncAttemptAt >= 8000) {
-          syncNativeModelQuotas(needFastSwitchCheck);
-        }
+        syncNativeModelQuotas(true);
         window.__NB_QUOTA_UI__?.refreshCacheHitStat?.(true);
-      }, needFastSwitchCheck ? 500 : 1200);
+      }, needFastSwitchCheck ? 380 : 800);
     }
   }
 
@@ -1586,12 +1584,18 @@ try {
 
           let groups = [];
           if (Array.isArray(summaryGroups) && summaryGroups.length > 0) {
+            const readBucketPct = (bk) => {
+              if (!bk || typeof bk !== "object") return null;
+              if (typeof bk.remainingFraction === "number") return Math.round(bk.remainingFraction * 100);
+              if (bk.disabled === true || (bk.resetTime && bk.remainingFraction === undefined)) return 0;
+              return null;
+            };
             groups = summaryGroups.map((g) => {
               const buckets = Array.isArray(g.buckets) ? g.buckets : [];
               const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
               const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
-              const weeklyPct = weekly && typeof weekly.remainingFraction === "number" ? Math.round(weekly.remainingFraction * 100) : null;
-              const fiveHourPct = fiveH && typeof fiveH.remainingFraction === "number" ? Math.round(fiveH.remainingFraction * 100) : null;
+              const weeklyPct = readBucketPct(weekly);
+              const fiveHourPct = readBucketPct(fiveH);
               let cnLabel = g.displayName || "模型池";
               if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
               else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
@@ -1663,21 +1667,23 @@ try {
         recordQuotaBaseline(payload);
         persistLocalQuotaCache(payload, quotaState.updatedAt);
 
-        const [postRes, asRes] = await Promise.allSettled([
-          bridgeFetch("/api/suite-quota", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...payload, agentBusy })
-          }).then((r) => (r.ok ? r.json() : null)),
-          bridgeFetch(`/api/suite-auto-switch?busy=${busyParam}`, {
-            method: "GET"
-          }).then((r) => (r.ok ? r.json() : null))
-        ]);
-        if (asRes.status === "fulfilled" && asRes.value && asRes.value.ok) {
-          quotaState.autoSwitch = asRes.value;
+        const postRes = await bridgeFetch("/api/suite-quota", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...payload, agentBusy })
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (postRes && postRes.autoSwitch) {
+          autoSwitchNotice = postRes.autoSwitch;
         }
-        if (postRes.status === "fulfilled" && postRes.value && postRes.value.autoSwitch) {
-          autoSwitchNotice = postRes.value.autoSwitch;
+        const asRes = await bridgeFetch(`/api/suite-auto-switch?busy=${busyParam}`, {
+          method: "GET"
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+        if (asRes && asRes.ok) {
+          quotaState.autoSwitch = asRes;
         }
       } else {
         // 宿主缺少 csrfToken 或 LS RPC 超时/为空时，直接走 Sidecar Bridge 秒级缓存/直连回退
@@ -3869,7 +3875,7 @@ try {
     if (window.__ag_suite_quota_interval_id) clearInterval(window.__ag_suite_quota_interval_id);
     window.__ag_suite_quota_interval_id = setInterval(() => {
       if (isSuiteActive() && !document.hidden) syncNativeModelQuotas(false);
-    }, 45000);
+    }, 20000);
     setTimeout(() => { if (isSuiteActive()) checkUpdatesOnce(); }, 4500);
   } else {
     if (window.__ag_suite_host_interval_id) clearInterval(window.__ag_suite_host_interval_id);
@@ -3877,7 +3883,7 @@ try {
     if (window.__ag_suite_quota_interval_id) clearInterval(window.__ag_suite_quota_interval_id);
     window.__ag_suite_quota_interval_id = setInterval(() => {
       if (isSuiteActive() && !document.hidden) syncNativeModelQuotas(false);
-    }, 45000);
+    }, 20000);
     ensureCliButton();
     ensureLiveQuotaPill();
     ensureComposerResponsiveObserver();
