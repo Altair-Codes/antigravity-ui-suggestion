@@ -337,14 +337,17 @@ app.api("/api/outline", (data) => {
 
 app.api("/api/open-native-tab", async (data) => {
   const root = resolveWorkspaceRoot(data, activeWorkspaceRoot);
-  const fullPath = data?.fullPath || safeResolveInRoot(root, data?.path);
-  if (!fullPath || !existsSync(fullPath)) return { ok: false, error: "文件不存在" };
+  const fullPath = safeResolveInRoot(root, data?.path || data?.fullPath);
+  if (!fullPath) return { ok: false, error: "路径超出工作区边界，已拒绝访问" };
+  if (!existsSync(fullPath)) return { ok: false, error: "文件不存在" };
   return await openNativeTabCdp(fullPath);
 });
 
 app.api("/api/reveal", async (data) => {
   const root = resolveWorkspaceRoot(data, activeWorkspaceRoot);
-  const target = data?.fullPath || safeResolveInRoot(root, data?.path) || root;
+  const relOrFull = data?.path || data?.fullPath;
+  const target = relOrFull ? safeResolveInRoot(root, relOrFull) : root;
+  if (!target) return { ok: false, error: "路径超出工作区边界，已拒绝访问" };
   if (!existsSync(target)) return { ok: false, error: `路径不存在: ${target}` };
   try {
     if (process.platform === "darwin") await execFileAsync("open", ["-R", target]);
@@ -358,12 +361,18 @@ app.api("/api/reveal", async (data) => {
 
 app.api("/api/open-os", async (data) => {
   const root = resolveWorkspaceRoot(data, activeWorkspaceRoot);
-  const target = data?.fullPath || safeResolveInRoot(root, data?.path);
-  if (!target || !existsSync(target)) return { ok: false, error: "文件不存在" };
+  const target = safeResolveInRoot(root, data?.path || data?.fullPath);
+  if (!target) return { ok: false, error: "路径超出工作区边界，已拒绝访问" };
+  if (!existsSync(target)) return { ok: false, error: "文件不存在" };
   try {
     if (process.platform === "darwin") await execFileAsync("open", [target]);
-    else if (process.platform === "win32") await execFileAsync("cmd.exe", ["/c", "start", "", target], { windowsHide: true });
-    else await execFileAsync("xdg-open", [target]);
+    else if (process.platform === "win32") {
+      await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", "Start-Process -LiteralPath $env:AG_OPEN_TARGET"],
+        { windowsHide: true, env: { ...process.env, AG_OPEN_TARGET: target } }
+      );
+    } else await execFileAsync("xdg-open", [target]);
     return { ok: true, path: target };
   } catch (err) {
     return { ok: false, error: err.message || String(err) };

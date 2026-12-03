@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.15 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.16 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
@@ -57,14 +57,21 @@ foreach ($p in @("gravity-hub", "gravity-explorer", "gravity-vault")) {
   Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
 }
 
-# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与全量汉化配置到全部候选目录
+# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与全量汉化配置到全部候选目录（热更新时保留用户已定制的 config.json）
 $GravityUserSeedDst = Join-Path $PluginsDst "gravity-hub\sidecars\dashboard\user"
 New-Item -ItemType Directory -Force -Path $GravityUserSeedDst | Out-Null
-foreach ($f in @("config.json", "custom.css", "custom.js", "i18n.override.json")) {
+foreach ($f in @("custom.css", "custom.js", "i18n.override.json")) {
   $srcFile = Join-Path $Here "plugin_data\gravity-hub\$f"
   Copy-Item -Force $srcFile (Join-Path $GravityDataDst $f)
   Copy-Item -Force $srcFile (Join-Path $GravitySidecarDataDst $f)
   Copy-Item -Force $srcFile (Join-Path $GravityUserSeedDst $f)
+}
+$srcCfgFile = Join-Path $Here "plugin_data\gravity-hub\config.json"
+Copy-Item -Force $srcCfgFile (Join-Path $GravityUserSeedDst "config.json")
+foreach ($cfgDst in @((Join-Path $GravityDataDst "config.json"), (Join-Path $GravitySidecarDataDst "config.json"))) {
+  if ((-not $UpdateOnly) -or (-not (Test-Path $cfgDst))) {
+    Copy-Item -Force $srcCfgFile $cfgDst
+  }
 }
 
 # 3. 使用 Node.js 原生 UTF-8 无 BOM 校验并确保 3 个扩展的 sidecar.json command 为 node
@@ -96,7 +103,7 @@ if (Test-Path $VerFile) {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已跳过首次安装耗时的快捷方式/CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.15) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.16) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
   exit 0
 }
 
@@ -205,4 +212,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.15) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.16) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green

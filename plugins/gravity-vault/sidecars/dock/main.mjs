@@ -133,8 +133,13 @@ app.api("/api/open-os", async (data) => {
   if (!target || !existsSync(target)) return { ok: false, error: "文件不存在" };
   try {
     if (process.platform === "darwin") await execFileAsync("open", [target]);
-    else if (process.platform === "win32") await execFileAsync("cmd.exe", ["/c", "start", "", target], { windowsHide: true });
-    else await execFileAsync("xdg-open", [target]);
+    else if (process.platform === "win32") {
+      await execFileAsync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", "Start-Process -LiteralPath $env:AG_OPEN_TARGET"],
+        { windowsHide: true, env: { ...process.env, AG_OPEN_TARGET: target } }
+      );
+    } else await execFileAsync("xdg-open", [target]);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err.message || String(err) };

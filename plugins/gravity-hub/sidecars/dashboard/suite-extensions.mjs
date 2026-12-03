@@ -1792,24 +1792,45 @@ export function initSuiteExtensions({
     }
 
     // 闸门 7：严格顺位候选校验（必须存在不同账号且未双限额同时不足）
+    const fromEmail = curEmail;
+    const activeLower = activeEmail ? activeEmail.toLowerCase() : "";
+    const isDesynced = Boolean(activeEmail && activeLower !== curLower);
+    const monitoredBucket = monitored?.bucketId || cfg.poolKey;
     const orderedAccounts = buildOrderedAccounts(
       vault.accounts,
       cfg.accountOrder,
-      makeOrderOpts(activeEmail || curEmail, cfg, monitored?.bucketId || cfg.poolKey, now)
+      makeOrderOpts(fromEmail, cfg, monitoredBucket, now)
     );
     if (orderedAccounts.length < 2) {
       return { triggered: false, reason: "no_candidate_accounts", monitored, metrics };
     }
 
-    const effectiveActive = activeEmail || curEmail;
-    const target = pickNextCandidate(
-      orderedAccounts,
-      curEmail,
-      monitored?.bucketId || cfg.poolKey,
-      cfg,
-      cfg.accountQuotaSnapshots || {},
-      now
-    );
+    let target = null;
+    if (isDesynced) {
+      const activeAcc = orderedAccounts.find((a) => a && a.email && a.email.toLowerCase() === activeLower);
+      if (activeAcc) {
+        const activeSnap = findAccountSnapshot(cfg.accountQuotaSnapshots || {}, activeAcc.email);
+        if (!isSnapshotBelowThreshold(activeSnap, monitoredBucket, cfg, now)) {
+          target = activeAcc;
+        }
+      }
+    }
+    if (!target) {
+      target = pickNextCandidate(
+        orderedAccounts,
+        fromEmail,
+        monitoredBucket,
+        cfg,
+        cfg.accountQuotaSnapshots || {},
+        now
+      );
+      if (target && target.email && target.email.toLowerCase() === activeLower && isDesynced) {
+        const activeSnap = findAccountSnapshot(cfg.accountQuotaSnapshots || {}, target.email);
+        if (isSnapshotBelowThreshold(activeSnap, monitoredBucket, cfg, now)) {
+          target = null;
+        }
+      }
+    }
     if (!target || !target.email || target.email.toLowerCase() === curLower) {
       return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
     }
@@ -1825,18 +1846,21 @@ export function initSuiteExtensions({
     }
 
     try {
-      // 切换前先自动保存当前账号最新凭据并清理确认计数
-      if (typeof accountVault.saveCurrentAccount === "function") {
-        try { accountVault.saveCurrentAccount(curEmail); } catch {}
+      // 切换前仅在 Keychain 与 LS 账号一致时保存当前账号凭据，防止错位态覆盖
+      if (typeof accountVault.saveCurrentAccount === "function" && (!activeEmail || activeLower === curLower)) {
+        try { accountVault.saveCurrentAccount(fromEmail); } catch {}
       }
       const switched = accountVault.switchAccount(target.email);
       const toEmail = switched.email || target.email;
+      if (!toEmail || toEmail.toLowerCase() === curLower) {
+        return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
+      }
       notifyHistoryAccount(toEmail);
       if (typeof recordAccountSwitch === "function") {
         try { recordAccountSwitch(toEmail); } catch {}
       }
       pendingSwitchGuard = {
-        fromEmail: curEmail,
+        fromEmail,
         toEmail,
         at: now,
         expiresAt: now + 90000,
@@ -1851,19 +1875,19 @@ export function initSuiteExtensions({
       const reason = reasonParts.join(" 且 ");
       const historyEntry = {
         at: now,
-        fromEmail: effectiveActive,
+        fromEmail,
         toEmail,
         reason,
         weeklyPct: metrics.weekly?.pct ?? null,
         fiveHourPct: metrics.fiveHour?.pct ?? null
       };
       const prevHistory = Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [];
-      const rotatedOrder = rotateAccountOrderOnSwitch(orderedAccounts, effectiveActive, toEmail);
+      const rotatedOrder = rotateAccountOrderOnSwitch(orderedAccounts, fromEmail, toEmail);
       writeJsonSafe(autoSwitchFile, {
         ...cfg,
         accountOrder: rotatedOrder,
         lastSwitchAt: now,
-        lastSwitchFrom: effectiveActive,
+        lastSwitchFrom: fromEmail,
         lastSwitchTo: toEmail,
         lastTriggerReason: reason,
         switchHistory: [historyEntry, ...prevHistory].slice(0, 10)
@@ -1871,12 +1895,12 @@ export function initSuiteExtensions({
       resetBreachStreak();
 
       if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
-        waitForLsAccountAdoptionAndReload(toEmail, curEmail, { reloadWindow: true }).catch(() => {});
+        waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
       }
 
       return {
         triggered: true,
-        fromEmail: effectiveActive,
+        fromEmail,
         toEmail,
         reason,
         monitored,
@@ -1888,7 +1912,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.15", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.16", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -2958,6 +2982,13 @@ ${relaunchLine}
     } catch {}
     return generated;
   })();
+  const bridgeTokenBuf = Buffer.from(bridgeToken, "utf8");
+  function isValidBridgeToken(tok) {
+    if (typeof tok !== "string" || !tok) return false;
+    const incomingBuf = Buffer.from(tok, "utf8");
+    if (incomingBuf.length !== bridgeTokenBuf.length) return false;
+    return crypto.timingSafeEqual(incomingBuf, bridgeTokenBuf);
+  }
   let bridgeOrigin = "";
 
   const bridgeServer = http.createServer(async (req, res) => {
@@ -2974,7 +3005,7 @@ ${relaunchLine}
     }
 
     const tok = req.headers["x-suite-token"];
-    if (tok !== bridgeToken) {
+    if (!isValidBridgeToken(tok)) {
       res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ ok: false, error: "Forbidden" }));
       return;

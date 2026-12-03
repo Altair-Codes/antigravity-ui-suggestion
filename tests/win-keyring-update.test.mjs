@@ -958,3 +958,122 @@ test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manua
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("evaluateAutoSwitch prevents self-switch when curEmail !== activeEmail and skips unhealthy activeEmail", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-desync-switch-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acctB@gmail.com";
+  const saveCalls = [];
+  const switchCalls = [];
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "acctA@gmail.com", isCurrent: activeEmail === "acctA@gmail.com" },
+        { email: "acctB@gmail.com", isCurrent: activeEmail === "acctB@gmail.com" },
+        { email: "acctC@gmail.com", isCurrent: activeEmail === "acctC@gmail.com" }
+      ]
+    }),
+    saveCurrentAccount: (em) => {
+      saveCalls.push(em);
+      return { success: true, email: activeEmail };
+    },
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault
+  });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["acctB@gmail.com", "acctC@gmail.com", "acctA@gmail.com"]
+    });
+
+    const t0 = Date.now();
+    const mkQuota = (email, fiveH, nowTs) => ({
+      email,
+      now: nowTs,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 50, fiveHourPct: fiveH }]
+    });
+
+    // 场景 A：Keychain 已是 acctB（健康 80%），但 LS 仍停留在已耗尽的 acctA（3%）：
+    // 不得出现 fromEmail=acctB -> toEmail=acctB 自切，必须记录 acctA -> acctB 且不以 acctA 误覆盖 saveCurrentAccount
+    postQuota(mkQuota("acctB@gmail.com", 80, t0));
+    postQuota(mkQuota("acctA@gmail.com", 3, t0 + 1000));
+    const rSw1 = postQuota(mkQuota("acctA@gmail.com", 3, t0 + 3000));
+    assert.equal(rSw1.autoSwitch.triggered, true);
+    assert.equal(rSw1.autoSwitch.fromEmail, "acctA@gmail.com");
+    assert.equal(rSw1.autoSwitch.toEmail, "acctB@gmail.com");
+    assert.notEqual(rSw1.autoSwitch.fromEmail, rSw1.autoSwitch.toEmail);
+    assert.ok(!saveCalls.includes("acctA@gmail.com"), "desynced curEmail must not call saveCurrentAccount");
+    const st1 = getAuto({});
+    assert.equal(st1.switchHistory[0].fromEmail, "acctA@gmail.com");
+    assert.equal(st1.switchHistory[0].toEmail, "acctB@gmail.com");
+    assert.equal(st1.config.accountOrder[st1.config.accountOrder.length - 1], "acctA@gmail.com");
+
+    // 场景 B：Keychain 为 acctB（同样不健康 5%），LS 停留在 acctA（3%）：
+    // 必须同时跳过 acctA 与 acctB，选中健康的 acctC，绝不发生 acctB -> acctB
+    postQuota(mkQuota("acctB@gmail.com", 5, t0 + 25000));
+    postQuota(mkQuota("acctA@gmail.com", 3, t0 + 26000));
+    const rSw2 = postQuota(mkQuota("acctA@gmail.com", 3, t0 + 28000));
+    assert.equal(rSw2.autoSwitch.triggered, true);
+    assert.equal(rSw2.autoSwitch.fromEmail, "acctA@gmail.com");
+    assert.equal(rSw2.autoSwitch.toEmail, "acctC@gmail.com");
+    assert.notEqual(rSw2.autoSwitch.fromEmail, rSw2.autoSwitch.toEmail);
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("security & self-healing regression checks across hub, explorer, vault and installers", () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("--data-binary") && mainSrc.includes("@-") && mainSrc.includes("ch.stdin.end(n)"), "refreshAccessToken must pass form body via stdin");
+  assert.ok(!mainSrc.includes('"-d",n,"https://oauth2.googleapis.com/token"'), "OAuth secrets must not be passed in curl argv");
+  assert.ok(mainSrc.includes('data-ag-no-i18n="1"') && mainSrc.includes("#ag-suite-update-btn"), "i18n engine must exclude suite controls by selector");
+
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  assert.ok(extSrc.includes("crypto.timingSafeEqual"), "bridge token verification must use constant-time comparison");
+
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.ok(cJs.includes("isSidecarSlotStuck") && cJs.includes("findAuxTabCloseBtn") && cJs.includes("scheduleSidecarBootWatchdog"), "custom.js must include sidecar stuck-spinner self-healing");
+  assert.ok(cJs.includes(".map((x) => `<li>${escHtml(x)}</li>`)") && cJs.includes("escHtml(info.latestVersion"), "renderUpdateToast must escape remote highlights and version strings");
+
+  const explorerMain = fs.readFileSync(path.resolve("plugins/gravity-explorer/sidecars/panel/main.mjs"), "utf8");
+  assert.ok(!explorerMain.includes("cmd.exe"), "gravity-explorer must not use cmd.exe /c start");
+  assert.ok(explorerMain.includes("AG_OPEN_TARGET") && explorerMain.includes("Start-Process -LiteralPath $env:AG_OPEN_TARGET"));
+  assert.ok(!explorerMain.includes("data?.fullPath || safeResolveInRoot"), "open-native-tab/reveal/open-os must enforce safeResolveInRoot");
+
+  const vaultMain = fs.readFileSync(path.resolve("plugins/gravity-vault/sidecars/dock/main.mjs"), "utf8");
+  assert.ok(!vaultMain.includes("cmd.exe"), "gravity-vault must not use cmd.exe /c start");
+  assert.ok(vaultMain.includes("Start-Process -LiteralPath $env:AG_OPEN_TARGET"));
+
+  const macSh = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");
+  assert.ok(macSh.includes('if [ "$UPDATE_ONLY" -eq 0 ] || [ ! -f "$cfg_dst" ]; then'), "install-mac.sh --update-only must preserve existing config.json");
+
+  const winBuf = fs.readFileSync(path.resolve("install-win.ps1"));
+  assert.deepEqual([...winBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
+  assert.ok(winBuf.toString("utf8").includes("(-not $UpdateOnly) -or (-not (Test-Path $cfgDst))"), "install-win.ps1 -UpdateOnly must preserve existing config.json");
+});

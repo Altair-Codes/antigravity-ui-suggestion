@@ -435,7 +435,10 @@ try {
     if (!el) {
       el = document.createElement("div");
       el.id = "ag-suite-mini-notice";
+      el.setAttribute("data-ag-no-i18n", "1");
       document.body.appendChild(el);
+    } else if (el.getAttribute("data-ag-no-i18n") !== "1") {
+      el.setAttribute("data-ag-no-i18n", "1");
     }
     el.textContent = text;
     el.dataset.err = isError ? "1" : "0";
@@ -448,18 +451,21 @@ try {
   const GRAVITY_SIDE_EXTENSIONS = {
     hub: {
       btnId: "ag-suite-aura-btn",
+      sidecarId: "gravity-hub/dashboard",
       tabIdPrefix: "sidecar__gravity-hub/dashboard",
       labelRe: /^(引力中枢|Gravity Hub|星云中枢|Nebula Hub|Aura 控制台|Aura Dashboard)$/i,
       menuRe: /引力中枢|Gravity Hub|星云中枢|Nebula Hub|Aura 控制台|Aura Dashboard/i
     },
     vault: {
       btnId: "ag-suite-vault-btn",
+      sidecarId: "gravity-vault/dock",
       tabIdPrefix: "sidecar__gravity-vault/dock",
       labelRe: /^(引力文库|Gravity Vault|File Launcher|文件启动器)$/i,
       menuRe: /引力文库|Gravity Vault|File Launcher|文件启动器/i
     },
     explorer: {
       btnId: "ag-suite-explorer-btn",
+      sidecarId: "gravity-explorer/panel",
       tabIdPrefix: "sidecar__gravity-explorer/panel",
       labelRe: /^(引力目录|Gravity Explorer|Workspace Files|Workspace File Tree|项目文件)$/i,
       menuRe: /引力目录|Gravity Explorer|Workspace Files|Workspace File Tree|项目文件/i
@@ -529,11 +535,41 @@ try {
     }
   }
 
-  async function openGravityExtensionTab(extKey = "hub") {
+  function isSidecarSlotStuck(spec) {
+    if (!spec || !spec.sidecarId) return false;
+    const slot = document.querySelector(`[data-testid="sidecar-iframe-slot"][data-sidecar-id="${spec.sidecarId}"]`);
+    if (!slot) return true;
+    const iframe = slot.querySelector("iframe");
+    if (!iframe) return true;
+    const src = String(iframe.getAttribute("src") || "").trim();
+    if (!src || src === "about:blank") return true;
+    const spinners = slot.querySelectorAll('.animate-spin, [class*="animate-spin"], [role="progressbar"]');
+    for (const sp of spinners) {
+      const st = getComputedStyle(sp);
+      const r = sp.getBoundingClientRect();
+      if (st.display !== "none" && st.visibility !== "hidden" && Number(st.opacity) > 0 && r.width > 0 && r.height > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findAuxTabCloseBtn(tabBtn) {
+    const tabWrap = tabBtn?.closest?.(".agy-aux-tab");
+    if (!tabWrap) return null;
+    return (
+      tabWrap.querySelector('button[aria-label^="Close"]') ||
+      tabWrap.querySelector('button[aria-label^="关闭"]') ||
+      tabWrap.querySelector("button:not([data-tab-id])") ||
+      null
+    );
+  }
+
+  async function openGravityExtensionTab(extKey = "hub", opts = {}) {
     const spec = GRAVITY_SIDE_EXTENSIONS[extKey] || GRAVITY_SIDE_EXTENSIONS.hub;
     const now = Date.now();
     if (now < (window.__ag_open_ext_busy_until || 0)) return;
-    window.__ag_open_ext_busy_until = now + 1500;
+    window.__ag_open_ext_busy_until = now + 2600;
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const { isVisible, isSidePanelVisible } = getTopbarVisibleChecker();
@@ -552,15 +588,37 @@ try {
         }
       }
 
-      // 2) 若标签栏里已有目标扩展标签，直接切换过去
+      // 2) 若标签栏里已有目标扩展标签，先切换并检查是否卡在灰色转圈/空 iframe；若卡死则关闭重建
       const tabBtns = Array.from(document.querySelectorAll(".agy-aux-tab button"));
       const existing =
         tabBtns.find((b) => (b.getAttribute("data-tab-id") || "").startsWith(spec.tabIdPrefix)) ||
         tabBtns.find((b) => spec.labelRe.test((b.innerText || b.getAttribute("title") || "").trim()));
       if (existing) {
+        const tabWrap = existing.closest(".agy-aux-tab");
+        const wasActive = Boolean(
+          tabWrap?.classList.contains("bg-secondary") ||
+          tabWrap?.getAttribute("data-active") === "true" ||
+          existing.getAttribute("aria-selected") === "true" ||
+          existing.getAttribute("data-active") === "true"
+        );
         existing.click();
         setTimeout(syncTopbarExtActiveState, 90);
-        return;
+        await sleep(180);
+
+        let stuck = isSidecarSlotStuck(spec);
+        if (stuck && !wasActive && !opts?.forceRecoverIfStuck) {
+          await sleep(1500);
+          stuck = isSidecarSlotStuck(spec);
+        }
+        if (!stuck) return;
+
+        const closeBtn = findAuxTabCloseBtn(existing);
+        if (!closeBtn) return;
+        if (!opts?.silent) {
+          showMiniNotice("检测到扩展面板未就绪，正在重新连接...", false);
+        }
+        closeBtn.click();
+        await sleep(220);
       }
 
       // 3) 若当前尚未停留在新标签导航页，先点「+ 新标签」；若已在空侧边栏导航页，直接找「扩展」卡片
@@ -659,6 +717,7 @@ try {
       auraBtn.id = "ag-suite-aura-btn";
       auraBtn.dataset.v = "4";
       auraBtn.dataset.nbSuiteV = "5";
+      auraBtn.setAttribute("data-ag-no-i18n", "1");
       auraBtn.type = "button";
       auraBtn.title = "打开引力中枢（模型额度池 / 周额度自动切号 / 防幻觉护栏 / Gemini 流光设置）";
       auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico">✦</span><span>中枢</span>`;
@@ -666,8 +725,11 @@ try {
     } else if (auraBtn.dataset.nbSuiteV !== "5") {
       auraBtn.dataset.v = "4";
       auraBtn.dataset.nbSuiteV = "5";
+      auraBtn.setAttribute("data-ag-no-i18n", "1");
       auraBtn.title = "打开引力中枢（模型额度池 / 周额度自动切号 / 防幻觉护栏 / Gemini 流光设置）";
       auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico">✦</span><span>中枢</span>`;
+    } else if (auraBtn.getAttribute("data-ag-no-i18n") !== "1") {
+      auraBtn.setAttribute("data-ag-no-i18n", "1");
     }
 
     const oldVaultBtn = document.getElementById("ag-suite-vault-btn");
@@ -677,10 +739,13 @@ try {
       vaultBtn = document.createElement("button");
       vaultBtn.id = "ag-suite-vault-btn";
       vaultBtn.dataset.v = "5";
+      vaultBtn.setAttribute("data-ag-no-i18n", "1");
       vaultBtn.type = "button";
       vaultBtn.title = "打开引力文库（会话文档归档 / 右侧分栏直开 / 一键 @引用）";
       vaultBtn.innerHTML = `<span class="ag-suite-ico ag-vault-ico"><svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 1.75H4a1.25 1.25 0 0 0-1.25 1.25v10A1.25 1.25 0 0 0 4 14.25h8A1.25 1.25 0 0 0 13.25 13V5.5L9.5 1.75Z"/><path d="M9.5 1.75V5.5h3.75"/><path d="M5.5 8.5h5"/><path d="M5.5 11h3.5"/></svg></span><span>文库</span>`;
       vaultBtn.addEventListener("click", () => window.__ag_open_ext_fn && window.__ag_open_ext_fn("vault"));
+    } else if (vaultBtn.getAttribute("data-ag-no-i18n") !== "1") {
+      vaultBtn.setAttribute("data-ag-no-i18n", "1");
     }
 
     const oldExplorerBtn = document.getElementById("ag-suite-explorer-btn");
@@ -690,16 +755,20 @@ try {
       explorerBtn = document.createElement("button");
       explorerBtn.id = "ag-suite-explorer-btn";
       explorerBtn.dataset.v = "5";
+      explorerBtn.setAttribute("data-ag-no-i18n", "1");
       explorerBtn.type = "button";
       explorerBtn.title = "打开引力目录（访达四栏目录树 / 项目搜索 / 轻量预览）";
       explorerBtn.innerHTML = `<span class="ag-suite-ico ag-explorer-ico"><svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.75A1.25 1.25 0 0 1 3.25 2.5h3.1l1.25 1.5h5.15A1.25 1.25 0 0 1 14 5.25v7A1.25 1.25 0 0 1 12.75 13.5h-9.5A1.25 1.25 0 0 1 2 12.25v-8.5Z"/></svg></span><span>目录</span>`;
       explorerBtn.addEventListener("click", () => window.__ag_open_ext_fn && window.__ag_open_ext_fn("explorer"));
+    } else if (explorerBtn.getAttribute("data-ag-no-i18n") !== "1") {
+      explorerBtn.setAttribute("data-ag-no-i18n", "1");
     }
 
     let updBtn = document.getElementById("ag-suite-update-btn");
     if (!updBtn) {
       updBtn = document.createElement("button");
       updBtn.id = "ag-suite-update-btn";
+      updBtn.setAttribute("data-ag-no-i18n", "1");
       updBtn.type = "button";
       updBtn.title = "点击一键热重载主题样式并检查 GitHub 套件新版本";
       updBtn.innerHTML = `<span class="ag-upd-ico">↻</span><span class="ag-upd-label">更新</span>`;
@@ -737,6 +806,9 @@ try {
         }
       });
     } else {
+      if (updBtn.getAttribute("data-ag-no-i18n") !== "1") {
+        updBtn.setAttribute("data-ag-no-i18n", "1");
+      }
       const lbl = updBtn.querySelector(".ag-upd-label");
       if (lbl && lbl.textContent === "刷新" && !updBtn.classList.contains("has-update")) {
         lbl.textContent = "更新";
@@ -747,6 +819,7 @@ try {
     if (!cliBtn) {
       cliBtn = document.createElement("button");
       cliBtn.id = "ag-suite-cli-btn";
+      cliBtn.setAttribute("data-ag-no-i18n", "1");
       cliBtn.type = "button";
       cliBtn.title = "在当前项目目录一键启动 agy CLI 终端（自动继承当前账号与系统代理）";
       cliBtn.innerHTML = `<span class="ag-cli-chevron">&gt;_</span><span>CLI</span>`;
@@ -830,7 +903,8 @@ try {
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function formatResetCompact(iso) {
@@ -1196,11 +1270,14 @@ try {
     if (!pop) {
       pop = document.createElement("div");
       pop.id = "nb-live-quota-popover";
+      pop.setAttribute("data-ag-no-i18n", "1");
       pop.addEventListener("mouseenter", () => clearTimeout(popoverHideTimer));
       pop.addEventListener("mouseleave", () => {
         if (!popoverPinned) scheduleHideQuotaPopover();
       });
       document.body.appendChild(pop);
+    } else if (pop.getAttribute("data-ag-no-i18n") !== "1") {
+      pop.setAttribute("data-ag-no-i18n", "1");
     }
     renderQuotaPopoverContent(pop, lastPopoverLocked);
     pop.classList.add("show");
@@ -1781,13 +1858,16 @@ try {
     }
     const card = document.createElement("div");
     card.id = "ag-suite-update-toast";
-    const items = (info.highlights || []).slice(0, 3).map((x) => `<li>${x}</li>`).join("");
+    card.setAttribute("data-ag-no-i18n", "1");
+    const items = (info.highlights || []).slice(0, 3).map((x) => `<li>${escHtml(x)}</li>`).join("");
+    const safeLatest = escHtml(info.latestVersion || "");
+    const safeCurrent = escHtml(info.currentVersion || "");
     card.innerHTML = `
       <div class="ag-ut-head">
-        <div class="ag-ut-title">✨ 主题与扩展套件有新版本 <span>v${info.latestVersion}</span></div>
+        <div class="ag-ut-title">✨ 主题与扩展套件有新版本 <span>v${safeLatest}</span></div>
         <button class="ag-ut-close" type="button" aria-label="关闭">×</button>
       </div>
-      <div class="ag-ut-sub">当前版本 v${info.currentVersion} → 最新版本 v${info.latestVersion}</div>
+      <div class="ag-ut-sub">当前版本 v${safeCurrent} → 最新版本 v${safeLatest}</div>
       ${items ? `<ul class="ag-ut-list">${items}</ul>` : ""}
       <div class="ag-ut-status" role="status" aria-live="polite" style="display:none"></div>
       <div class="ag-ut-actions">
@@ -1987,6 +2067,30 @@ try {
       try { sessionStorage.setItem("ag_suite_route_restored_v1", "1"); } catch {}
     };
 
+    const scheduleSidecarBootWatchdog = () => {
+      if (window.__ag_sidecar_auto_healed_v1) return;
+      const runWatchdogPass = () => {
+        if (window.__ag_sidecar_auto_healed_v1 || !isSuiteActive()) return;
+        const tabParam = new URLSearchParams(location.search).get("tab") || "";
+        if (!tabParam.startsWith("sidecar__gravity-")) return;
+        let activeKey = "";
+        for (const [k, spec] of Object.entries(GRAVITY_SIDE_EXTENSIONS)) {
+          if (tabParam.startsWith(spec.tabIdPrefix)) {
+            activeKey = k;
+            break;
+          }
+        }
+        if (!activeKey) return;
+        const spec = GRAVITY_SIDE_EXTENSIONS[activeKey];
+        if (isSidecarSlotStuck(spec)) {
+          window.__ag_sidecar_auto_healed_v1 = true;
+          openGravityExtensionTab(activeKey, { forceRecoverIfStuck: true, silent: true }).catch(() => {});
+        }
+      };
+      setTimeout(runWatchdogPass, 6500);
+      setTimeout(runWatchdogPass, 13000);
+    };
+
     const isDefaultLanding = location.pathname === "/" || /^\/new\b/i.test(location.pathname);
     if (!alreadyRestored && isDefaultLanding) {
       markRestored();
@@ -2005,6 +2109,7 @@ try {
                 }
               }, 380);
               showMiniNotice(`已自动恢复上次关闭时的页面${info.title ? " · " + info.title : ""}`, false);
+              scheduleSidecarBootWatchdog();
             } catch {}
           }
           setTimeout(() => {
@@ -2019,6 +2124,7 @@ try {
       markRestored();
       trackingReady = true;
       setTimeout(() => postRouteNow(false), 600);
+      scheduleSidecarBootWatchdog();
     }
   }
 

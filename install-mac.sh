@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.15)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.16)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.15 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.16 · 纯 Node.js 全中文三扩展)..."
 fi
 
 NODE_BIN=""
@@ -91,12 +91,18 @@ for p in gravity-hub gravity-explorer gravity-vault; do
   fi
 done
 
-# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与双语汉化配置到全部数据目录
+# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与双语汉化配置到全部数据目录（热更新时保留用户已定制的 config.json）
 mkdir -p "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user"
-for f in config.json custom.css custom.js i18n.override.json; do
+for f in custom.css custom.js i18n.override.json; do
   cp "$HERE/plugin_data/gravity-hub/$f" "$GRAVITY_DATA_DST/$f"
   cp "$HERE/plugin_data/gravity-hub/$f" "$GRAVITY_SIDECAR_DATA_DST/$f"
   cp "$HERE/plugin_data/gravity-hub/$f" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/$f"
+done
+cp "$HERE/plugin_data/gravity-hub/config.json" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/config.json"
+for cfg_dst in "$GRAVITY_DATA_DST/config.json" "$GRAVITY_SIDECAR_DATA_DST/config.json"; do
+  if [ "$UPDATE_ONLY" -eq 0 ] || [ ! -f "$cfg_dst" ]; then
+    cp "$HERE/plugin_data/gravity-hub/config.json" "$cfg_dst"
+  fi
 done
 
 # 3. 原子合并源端 sidecar.json 元数据与当前 Node 绝对路径（.tmp -> rename 零竞争窗口），最后原子同步 suite-version.json
@@ -132,7 +138,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.15) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.16) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
   exit 0
 fi
 
@@ -169,9 +175,9 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.15</string>
+  <string>2.2.16</string>
   <key>CFBundleVersion</key>
-  <string>19</string>
+  <string>20</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -269,4 +275,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.15) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.16) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
