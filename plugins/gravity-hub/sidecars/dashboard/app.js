@@ -566,34 +566,42 @@
                       const hPct = typeof p.effectiveFiveHourPct === "number" ? p.effectiveFiveHourPct : p.fiveHourPct;
                       const minPct = hPct !== null && typeof hPct === "number" ? Math.min(wPct, hPct) : wPct;
                       const col = pctColor(minPct);
-                      const wResetHint =
-                        !a.isCurrent && !p.resetRecovered && typeof wPct === "number" && wPct < 100 && p.weeklyResetTime
-                          ? `(${fmtShortReset(p.weeklyResetTime)})`
+                      const resetText =
+                        !p.resetRecovered && typeof wPct === "number" && wPct < 100 && p.weeklyResetTime
+                          ? fmtShortReset(p.weeklyResetTime)
                           : "";
-                      const wTxt = p.resetRecovered ? "周已重置≈100%" : `周 ${wPct}%${wResetHint}`;
-                      const hTxt = hPct !== null && typeof hPct === "number" ? ` · ${p.fiveHourResetRecovered ? "5h已重置≈100%" : `5h ${hPct}%`}` : "";
-                      const txt = `${shortPoolName(p.label, p.key)} ${wTxt}${hTxt}`;
-                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44">${esc(txt)}</span>`;
+                      const wResetHtml = resetText
+                        ? `<span class="nb-pool-reset">(${esc(resetText)})</span>`
+                        : "";
+                      const wHtml = p.resetRecovered
+                        ? `周 已重置≈100%`
+                        : `周 ${typeof wPct === "number" ? `${wPct}%` : "--"}${wResetHtml}`;
+                      const hHtml =
+                        hPct !== null && typeof hPct === "number"
+                          ? ` · ${p.fiveHourResetRecovered ? "5h 已重置≈100%" : `5h ${hPct}%`}`
+                          : "";
+                      const poolName = shortPoolName(p.label, p.key);
+                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val">${wHtml}${hHtml}</span></span>`;
                     })
                     .join("")}</div>`
                 : "";
             const agoLabel = !a.isCurrent && a.manualResetAt
               ? "手动标记已重置"
               : (a.snapshotUpdatedAt ? fmtSyncAgo(a.snapshotUpdatedAt) : "");
-            const agoTxt = agoLabel ? `<span class="nb-muted" style="font-size:10.5px;">${esc(agoLabel)}</span>` : "";
+            const agoTxt = agoLabel ? `<span class="nb-muted nb-order-ago">${esc(agoLabel)}</span>` : "";
             return `
-              <div class="nb-order-item${a.isNext ? " is-next" : ""}">
-                <div style="display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;">
-                  <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
+              <div class="nb-order-item${a.isCurrent ? " is-current" : ""}${a.isNext ? " is-next" : ""}">
+                <div class="nb-order-main">
+                  <div class="nb-order-head">
                     <span class="nb-order-idx">#${a.orderIndex || idx + 1}</span>
-                    <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(maskAccountEmail(a.email))}</span>
+                    <span class="nb-order-email">${esc(maskAccountEmail(a.email))}</span>
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
                     ${a.isNext ? `<span class="nb-badge">下一顺位</span>` : ""}
                     ${agoTxt}
                   </div>
                   ${poolsHtml}
                 </div>
-                <div style="display:flex;gap:4px;flex-shrink:0;">
+                <div class="nb-order-actions">
                   <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="上移顺位">↑</button>
                   <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${idx === accounts.length - 1 ? "disabled" : ""} title="下移顺位">↓</button>
                   ${!a.isCurrent ? `<button type="button" class="nb-mini-btn" data-switch="${esc(a.email)}">切换</button>` : ""}
