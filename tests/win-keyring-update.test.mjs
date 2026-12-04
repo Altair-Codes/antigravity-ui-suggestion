@@ -1476,3 +1476,83 @@ test("Active account stays pinned at #1 on external login and fallback quota sna
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("Auto-switch card surfaces and persists account subscription tier badges (Pro/Ultra/Free)", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-plan-tier-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: "cur@gmail.com",
+      accounts: [
+        { email: "cur@gmail.com", isCurrent: true },
+        { email: "snapOnly@gmail.com", isCurrent: false },
+        { email: "vaultUltra@gmail.com", isCurrent: false, isPro: true, planName: "Google AI Ultra" }
+      ]
+    })
+  };
+  const ext = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      accountOrder: ["cur@gmail.com", "snapOnly@gmail.com", "vaultUltra@gmail.com"]
+    });
+    // snapOnly 上报一次带 planName="Google AI Pro" 的配额，验证会持久化到快照；随后 cur 上报 "Google AI Free"
+    postQuota({
+      email: "snapOnly@gmail.com",
+      planName: "Google AI Pro",
+      now: Date.now(),
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 95, fiveHourPct: 95 }]
+    });
+    postQuota({
+      email: "cur@gmail.com",
+      planName: "Google AI Free",
+      now: Date.now() + 1000,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 88, fiveHourPct: 88 }]
+    });
+
+    const st = getAuto({});
+    assert.equal(st.currentPlanName, "Google AI Free");
+    assert.equal(st.accounts.find((a) => a.email === "cur@gmail.com")?.planName, "Google AI Free");
+    assert.equal(st.accounts.find((a) => a.email === "snapOnly@gmail.com")?.planName, "Google AI Pro");
+    assert.equal(st.accounts.find((a) => a.email === "vaultUltra@gmail.com")?.planName, "Google AI Ultra");
+
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    const cssTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+    assert.ok(appJs.includes("formatPlanTierBadge") && appJs.includes("j.currentPlanName"), "app.js must render subscription tier badges");
+    assert.ok(cssTxt.includes(".nb-badge.tier-pro") && cssTxt.includes(".nb-badge.tier-ultra") && cssTxt.includes(".nb-badge.tier-free"), "styles.css must style tier badges");
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Sidebar account switch error propagation uses v('Runtime.evaluate') and enforces 15s frontend timeout guard", () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  const attachIdx = mainSrc.indexOf("attachTarget(e){");
+  assert.ok(attachIdx > 0, "attachTarget must exist in main.mjs");
+  const switchIdx = mainSrc.indexOf('E.action==="switch"', attachIdx);
+  assert.ok(switchIdx > attachIdx, "switch handler must exist inside attachTarget");
+  const switchSlice = mainSrc.slice(switchIdx, switchIdx + 1600);
+  assert.ok(!switchSlice.includes("l.send("), "attachTarget switch handler must use v('Runtime.evaluate'), never resolve function l.send()");
+  assert.ok(switchSlice.includes('v("Runtime.evaluate"') && switchSlice.includes("notifySwitchErr"), "switch handler must notify error via v()");
+  assert.ok(mainSrc.includes("__ag_switch_tm") && mainSrc.includes("15000"), "frontend switch UI must include 15s timeout fallback");
+
+  const rtStart = mainSrc.indexOf("coreRuntimeJs:`") + "coreRuntimeJs:`".length;
+  let rtEnd = rtStart;
+  while (rtEnd < mainSrc.length) {
+    if (mainSrc[rtEnd] === "\\") { rtEnd += 2; continue; }
+    if (mainSrc[rtEnd] === "`") break;
+    rtEnd++;
+  }
+  const rtCode = vm.runInNewContext("`" + mainSrc.slice(rtStart, rtEnd) + "`");
+  assert.doesNotThrow(() => new vm.Script(rtCode), "main.mjs coreRuntimeJs must remain syntactically valid");
+});

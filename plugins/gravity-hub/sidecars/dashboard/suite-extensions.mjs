@@ -2005,7 +2005,12 @@ export function initSuiteExtensions({
       const snap = { ...(cfg.accountQuotaSnapshots || {}) };
       const prevSnap = findAccountSnapshot(snap, curEmail);
       const prevPools = prevSnap?.pools && typeof prevSnap.pools === "object" ? prevSnap.pools : {};
-      const emailSnap = { updatedAt: now, pools: {} };
+      const resolvedCurPlan = String(quotaPayload?.planName || prevSnap?.planName || "").trim();
+      const emailSnap = {
+        updatedAt: now,
+        ...(resolvedCurPlan ? { planName: resolvedCurPlan } : {}),
+        pools: {}
+      };
       for (const g of filterDeprecatedQuotaGroups(quotaPayload.groups)) {
         const k = g.weeklyBucketId || g.key;
         if (!k || isDeprecatedPoolKey(k)) continue;
@@ -2232,7 +2237,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.17", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.18", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -2741,6 +2746,13 @@ export function initSuiteExtensions({
     const deferredBusy = Boolean(lastAutoSwitchResult?.reason === "deferred_agent_busy");
     const hasOnlineInList = Boolean(activeEmail && ordered.some((a) => a && a.email && a.email.toLowerCase() === activeEmail.toLowerCase()));
     const backupCount = Math.max(0, ordered.length - (hasOnlineInList ? 1 : 0));
+    const currentAcctObj = activeEmail
+      ? ordered.find((a) => a && a.email && a.email.toLowerCase() === activeEmail.toLowerCase())
+      : null;
+    const currentAcctSnap = activeEmail ? findAccountSnapshot(cfg.accountQuotaSnapshots, activeEmail) : null;
+    const currentPlanName = String(
+      cachedQuota?.planName || currentAcctObj?.planName || currentAcctSnap?.planName || (currentAcctObj?.isPro ? "Pro" : "")
+    ).trim();
     return {
       ok: true,
       config: {
@@ -2762,18 +2774,27 @@ export function initSuiteExtensions({
       vaultCount: ordered.length,
       backupCount,
       currentEmail: activeEmail,
+      currentPlanName,
       nextTargetEmail,
       accounts: ordered.map((a, idx) => {
         const acctSnap = findAccountSnapshot(cfg.accountQuotaSnapshots, a.email);
         const rec = failedSwitchCandidates.get(a.email.toLowerCase());
         const recActive = Boolean(rec && now - rec.at < FAILED_CANDIDATE_TTL_MS);
+        const isCurrent = Boolean(activeEmail && a.email.toLowerCase() === activeEmail.toLowerCase());
+        const livePlan = isCurrent && cachedQuota?.planName && (!cachedQuota?.email || cachedQuota.email.toLowerCase() === a.email.toLowerCase())
+          ? String(cachedQuota.planName).trim()
+          : "";
+        const resolvedPlanName = String(
+          livePlan || a.planName || acctSnap?.planName || (a.isPro ? "Pro" : "")
+        ).trim();
+        const resolvedIsPro = Boolean(a.isPro || (resolvedPlanName && !/\bfree\b/i.test(resolvedPlanName)));
         return {
           orderIndex: idx + 1,
           email: a.email,
-          isCurrent: Boolean(activeEmail && a.email.toLowerCase() === activeEmail.toLowerCase()),
+          isCurrent,
           isNext: Boolean(nextTargetEmail && a.email.toLowerCase() === nextTargetEmail.toLowerCase()),
-          isPro: Boolean(a.isPro),
-          planName: a.planName || "",
+          isPro: resolvedIsPro,
+          planName: resolvedPlanName,
           authInvalid: Boolean(a.authInvalid || recActive),
           authError: a.authError || (recActive ? rec.reason : ""),
           lastWeekly: acctSnap,

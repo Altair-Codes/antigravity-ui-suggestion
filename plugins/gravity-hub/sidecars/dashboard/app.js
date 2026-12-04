@@ -571,6 +571,30 @@
           const mi = String(d.getMinutes()).padStart(2, "0");
           return `${mm}/${dd} ${hh}:${mi}重置`;
         };
+        const formatPlanTierBadge = (planName, isPro) => {
+          const raw = String(planName || "").trim();
+          const low = raw.toLowerCase();
+          let label = "";
+          let cls = "tier-pro";
+          if (low.includes("ultra")) {
+            label = "Ultra";
+            cls = "tier-ultra";
+          } else if (low.includes("enterprise") || low.includes("team")) {
+            label = "Team";
+            cls = "tier-pro";
+          } else if (low.includes("pro") || low.includes("plus") || low.includes("max") || isPro) {
+            label = "Pro";
+            cls = "tier-pro";
+          } else if (low.includes("free") || low.includes("standard")) {
+            label = "Free";
+            cls = "tier-free";
+          } else if (raw) {
+            label = raw;
+            cls = "tier-pro";
+          }
+          if (!label) return "";
+          return `<span class="nb-badge ${cls}" title="当前订阅档位：${esc(raw || label)}">${esc(label)}</span>`;
+        };
         listEl.innerHTML = accounts
           .map((a, idx) => {
             const pools = (Array.isArray(a.pools) ? a.pools : []).filter(
@@ -607,12 +631,14 @@
               ? "手动标记已重置"
               : (a.snapshotUpdatedAt ? fmtSyncAgo(a.snapshotUpdatedAt) : "");
             const agoTxt = agoLabel ? `<span class="nb-muted nb-order-ago">${esc(agoLabel)}</span>` : "";
+            const tierBadgeHtml = formatPlanTierBadge(a.planName || (a.isCurrent ? j.currentPlanName : ""), Boolean(a.isPro));
             return `
               <div class="nb-order-item${a.isCurrent ? " is-current" : ""}${a.isNext ? " is-next" : ""}">
                 <div class="nb-order-main">
                   <div class="nb-order-head">
                     <span class="nb-order-idx">#${a.orderIndex || idx + 1}</span>
                     <span class="nb-order-email">${esc(maskAccountEmail(a.email))}</span>
+                    ${tierBadgeHtml}
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
                     ${a.isNext ? `<span class="nb-badge">下一顺位</span>` : ""}
                     ${a.authInvalid ? `<span class="nb-badge danger" title="${esc(a.authError || "OAuth凭据已失效")}">凭据失效 · 需重登</span>` : ""}
