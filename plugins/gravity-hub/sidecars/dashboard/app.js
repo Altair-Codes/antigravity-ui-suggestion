@@ -379,7 +379,12 @@
         const dt = new Date(data.updatedAt);
         updEl.textContent = `同步于 ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
       }
-      grid.innerHTML = data.groups
+      const visibleGroups = data.groups.filter((g) => !/\bargon\b/i.test(String(g.weeklyBucketId || g.key || g.label || "")));
+      if (visibleGroups.length === 0) {
+        grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
+        return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
+      }
+      grid.innerHTML = visibleGroups
         .map((g) => {
           const wPct = typeof g.weeklyPct === "number" ? Math.max(0, Math.min(100, Math.round(g.weeklyPct))) : (typeof g.pct === "number" ? Math.round(g.pct) : null);
           const hPct = typeof g.fiveHourPct === "number" ? Math.max(0, Math.min(100, Math.round(g.fiveHourPct))) : null;
@@ -475,15 +480,23 @@
       const weeklyTh = Number.isFinite(Number(cfg.thresholdPct)) ? Number(cfg.thresholdPct) : 5;
       const fiveHourTh = Number.isFinite(Number(cfg.fiveHourThresholdPct)) ? Number(cfg.fiveHourThresholdPct) : 0;
 
+      const rawPoolKey = cfg.poolKey || "gemini-weekly";
+      const normalizedPoolKey = /\bargon\b/i.test(rawPoolKey) ? "gemini-weekly" : rawPoolKey;
       if (enEl) enEl.checked = Boolean(cfg.enabled);
-      if (poolEl) poolEl.value = cfg.poolKey || "gemini-weekly";
+      if (poolEl) poolEl.value = normalizedPoolKey;
       if (weeklyEnEl) weeklyEnEl.checked = weeklyOn;
       if (thEl) thEl.value = String(weeklyTh);
       if (fiveHourEnEl) fiveHourEnEl.checked = fiveHourOn;
       if (fiveHourThEl) fiveHourThEl.value = String(fiveHourTh);
       if (cdEl) cdEl.value = String(cfg.cooldownMinutes ?? 10);
       if (reloadEl) reloadEl.checked = cfg.reloadWindow !== false;
-      if (countBadge) countBadge.textContent = `${j.vaultCount || 0} 个备选账号`;
+      const totalAccounts = Number(j.vaultCount) || 0;
+      const backupAccounts = Number.isFinite(Number(j.backupCount)) ? Number(j.backupCount) : Math.max(0, totalAccounts - (j.currentEmail ? 1 : 0));
+      if (countBadge) {
+        countBadge.textContent = totalAccounts > 0
+          ? `共 ${totalAccounts} 个账号 · ${backupAccounts} 个备选`
+          : "共 0 个账号";
+      }
 
       const ruleParts = [];
       if (weeklyOn) ruleParts.push(`周≤${weeklyTh}%`);
@@ -510,8 +523,12 @@
             : "";
         const guardNote = j.deferredBusy
           ? " · ⏳ 已触达阈值，等待当前对话任务完成后自动切号"
+          : j.pendingRefresh
+          ? " · 🔄 正在预刷新目标账号 OAuth 凭据后再切换"
           : j.pendingConfirm
           ? " · 🔍 已检测到初次触线，正在进行 2 次独立实测确认"
+          : j.autoSwitchWarning?.message
+          ? ` · ⚠️ ${j.autoSwitchWarning.message}`
           : j.switchBounceWarning?.message
           ? ` · ⚠️ ${j.switchBounceWarning.message}`
           : "";
@@ -539,7 +556,6 @@
           return `${Math.floor(hr / 24)}天前`;
         };
         const shortPoolName = (lbl, key) => {
-          if (/argon/i.test(key || lbl || "")) return "Argon";
           if (/3p|claude|gpt/i.test(key || lbl || "")) return "Claude/GPT";
           if (/gemini/i.test(key || lbl || "")) return "Gemini";
           return lbl || key;
@@ -557,7 +573,9 @@
         };
         listEl.innerHTML = accounts
           .map((a, idx) => {
-            const pools = Array.isArray(a.pools) ? a.pools : [];
+            const pools = (Array.isArray(a.pools) ? a.pools : []).filter(
+              (p) => p && !/\bargon\b/i.test(String(p.key || p.label || ""))
+            );
             const poolsHtml =
               pools.length > 0
                 ? `<div class="nb-acct-pool-tags">${pools
@@ -597,13 +615,14 @@
                     <span class="nb-order-email">${esc(maskAccountEmail(a.email))}</span>
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
                     ${a.isNext ? `<span class="nb-badge">下一顺位</span>` : ""}
+                    ${a.authInvalid ? `<span class="nb-badge danger" title="${esc(a.authError || "OAuth凭据已失效")}">凭据失效 · 需重登</span>` : ""}
                     ${agoTxt}
                   </div>
                   ${poolsHtml}
                 </div>
                 <div class="nb-order-actions">
-                  <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${idx === 0 ? "disabled" : ""} title="上移顺位">↑</button>
-                  <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${idx === accounts.length - 1 ? "disabled" : ""} title="下移顺位">↓</button>
+                  <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${idx === 0 || a.isCurrent || (idx === 1 && accounts[0]?.isCurrent) ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "上移顺位"}">↑</button>
+                  <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${idx === accounts.length - 1 || a.isCurrent ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "下移顺位"}">↓</button>
                   ${!a.isCurrent ? `<button type="button" class="nb-mini-btn" data-switch="${esc(a.email)}">切换</button>` : ""}
                   ${!a.isCurrent ? `<button type="button" class="nb-mini-btn danger" data-delete="${esc(a.email)}" title="从备选金库移除">移除</button>` : ""}
                 </div>
@@ -986,11 +1005,16 @@
     return n === 90 || n === 365 ? n : 30;
   }
 
+  function normalizeAccountViewMode(v) {
+    return v === "split" ? "split" : "merged";
+  }
+
   let accountPrefs = {
     hideUntracked: lsGet("nb.analytics.hideUntracked", "0") === "1",
     assignUntrackedTo: lsGet("nb.analytics.assignUntrackedTo", ""),
     heatmapDays: normalizeHeatmapDays(lsGet("nb.analytics.heatmapDays", "30")),
-    maskAccounts: maskAccountsState
+    maskAccounts: maskAccountsState,
+    accountViewMode: normalizeAccountViewMode(lsGet("nb.analytics.accountViewMode", "merged"))
   };
   let customStart = lsGet("nb.analytics.customStart", formatDateKeyLocal(new Date(Date.now() - 6 * 86400000)));
   let customEnd = lsGet("nb.analytics.customEnd", formatDateKeyLocal(new Date()));
@@ -1015,7 +1039,7 @@
   const costInfoBtn = document.getElementById("nb-cost-info-btn");
   if (costInfoBtn) {
     const pricingRows = [
-      { name: "Gemini 4 Carbon / Neon / Argon", color: "#3B82F6", inR: 2.0, outR: 10.0, cR: 0.2 },
+      { name: "Gemini 4 Carbon / Neon", color: "#3B82F6", inR: 2.0, outR: 10.0, cR: 0.2 },
       { name: "Gemini 4 Hydrogen", color: "#06B6D4", inR: 1.5, outR: 7.5, cR: 0.15 },
       { name: "Gemini 3.8 Flash", color: "#10B981", inR: 0.75, outR: 3.75, cR: 0.075 },
       { name: "Claude Opus / Sonnet", color: "#EC4899", inR: 15.0, outR: 75.0, cR: 1.5 }
@@ -2072,6 +2096,10 @@
   function syncAccountPrefsUi(rawAccounts) {
     const hideEl = document.getElementById("nb-acct-hide-untracked");
     if (hideEl) hideEl.checked = Boolean(accountPrefs.hideUntracked);
+    const activeViewMode = normalizeAccountViewMode(accountPrefs.accountViewMode);
+    document.querySelectorAll("#nb-accounts-view-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === activeViewMode);
+    });
     const activeDays = normalizeHeatmapDays(accountPrefs.heatmapDays);
     document.querySelectorAll("#nb-heatmap-range-seg button").forEach((b) => {
       b.classList.toggle("active", Number(b.dataset.days) === activeDays);
@@ -2105,6 +2133,7 @@
   async function persistAccountPrefs(patch) {
     accountPrefs = { ...accountPrefs, ...patch };
     accountPrefs.heatmapDays = normalizeHeatmapDays(accountPrefs.heatmapDays);
+    accountPrefs.accountViewMode = normalizeAccountViewMode(accountPrefs.accountViewMode);
     if (typeof patch?.maskAccounts === "boolean") {
       maskAccountsState = patch.maskAccounts;
     }
@@ -2113,6 +2142,7 @@
     lsSet("nb.analytics.assignUntrackedTo", accountPrefs.assignUntrackedTo || "");
     lsSet("nb.analytics.heatmapDays", String(accountPrefs.heatmapDays));
     lsSet("nb.analytics.maskAccounts", maskAccountsState ? "1" : "0");
+    lsSet("nb.analytics.accountViewMode", accountPrefs.accountViewMode);
     try {
       await apiFetch("/api/suite-account-prefs", {
         method: "POST",
@@ -2193,6 +2223,94 @@
       <div class="nb-heatmap-box">
         <div class="nb-heatmap-meta">
           <span>配额消耗活跃度（${titleSuffix}）</span>
+          <span class="nb-heatmap-legend">
+            <span>少</span>
+            <i class="nb-hm-cell level-0"></i>
+            <i class="nb-hm-cell level-1"></i>
+            <i class="nb-hm-cell level-2"></i>
+            <i class="nb-hm-cell level-3"></i>
+            <i class="nb-hm-cell level-4"></i>
+            <span>多</span>
+          </span>
+        </div>
+        <div class="nb-heatmap-grid days-${days}">${cellsHtml}</div>
+        <div class="nb-heatmap-dates">
+          <span>${shortDateLabel(dates[0])}</span>
+          <span>${shortDateLabel(midDate)}</span>
+          <span>${shortDateLabel(dates[dates.length - 1])}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildMergedHeatmapHtml(workList, dailyAccountStats) {
+    const days = normalizeHeatmapDays(accountPrefs.heatmapDays);
+    const totalCells = days === 365 ? 364 : days;
+    const titleSuffix = days === 365 ? "近 1 年" : `近 ${days} 天`;
+    const today = new Date();
+    const dates = [];
+    for (let i = totalCells - 1; i >= 0; i--) {
+      dates.push(formatDateKeyLocal(new Date(today.getTime() - i * 86400000)));
+    }
+
+    const dayTotals = new Map();
+    let maxVal = 0;
+    for (const dt of dates) {
+      let cost = 0;
+      let tok = 0;
+      let reqs = 0;
+      const breakdown = [];
+      for (const acct of workList || []) {
+        const dStat = resolveDailyAcctStat(dailyAccountStats, dt, acct.account, Boolean(acct._mergedUntracked));
+        if (!dStat) continue;
+        const c = dStat.cost || 0;
+        const t = (dStat.inTok || 0) + (dStat.outTok || 0) + (dStat.cacheRead || 0);
+        const r = dStat.requests || 0;
+        if (c > 0 || t > 0) {
+          cost += c;
+          tok += t;
+          reqs += r;
+          breakdown.push({
+            label: acct.isUntracked ? "早期未跟踪历史" : maskAccountEmail(acct.account),
+            cost: c,
+            tok: t
+          });
+        }
+      }
+      breakdown.sort((a, b) => b.cost - a.cost || b.tok - a.tok);
+      dayTotals.set(dt, { cost, tok, reqs, breakdown });
+      maxVal = Math.max(maxVal, cost);
+    }
+    if (maxVal <= 0) maxVal = 5;
+
+    const cellsHtml = dates
+      .map((dt) => {
+        const info = dayTotals.get(dt) || { cost: 0, tok: 0, reqs: 0, breakdown: [] };
+        const hasAct = info.tok > 0 || info.cost > 0;
+        if (!hasAct) {
+          const tip = `<div class="nb-tip-head"><span>${dt}</span></div><div class="nb-muted">暂无活动记录</div>`;
+          return `<div class="nb-hm-cell level-0" data-tooltip-html="${esc(tip)}"></div>`;
+        }
+        const ratio = Math.min(1, Math.max(0.05, info.cost / maxVal));
+        const level = ratio > 0.65 ? "level-4" : ratio > 0.4 ? "level-3" : ratio > 0.15 ? "level-2" : "level-1";
+        const topAcctsHtml = info.breakdown
+          .slice(0, 4)
+          .map((b) => `<div class="nb-tip-row"><span>${esc(b.label)}</span><b>${fmtUsdCny(b.cost)}</b></div>`)
+          .join("");
+        const tip = `
+          <div class="nb-tip-head"><span>${dt}</span><span class="nb-tip-tag">${fmtUsdCny(info.cost)}</span></div>
+          <div class="nb-tip-row"><span>合并总量</span><b>${fmtNum(info.tok)} (${fmtInt(info.reqs)} 次)</b></div>
+          ${topAcctsHtml}
+        `;
+        return `<div class="nb-hm-cell ${level}" data-tooltip-html="${esc(tip)}"></div>`;
+      })
+      .join("");
+
+    const midDate = dates[Math.floor(dates.length / 2)] || dates[0];
+    return `
+      <div class="nb-heatmap-box">
+        <div class="nb-heatmap-meta">
+          <span>全部账号配额消耗活跃度（${titleSuffix}）</span>
           <span class="nb-heatmap-legend">
             <span>少</span>
             <i class="nb-hm-cell level-0"></i>
@@ -2370,6 +2488,95 @@
       ? `<b>${fmtInt(realCount)}</b> 个真实账号${hasSeparateUntracked ? " <span class=\"nb-muted\">(+ 早期历史)</span>" : ""}`
       : `<b>早期未跟踪历史</b>`;
 
+    const viewMode = normalizeAccountViewMode(accountPrefs.accountViewMode);
+    let bodyHtml = "";
+
+    if (viewMode === "merged") {
+      const totReqs = workList.reduce((a, x) => a + (x.requests || 0), 0);
+      let est5hSum = 0;
+      let est5hCount = 0;
+      let est7dSum = 0;
+      let est7dCount = 0;
+      for (const a of workList) {
+        if (a.isUntracked) continue;
+        const cap = a.quotaCapacity;
+        const isCalibrated = cap?.status === "calibrated";
+        const s5 = Number(cap?.sampleCount5h ?? (cap?.history?.length || 0));
+        const s7 = Number(cap?.sampleCountWeekly ?? (cap?.history?.length || 0));
+        const e5 = isCalibrated && s5 >= 2 ? (cap?.fiveHourCost ?? (cap?.fiveHourTokens ? Math.round((cap.fiveHourTokens * 0.35) / 1e6 * 100) / 100 : null)) : null;
+        const e7 = isCalibrated && s7 >= 2 ? (cap?.sevenDayCost ?? (cap?.sevenDayTokens ? Math.round((cap.sevenDayTokens * 0.35) / 1e6 * 100) / 100 : null)) : null;
+        if (typeof e5 === "number" && e5 > 0) {
+          est5hSum += e5;
+          est5hCount++;
+        }
+        if (typeof e7 === "number" && e7 > 0) {
+          est7dSum += e7;
+          est7dCount++;
+        }
+      }
+      const mergedQuotaPills =
+        est5hCount > 0 || est7dCount > 0
+          ? `<div class="nb-acct-pills">
+              ${est5hCount > 0 ? `<span class="nb-code-pill" title="已校准 ${est5hCount} 个账号 5h 估算之和，仅供参考">5h 合计估算 ~${fmtUsdCny(est5hSum, { cnyDecimals: 1 })}</span>` : ""}
+              ${est7dCount > 0 ? `<span class="nb-code-pill" title="已校准 ${est7dCount} 个账号 7d 估算之和，仅供参考">7d 合计估算 ~${fmtUsdCny(est7dSum, { cnyDecimals: 1 })}</span>` : ""}
+            </div>`
+          : "";
+
+      const segHtml = workList
+        .map((a, idx) => {
+          const sharePct = totCost > 0 ? ((a.cost || 0) / totCost) * 100 : totTok > 0 ? ((a.totalTokens || 0) / totTok) * 100 : 0;
+          if (sharePct <= 0) return "";
+          const segColor = a.isUntracked ? "#6b7280" : MODEL_COLORS[idx % MODEL_COLORS.length];
+          const dispName = a.isUntracked ? "早期未跟踪历史数据" : maskAccountEmail(a.account);
+          const tip = `
+            <div class="nb-tip-head"><span>${esc(dispName)}</span><span class="nb-tip-tag">${sharePct.toFixed(1)}%</span></div>
+            <div class="nb-tip-row"><span>折算消耗</span><b>${fmtUsdCny(a.cost || 0)}</b></div>
+            <div class="nb-tip-row"><span>Token / 调用</span><b>${fmtNum(a.totalTokens)} · ${fmtInt(a.requests)} 次</b></div>
+          `;
+          return `<div class="nb-merged-seg" style="width:${sharePct.toFixed(2)}%;background:${segColor}" data-tooltip-html="${esc(tip)}"></div>`;
+        })
+        .join("");
+
+      const hasMergedUntracked = workList.some((a) => a._mergedUntracked);
+      const mergedHeatmapHtml = buildMergedHeatmapHtml(workList, overview?.dailyAccountStats);
+
+      bodyHtml = `
+        <div class="nb-acct-list">
+          <div class="nb-acct-row is-merged-card">
+            <div class="nb-acct-top">
+              <div class="nb-acct-id">
+                <span class="nb-acct-name">全部账号合并消耗</span>
+                <span class="nb-badge ok">${fmtInt(workList.length)} 个账号</span>
+                ${hasMergedUntracked ? `<span class="nb-badge">含早期历史</span>` : ""}
+              </div>
+              <div class="nb-acct-spend">
+                <span class="nb-muted">折算消耗:</span> <b>${fmtUsdCny(totCost)}</b>
+                <span class="nb-pct-pill">100%</span>
+              </div>
+            </div>
+            <div class="nb-model-track nb-merged-track">${segHtml}</div>
+            <div class="nb-acct-foot">
+              <span class="nb-muted">${fmtNum(totTok)} Token · ${fmtInt(totReqs)} 次调用 · ${fmtInt(totSess)} 个会话</span>
+              ${mergedQuotaPills}
+            </div>
+            ${mergedHeatmapHtml}
+          </div>
+          <button type="button" class="nb-acct-expand-btn" data-nb-toggle-acct-view="split">
+            <span>分账号额度消耗（展开全部 ${fmtInt(workList.length)} 个账号）</span>
+            <span class="nb-acct-expand-arrow">▾</span>
+          </button>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <button type="button" class="nb-acct-expand-btn is-expanded" data-nb-toggle-acct-view="merged">
+          <span>分账号额度消耗（已展开 ${fmtInt(workList.length)} 个账号 · 点击收起为合并展示）</span>
+          <span class="nb-acct-expand-arrow">▴</span>
+        </button>
+        <div class="nb-acct-list">${rowsHtml}</div>
+      `;
+    }
+
     el.innerHTML = `
       <div class="nb-dist-summary">
         <span>${acctSummaryPrefix} · <b>${fmtInt(totSess)}</b> 个会话 · 折算 <b>${fmtUsdCny(totCost)}</b> <span class="nb-muted">(${fmtNum(totTok)} Token)</span></span>
@@ -2378,8 +2585,14 @@
           <span class="nb-scope-pill">${esc(scopeLbl)}</span>
         </div>
       </div>
-      <div class="nb-acct-list">${rowsHtml}</div>
+      ${bodyHtml}
     `;
+    el.querySelectorAll("[data-nb-toggle-acct-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = normalizeAccountViewMode(btn.getAttribute("data-nb-toggle-acct-view"));
+        persistAccountPrefs({ accountViewMode: nextMode });
+      });
+    });
     el.querySelectorAll("[data-nb-assign-untracked]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const target = btn.getAttribute("data-nb-assign-untracked") || "";
@@ -2583,6 +2796,13 @@
       lsSet("nb.analytics.accountScope", accountsScope);
       document.querySelectorAll("#nb-accounts-scope-seg button").forEach((b) => b.classList.toggle("active", b === btn));
       renderAllAnalytics();
+    });
+  });
+
+  document.getElementById("nb-accounts-view-seg")?.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = normalizeAccountViewMode(btn.dataset.mode);
+      persistAccountPrefs({ accountViewMode: mode });
     });
   });
 
@@ -4410,7 +4630,8 @@
             hideUntracked: Boolean(j.hideUntracked),
             assignUntrackedTo: typeof j.assignUntrackedTo === "string" ? j.assignUntrackedTo : "",
             heatmapDays: normalizeHeatmapDays(j.heatmapDays),
-            maskAccounts: maskAccountsState
+            maskAccounts: maskAccountsState,
+            accountViewMode: normalizeAccountViewMode(j.accountViewMode)
           };
           refreshQuota(false);
           syncAutoSwitch();

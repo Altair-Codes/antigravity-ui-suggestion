@@ -943,14 +943,13 @@ try {
 
   function pickActiveQuotaGroup(groups) {
     if (!Array.isArray(groups) || groups.length === 0) return null;
+    const valid = groups.filter((g) => g && !/\bargon\b/i.test(g.weeklyBucketId || g.key || g.label || ""));
+    if (valid.length === 0) return null;
     const modelTxt = getActiveModelText();
     if (/claude|gpt|opus|sonnet/i.test(modelTxt)) {
-      return groups.find((g) => /3p|claude|gpt/i.test(g.weeklyBucketId || g.key || g.label || "")) || groups[0];
+      return valid.find((g) => /3p|claude|gpt/i.test(g.weeklyBucketId || g.key || g.label || "")) || valid[0];
     }
-    if (/argon/i.test(modelTxt)) {
-      return groups.find((g) => /argon/i.test(g.weeklyBucketId || g.key || g.label || "")) || groups[0];
-    }
-    return groups.find((g) => /gemini/i.test(g.weeklyBucketId || g.key || g.label || "") && !/argon/i.test(g.weeklyBucketId || g.key || g.label || "")) || groups[0];
+    return valid.find((g) => /gemini/i.test(g.weeklyBucketId || g.key || g.label || "")) || valid[0];
   }
 
   function getGroupBaselineKey(email, group) {
@@ -1024,7 +1023,8 @@ try {
   function renderQuotaPopoverContent(pop, isRunningLocked) {
     const p = quotaState.payload;
     const as = quotaState.autoSwitch;
-    const groups = Array.isArray(p?.groups) ? p.groups : [];
+    const rawGroups = Array.isArray(p?.groups) ? p.groups : [];
+    const groups = rawGroups.filter((g) => g && !/\bargon\b/i.test(g.weeklyBucketId || g.key || g.label || ""));
     const activeGroup = pickActiveQuotaGroup(groups);
     const activeKey = activeGroup ? activeGroup.key || activeGroup.label : "";
 
@@ -1186,22 +1186,16 @@ try {
   function matchQuotaGroupForLabel(label, groups) {
     if (!Array.isArray(groups) || groups.length === 0) return null;
     const s = String(label || "").trim();
-    if (!s) return null;
+    if (!s || /\bargon\b/i.test(s)) return null;
+    const valid = groups.filter((g) => g && !/\bargon\b/i.test(g.weeklyBucketId || g.key || g.label || ""));
+    if (valid.length === 0) return null;
     const findGeminiCore = () =>
-      groups.find(
-        (g) =>
-          /gemini/i.test(g.weeklyBucketId || g.key || g.label || "") &&
-          !/argon/i.test(g.weeklyBucketId || g.key || g.label || "")
-      ) || groups[0];
-    if (/argon/i.test(s)) {
-      return (
-        groups.find((g) => /argon/i.test(g.weeklyBucketId || g.key || g.label || "")) ||
-        findGeminiCore()
-      );
-    }
+      valid.find(
+        (g) => /gemini/i.test(g.weeklyBucketId || g.key || g.label || "")
+      ) || valid[0];
     if (/claude|gpt|sonnet|opus|haiku|\bo1\b|\bo3\b|\bo4\b|3p/i.test(s)) {
       return (
-        groups.find((g) => /3p|claude|gpt/i.test(g.weeklyBucketId || g.key || g.label || "")) ||
+        valid.find((g) => /3p|claude|gpt/i.test(g.weeklyBucketId || g.key || g.label || "")) ||
         null
       );
     }
@@ -1667,7 +1661,13 @@ try {
               if (bk.disabled === true || (bk.resetTime && bk.remainingFraction === undefined)) return 0;
               return null;
             };
-            groups = summaryGroups.map((g) => {
+            groups = summaryGroups
+              .filter((g) => {
+                const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+                if (/\bargon\b/i.test(String(g?.displayName || g?.groupId || ""))) return false;
+                return !buckets.some((bk) => /\bargon\b/i.test(String(bk?.bucketId || "")));
+              })
+              .map((g) => {
               const buckets = Array.isArray(g.buckets) ? g.buckets : [];
               const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
               const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
@@ -1695,25 +1695,39 @@ try {
             const bucketMap = new Map();
             for (const c of configs) {
               const label = String(c.label || "");
+              if (/\bargon\b/i.test(label)) continue;
               const rem = c.quotaInfo && typeof c.quotaInfo.remainingFraction === "number" ? c.quotaInfo.remainingFraction : null;
               const resetTime = (c.quotaInfo && c.quotaInfo.resetTime) || "";
               if (rem === null) continue;
               let groupKey = "gemini-weekly";
               let groupLabel = "Gemini 核心池";
-              if (/Argon/i.test(label)) {
-                groupKey = "gemini-argon-wtu-weekly";
-                groupLabel = "Gemini 4 Argon";
-              } else if (/Claude|GPT/i.test(label)) {
+              if (/Claude|GPT/i.test(label)) {
                 groupKey = "3p-weekly";
                 groupLabel = "Claude / GPT";
               }
               const pct = Math.round(rem * 100);
               const prev = bucketMap.get(groupKey);
               if (!prev) {
-                bucketMap.set(groupKey, { key: groupKey, weeklyBucketId: groupKey, label: groupLabel, weeklyPct: pct, pct, resetTime, weeklyResetTime: resetTime });
+                bucketMap.set(groupKey, {
+                  key: groupKey,
+                  weeklyBucketId: groupKey,
+                  label: groupLabel,
+                  weeklyPct: pct,
+                  weeklyResetTime: "",
+                  fiveHourPct: pct,
+                  fiveHourResetTime: resetTime,
+                  pct,
+                  resetTime,
+                  source: "fallback"
+                });
               } else if (pct < prev.pct) {
                 prev.pct = pct;
                 prev.weeklyPct = pct;
+                prev.fiveHourPct = pct;
+                if (resetTime) {
+                  prev.resetTime = resetTime;
+                  prev.fiveHourResetTime = resetTime;
+                }
               }
             }
             groups = Array.from(bucketMap.values());
@@ -3353,6 +3367,20 @@ try {
     decorateUsageSubmenus();
     try {
       const zhOn = typeof document !== "undefined" && (!window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN");
+      if (zhOn) {
+        const dict = window.__AG_PATCH_CTX__?.dict || window.__ag_i18n_dict || {};
+        const phInputs = document.querySelectorAll('input[placeholder]:not([data-ag-no-i18n="1"])');
+        for (let i = 0; i < phInputs.length; i++) {
+          const inp = phInputs[i];
+          if (inp.closest?.('[data-ag-no-i18n="1"], .prose, .markdown, [class*="chat-message"]')) continue;
+          const ph = (inp.getAttribute("placeholder") || "").trim();
+          const tr = ph && (dict[ph] || (ph === "Search settings" ? "搜索设置" : ""));
+          if (typeof tr === "string" && tr && ph !== tr) {
+            if (!inp.hasAttribute("data-ag-orig-placeholder")) inp.setAttribute("data-ag-orig-placeholder", ph);
+            inp.setAttribute("placeholder", tr);
+          }
+        }
+      }
       const candidates = new Set();
 
       const explicitNodes = document.querySelectorAll(

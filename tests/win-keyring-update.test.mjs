@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import {
   decodeWinCredBlob,
   encodeWinCredBlob,
@@ -858,12 +859,33 @@ test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manua
     "Higher limits on AI Ultra",
     "Work in a New Worktree",
     "Connect to SSH Host…",
-    "Work in a CitC workspace."
+    "Work in a CitC workspace.",
+    "Seasonal touches",
+    "Small holiday details through Jan 1",
+    "Search settings",
+    "Manual Order",
+    "Repo",
+    "Status",
+    "None",
+    "Subtitle",
+    "Last Activity",
+    "Any time",
+    "All",
+    "Show Automations",
+    "Show Plugins",
+    "Worktree",
+    "Pull Requests",
+    "Pin Project",
+    "Pin Entire Project",
+    "Show Less"
   ]) {
     assert.ok(typeof i18nDict[key] === "string" && i18nDict[key].length > 0, `missing i18n key ${key}`);
   }
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
   assert.ok(cJs.includes("CitC|Cog|ABFS|SSH|Worktree"));
+  assert.ok(cJs.includes("input[placeholder]"));
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("function P_ph("), "main.mjs must translate input/textarea placeholder attributes");
 
   // 验证多跳连续换号、手动切号队列沉尾与忙碌解除、以及 disabled:true 零额度桶判定
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-multihop-"));
@@ -1076,4 +1098,381 @@ test("security & self-healing regression checks across hub, explorer, vault and 
   const winBuf = fs.readFileSync(path.resolve("install-win.ps1"));
   assert.deepEqual([...winBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
   assert.ok(winBuf.toString("utf8").includes("(-not $UpdateOnly) -or (-not (Test-Path $cfgDst))"), "install-win.ps1 -UpdateOnly must preserve existing config.json");
+});
+
+test("Account usage distribution supports default merged view, split expand toggle, and prefs persistence", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-acct-view-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const ext = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub") });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const getPrefs = routes.get("GET /api/suite-account-prefs");
+    const postPrefs = routes.get("POST /api/suite-account-prefs");
+
+    assert.equal(getPrefs().accountViewMode, "merged");
+    assert.equal(postPrefs({ accountViewMode: "split" }).accountViewMode, "split");
+    assert.equal(getPrefs().accountViewMode, "split");
+    assert.equal(postPrefs({ accountViewMode: "invalid" }).accountViewMode, "merged");
+    assert.equal(postPrefs({ accountViewMode: "merged" }).accountViewMode, "merged");
+
+    const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    const cssTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+
+    assert.ok(idxHtml.includes('id="nb-accounts-view-seg"') && idxHtml.includes('data-mode="merged"') && idxHtml.includes('data-mode="split"'));
+    assert.ok(appJs.includes("buildMergedHeatmapHtml") && appJs.includes("data-nb-toggle-acct-view") && appJs.includes("分账号额度消耗"));
+    assert.ok(cssTxt.includes(".nb-acct-expand-btn") && cssTxt.includes(".nb-merged-track") && cssTxt.includes('html[data-theme="light"] .nb-acct-expand-btn'));
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Cross-platform autoEnsureCdpModeOnStartup and Windows taskbar shortcut patching stay intact", () => {
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  assert.ok(extSrc.includes("isLocalCdpLive"), "suite-extensions must verify live DevToolsActivePort before skipping/triggering relaunch");
+  assert.ok(extSrc.includes("findWindowsAntigravityProcess"), "suite-extensions must detect non-CDP Antigravity.exe on Windows");
+  assert.match(extSrc, /autoEnsureCdpModeOnStartup[\s\S]*process\.platform !== "darwin" && process\.platform !== "win32"/);
+  assert.ok(extSrc.includes("if (!isBridgeTestEnv)"), "autoEnsureCdpModeOnStartup must not trigger during test runs");
+
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("isCdpConnected:()=>Ve.getTargetCount()>0"), "main.mjs must wire isCdpConnected into _initSuiteExt");
+
+  const psBuf = fs.readFileSync(path.resolve("install-win.ps1"));
+  assert.deepEqual([...psBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
+  const psTxt = psBuf.toString("utf8");
+  assert.ok(psTxt.includes("User Pinned\\TaskBar") && psTxt.includes("CommonDesktopDirectory"), "install-win.ps1 must patch taskbar and public shortcuts");
+});
+
+test("auto-switch pre-refreshes expiring candidate tokens asynchronously, blocks invalid_grant, and purges deprecated Argon pool", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-auth-argon-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  // 预置包含遗留 gemini-argon-wtu-weekly 与历史快照的配置，验证加载时自动迁移清理
+  fs.writeFileSync(
+    path.join(dataDir, "suite-auto-switch.json"),
+    JSON.stringify({
+      enabled: true,
+      poolKey: "gemini-argon-wtu-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["cur@gmail.com", "bad@gmail.com", "good@gmail.com"],
+      accountQuotaSnapshots: {
+        "bad@gmail.com": {
+          updatedAt: Date.now() - 1000,
+          "gemini-weekly": 95,
+          "gemini-argon-wtu-weekly": 100,
+          pools: {
+            "gemini-weekly": { key: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 95, fiveHourPct: 100 },
+            "gemini-argon-wtu-weekly": { key: "gemini-argon-wtu-weekly", label: "Gemini 4 Argon", weeklyPct: 100, fiveHourPct: 100 }
+          }
+        }
+      }
+    }, null, 2),
+    "utf8"
+  );
+
+  let activeEmail = "cur@gmail.com";
+  const switchCalls = [];
+  const refreshCalls = [];
+  let badRefreshMode = "invalid_grant";
+
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: [
+        { email: "cur@gmail.com", isCurrent: activeEmail === "cur@gmail.com", isPro: true, planName: "Pro" },
+        { email: "bad@gmail.com", isCurrent: activeEmail === "bad@gmail.com", isPro: true, planName: "Pro" },
+        { email: "good@gmail.com", isCurrent: activeEmail === "good@gmail.com", isPro: true, planName: "Pro" }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: activeEmail }),
+    isAccountTokenExpiring: (email) => email !== "cur@gmail.com",
+    refreshAccountBeforeSwitch: async (email) => {
+      refreshCalls.push(email);
+      await new Promise((r) => setTimeout(r, 15));
+      if (email === "bad@gmail.com") {
+        return badRefreshMode === "invalid_grant"
+          ? { refreshed: false, fresh: false, invalidGrant: true, expired: true, error: "invalid_grant" }
+          : { refreshed: true, fresh: true, expired: false };
+      }
+      if (badRefreshMode === "all_fail") {
+        return { refreshed: false, fresh: false, invalidGrant: true, expired: true, error: "invalid_grant" };
+      }
+      return { refreshed: true, fresh: true, expired: false };
+    },
+    switchAccount: (email) => {
+      switchCalls.push(email);
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+
+  const ext = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    // 1. 验证 legacy Argon poolKey 自动迁移为 gemini-weekly，且快照与 backupCount 准确
+    const initState = getAuto({});
+    assert.equal(initState.config.poolKey, "gemini-weekly");
+    assert.equal(initState.vaultCount, 3);
+    assert.equal(initState.backupCount, 2);
+    const badInit = initState.accounts.find((a) => a.email === "bad@gmail.com");
+    assert.ok(badInit.pools.every((p) => !/argon/i.test(p.key || p.label)));
+
+    // 2. 上报含 Argon 池的实时配额，验证 Argon 被过滤、同步后 bad@gmail.com 因刷新 invalid_grant 被跳过而切向 good@gmail.com
+    const t0 = Date.now();
+    const mkPayload = (nowTs) => ({
+      email: "cur@gmail.com",
+      now: nowTs,
+      agentBusy: false,
+      groups: [
+        { key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 5 },
+        { key: "gemini-argon-wtu-weekly", weeklyBucketId: "gemini-argon-wtu-weekly", label: "Gemini 4 Argon", weeklyPct: 100, fiveHourPct: 100 }
+      ]
+    });
+    const r1 = postQuota(mkPayload(t0));
+    assert.equal(r1.autoSwitch.reason, "confirming_1_of_2");
+
+    const r2 = postQuota(mkPayload(t0 + 2500));
+    // 绝不同步写入过期 Token！必须先返回 pendingRefresh: true
+    assert.equal(r2.autoSwitch.triggered, false);
+    assert.equal(r2.autoSwitch.pendingRefresh, true);
+    assert.equal(switchCalls.length, 0);
+
+    // 等待异步预刷新链完成
+    await new Promise((r) => setTimeout(r, 90));
+    assert.deepEqual(refreshCalls, ["bad@gmail.com", "good@gmail.com"]);
+    assert.deepEqual(switchCalls, ["good@gmail.com"], "must skip invalid_grant bad@gmail.com and switch directly to good@gmail.com");
+
+    const afterState = getAuto({});
+    assert.ok(afterState.accounts.find((a) => a.email === "bad@gmail.com")?.authInvalid, "failed candidate should be flagged authInvalid");
+    assert.ok(afterState.accounts.every((a) => a.pools.every((p) => !/argon/i.test(p.key || p.label))));
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 3. 当全部备选账号刷新均失败时，完全阻止切换并暴露 autoSwitchWarning
+  const tmpFailRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-all-auth-fail-"));
+  const failDataDir = path.join(tmpFailRoot, "data");
+  fs.mkdirSync(failDataDir, { recursive: true });
+  const failSwitchCalls = [];
+  const failVault = {
+    listAccounts: () => ({
+      currentEmail: "cur@gmail.com",
+      accounts: [
+        { email: "cur@gmail.com", isCurrent: true },
+        { email: "bad1@gmail.com", isCurrent: false },
+        { email: "bad2@gmail.com", isCurrent: false }
+      ]
+    }),
+    saveCurrentAccount: () => ({ success: true, email: "cur@gmail.com" }),
+    isAccountTokenExpiring: (email) => email !== "cur@gmail.com",
+    refreshAccountBeforeSwitch: async () => ({
+      refreshed: false,
+      fresh: false,
+      invalidGrant: true,
+      expired: true,
+      error: "invalid_grant"
+    }),
+    switchAccount: (email) => {
+      failSwitchCalls.push(email);
+      return { success: true, email };
+    }
+  };
+  const extFail = initSuiteExtensions({ dataDir: failDataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault: failVault });
+  try {
+    const routesFail = new Map();
+    extFail.registerOnOe({ api(p, h, m = "POST") { routesFail.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAutoF = routesFail.get("POST /api/suite-auto-switch");
+    const getAutoF = routesFail.get("GET /api/suite-auto-switch");
+    const postQuotaF = routesFail.get("POST /api/suite-quota");
+    postAutoF({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["cur@gmail.com", "bad1@gmail.com", "bad2@gmail.com"]
+    });
+    const t1 = Date.now();
+    postQuotaF({ email: "cur@gmail.com", now: t1, agentBusy: false, groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 4 }] });
+    postQuotaF({ email: "cur@gmail.com", now: t1 + 2500, agentBusy: false, groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 4 }] });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(failSwitchCalls.length, 0, "must never call switchAccount when all candidates fail OAuth refresh");
+    const warnState = getAutoF({});
+    assert.equal(warnState.autoSwitchWarning?.reason, "all_candidates_auth_invalid");
+  } finally {
+    extFail.closeBridge();
+    fs.rmSync(tmpFailRoot, { recursive: true, force: true });
+  }
+
+  // 4. 验证 UI 与 main.mjs 修复锚点完整存在
+  const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  assert.ok(!idxHtml.includes("gemini-argon-wtu-weekly"), "index.html must not list deprecated Argon pool option");
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appJs.includes("共 ${totalAccounts} 个账号 · ${backupAccounts} 个备选") && !appJs.includes("${j.vaultCount || 0} 个备选账号"));
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.ok(!cJs.includes("gemini-argon-wtu-weekly"), "custom.js must not classify deprecated Argon pool");
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  for (const sym of [
+    "_findAccountKey(",
+    "isAccountTokenExpiring(",
+    "refreshAccessTokenDetailed(",
+    "__ag_account_switch_error",
+    "__agSuiteGetLiveEmail",
+    "当前认证",
+    "凭据失效"
+  ]) {
+    assert.ok(mainSrc.includes(sym), `main.mjs missing expected symbol: ${sym}`);
+  }
+
+  // 5. 提取 main.mjs 内嵌 coreRuntimeJs 并使用 vm.Script 校验零语法错误
+  const rtStart = mainSrc.indexOf("coreRuntimeJs:`") + "coreRuntimeJs:`".length;
+  assert.ok(rtStart > "coreRuntimeJs:`".length, "coreRuntimeJs marker must exist in main.mjs");
+  let rtEnd = rtStart;
+  while (rtEnd < mainSrc.length) {
+    if (mainSrc[rtEnd] === "\\") { rtEnd += 2; continue; }
+    if (mainSrc[rtEnd] === "`") break;
+    rtEnd++;
+  }
+  const rtCode = vm.runInNewContext("`" + mainSrc.slice(rtStart, rtEnd) + "`");
+  assert.doesNotThrow(() => new vm.Script(rtCode), "main.mjs coreRuntimeJs must parse cleanly");
+});
+
+test("Active account stays pinned at #1 on external login and fallback quota snapshots unify 5h/weekly format", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-pin-first-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const upTs = Date.parse("2026-12-04T05:22:00Z");
+  const fiveHReset = "2026-12-04T10:21:28Z";
+  const futureWeekly = "2026-12-08T10:00:00Z";
+  // 模拟外部重新登录后，旧 accountOrder 将 currentEmail (633) 留在 #4，且 270 存在降级回退导致的 fiveHourPct:null 脏快照
+  fs.writeFileSync(
+    path.join(dataDir, "suite-auto-switch.json"),
+    JSON.stringify({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["270@gmail.com", "616@gmail.com", "980@gmail.com", "633@gmail.com", "592@gmail.com"],
+      accountQuotaSnapshots: {
+        "270@gmail.com": {
+          updatedAt: upTs,
+          "gemini-weekly": 100,
+          pools: {
+            "gemini-weekly": {
+              key: "gemini-weekly",
+              label: "Gemini 核心池",
+              weeklyPct: 100,
+              weeklyResetTime: fiveHReset,
+              fiveHourPct: null,
+              fiveHourResetTime: ""
+            }
+          }
+        },
+        "633@gmail.com": {
+          updatedAt: upTs,
+          "gemini-weekly": 41,
+          pools: {
+            "gemini-weekly": {
+              key: "gemini-weekly",
+              label: "Gemini 核心池",
+              weeklyPct: 41,
+              weeklyResetTime: futureWeekly,
+              fiveHourPct: 59,
+              fiveHourResetTime: fiveHReset
+            }
+          }
+        }
+      }
+    }, null, 2),
+    "utf8"
+  );
+
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: "633@gmail.com",
+      accounts: [
+        { email: "270@gmail.com", isCurrent: false },
+        { email: "616@gmail.com", isCurrent: false },
+        { email: "980@gmail.com", isCurrent: false },
+        { email: "633@gmail.com", isCurrent: true },
+        { email: "592@gmail.com", isCurrent: false }
+      ]
+    })
+  };
+
+  const ext = initSuiteExtensions({ dataDir, pluginRoot: path.resolve("plugins/gravity-hub"), accountVault });
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    // 1. 当前在线账号 633 应自动置顶为 #1，其余保持原有相对顺位，下一顺位应是 #2 (270)
+    const st = getAuto({ now: upTs + 60000 });
+    assert.deepEqual(
+      st.accounts.map((a) => a.email),
+      ["633@gmail.com", "270@gmail.com", "616@gmail.com", "980@gmail.com", "592@gmail.com"]
+    );
+    assert.equal(st.accounts[0].isCurrent, true);
+    assert.equal(st.nextTargetEmail, "270@gmail.com");
+
+    // 2. 270 的脏回退快照已自动自愈为 fiveHourPct: 100、且不再把 5h 重置时间当作 weeklyResetTime
+    const pool270 = st.accounts.find((a) => a.email === "270@gmail.com").pools.find((p) => p.key === "gemini-weekly");
+    assert.equal(pool270.fiveHourPct, 100);
+    assert.equal(pool270.effectiveFiveHourPct, 100);
+    assert.equal(pool270.weeklyResetTime, "");
+    assert.equal(pool270.fiveHourResetTime, fiveHReset);
+
+    // 3. 随后收到降级回退上报 (source: "fallback") 时，不应覆盖 633 已有的真实周额度 41% 和 weeklyResetTime
+    postQuota({
+      email: "633@gmail.com",
+      now: upTs + 120000,
+      agentBusy: false,
+      groups: [
+        {
+          key: "gemini-weekly",
+          weeklyBucketId: "gemini-weekly",
+          label: "Gemini 核心池",
+          weeklyPct: 100,
+          weeklyResetTime: "",
+          fiveHourPct: 100,
+          fiveHourResetTime: "2026-12-04T11:00:00Z",
+          pct: 100,
+          resetTime: "2026-12-04T11:00:00Z",
+          source: "fallback"
+        }
+      ]
+    });
+    const stAfter = getAuto({ now: upTs + 120000 });
+    const pool633After = stAfter.accounts[0].pools.find((p) => p.key === "gemini-weekly");
+    assert.equal(pool633After.weeklyPct, 41, "fallback quota must preserve existing real weeklyPct");
+    assert.equal(pool633After.weeklyResetTime, futureWeekly, "fallback quota must preserve existing real weeklyResetTime");
+    assert.equal(pool633After.fiveHourPct, 100);
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

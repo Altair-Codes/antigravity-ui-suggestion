@@ -469,10 +469,14 @@ export function initSuiteExtensions({
   reloadHostWindow,
   triggerHostQuotaRefresh = null,
   queryHostAgentBusy = null,
+  isCdpConnected = null,
   disableThemeBeforeUninstall
 }) {
   ensureValidProcessCwd();
   const appDataDir = process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(os.homedir(), ".gemini", "antigravity");
+  const isBridgeTestEnv = Boolean(
+    process.env.NODE_TEST_CONTEXT || path.resolve(dataDir).startsWith(path.resolve(os.tmpdir()))
+  );
   const bootLogFile = path.join(appDataDir, "sidecar_data", "gravity-suite-boot.log");
   function appendHubBootLog(msg) {
     try {
@@ -815,6 +819,10 @@ export function initSuiteExtensions({
     return n === 90 || n === 365 ? n : 30;
   }
 
+  function normalizeAccountViewMode(v) {
+    return v === "split" ? "split" : "merged";
+  }
+
   function getAccountPrefs() {
     const raw = readJsonSafe(accountPrefsFile, {});
     return {
@@ -822,7 +830,8 @@ export function initSuiteExtensions({
       hideUntracked: Boolean(raw?.hideUntracked),
       assignUntrackedTo: typeof raw?.assignUntrackedTo === "string" ? raw.assignUntrackedTo.trim() : "",
       heatmapDays: normalizeHeatmapDays(raw?.heatmapDays),
-      maskAccounts: Boolean(raw?.maskAccounts)
+      maskAccounts: Boolean(raw?.maskAccounts),
+      accountViewMode: normalizeAccountViewMode(raw?.accountViewMode)
     };
   }
 
@@ -832,14 +841,27 @@ export function initSuiteExtensions({
       hideUntracked: typeof patch?.hideUntracked === "boolean" ? patch.hideUntracked : cur.hideUntracked,
       assignUntrackedTo: typeof patch?.assignUntrackedTo === "string" ? patch.assignUntrackedTo.trim().slice(0, 160) : cur.assignUntrackedTo,
       heatmapDays: patch?.heatmapDays !== undefined ? normalizeHeatmapDays(patch.heatmapDays) : cur.heatmapDays,
-      maskAccounts: typeof patch?.maskAccounts === "boolean" ? patch.maskAccounts : cur.maskAccounts
+      maskAccounts: typeof patch?.maskAccounts === "boolean" ? patch.maskAccounts : cur.maskAccounts,
+      accountViewMode: patch?.accountViewMode !== undefined ? normalizeAccountViewMode(patch.accountViewMode) : cur.accountViewMode
     };
     writeJsonSafe(accountPrefsFile, next);
     return { ok: true, ...next };
   }
 
+  function isDeprecatedPoolKey(keyOrLabel) {
+    return /\bargon\b/i.test(String(keyOrLabel || ""));
+  }
+
+  function filterDeprecatedQuotaGroups(groups) {
+    if (!Array.isArray(groups)) return [];
+    return groups.filter((g) => g && !isDeprecatedPoolKey(g.weeklyBucketId || g.key || g.label));
+  }
+
   const initialDiskQuota = readJsonSafe(quotaCacheFile, null);
-  let cachedQuota = initialDiskQuota && Array.isArray(initialDiskQuota.groups) ? initialDiskQuota : null;
+  let cachedQuota =
+    initialDiskQuota && Array.isArray(initialDiskQuota.groups)
+      ? { ...initialDiskQuota, groups: filterDeprecatedQuotaGroups(initialDiskQuota.groups) }
+      : null;
   let lastAutoSwitchResult = null;
   let lsQuotaInFlight = null;
   let lastLsFetchAt = 0;
@@ -962,16 +984,86 @@ export function initSuiteExtensions({
   let adoptionWaitActive = false;
   let pendingSwitchGuard = null;
   let switchBounceWarning = null;
+  let autoSwitchWarning = null;
+  let autoSwitchRefreshInFlight = null;
   let guardVerifyTimers = [];
   const tokenPrewarmAt = new Map();
+  const tokenPrewarmPromises = new Map();
+  const failedSwitchCandidates = new Map();
+  const FAILED_CANDIDATE_TTL_MS = 10 * 60 * 1000;
+
+  function isCandidateAuthBlocked(acc, now = Date.now()) {
+    if (!acc || !acc.email) return true;
+    if (acc.authInvalid) return true;
+    const rec = failedSwitchCandidates.get(acc.email.toLowerCase());
+    if (!rec) return false;
+    if (now - rec.at < FAILED_CANDIDATE_TTL_MS) return true;
+    failedSwitchCandidates.delete(acc.email.toLowerCase());
+    return false;
+  }
+
+  function sanitizeAutoSwitchSnapshots(snaps) {
+    if (!snaps || typeof snaps !== "object") return { snapshots: {}, changed: false };
+    let changed = false;
+    const out = {};
+    for (const [emailKey, snap] of Object.entries(snaps)) {
+      if (!snap || typeof snap !== "object") {
+        out[emailKey] = snap;
+        continue;
+      }
+      const nextSnap = { ...snap };
+      for (const fk of Object.keys(nextSnap)) {
+        if (fk !== "pools" && fk !== "updatedAt" && fk !== "manualResetAt" && isDeprecatedPoolKey(fk)) {
+          delete nextSnap[fk];
+          changed = true;
+        }
+      }
+      if (nextSnap.pools && typeof nextSnap.pools === "object") {
+        const nextPools = {};
+        for (const [pk, pv] of Object.entries(nextSnap.pools)) {
+          if (isDeprecatedPoolKey(pk) || isDeprecatedPoolKey(pv?.key || pv?.label)) {
+            changed = true;
+            continue;
+          }
+          const nextP = { ...pv };
+          const wPct = typeof nextP.weeklyPct === "number" ? nextP.weeklyPct : null;
+          if (wPct === 100 && (nextP.fiveHourPct === null || nextP.fiveHourPct === undefined)) {
+            nextP.fiveHourPct = 100;
+            changed = true;
+          }
+          if (nextP.weeklyResetTime && !nextP.fiveHourResetTime) {
+            const wMs = Date.parse(nextP.weeklyResetTime);
+            const upMs = Number(nextSnap.updatedAt) || 0;
+            // 修复历史回退分支将约5小时重置时间误存为 weeklyResetTime 的脏字段
+            if (Number.isFinite(wMs) && upMs > 0 && wMs - upMs > 0 && wMs - upMs <= 12 * 3600 * 1000) {
+              if (!nextP.fiveHourResetTime) nextP.fiveHourResetTime = nextP.weeklyResetTime;
+              nextP.weeklyResetTime = "";
+              changed = true;
+            }
+          }
+          nextPools[pk] = nextP;
+        }
+        nextSnap.pools = nextPools;
+      }
+      out[emailKey] = nextSnap;
+    }
+    return { snapshots: out, changed };
+  }
 
   function loadAutoSwitchConfig() {
     const raw = readJsonSafe(autoSwitchFile, {});
     const weeklyEnabled = raw?.weeklyEnabled !== false;
     const fiveHourEnabled = raw?.fiveHourEnabled !== false;
-    return {
+    const rawPoolKey = typeof raw?.poolKey === "string" ? raw.poolKey.trim() : "";
+    const migratedPool = isDeprecatedPoolKey(rawPoolKey)
+      ? DEFAULT_AUTO_SWITCH_CFG.poolKey
+      : (rawPoolKey || DEFAULT_AUTO_SWITCH_CFG.poolKey);
+    const sanitized = sanitizeAutoSwitchSnapshots(raw?.accountQuotaSnapshots);
+    const cfg = {
       ...DEFAULT_AUTO_SWITCH_CFG,
       ...(raw && typeof raw === "object" ? raw : {}),
+      poolKey: migratedPool,
+      accountQuotaSnapshots: sanitized.snapshots,
       weeklyEnabled,
       thresholdPct: normalizePct(raw?.thresholdPct, DEFAULT_AUTO_SWITCH_CFG.thresholdPct),
       fiveHourEnabled,
@@ -979,6 +1071,10 @@ export function initSuiteExtensions({
       cooldownMinutes: normalizeCooldown(raw?.cooldownMinutes, DEFAULT_AUTO_SWITCH_CFG.cooldownMinutes),
       switchHistory: Array.isArray(raw?.switchHistory) ? raw.switchHistory.slice(0, 10) : []
     };
+    if ((isDeprecatedPoolKey(rawPoolKey) || sanitized.changed) && fs.existsSync(autoSwitchFile)) {
+      try { writeJsonSafe(autoSwitchFile, cfg); } catch {}
+    }
+    return cfg;
   }
 
   function resetOfflineAccountSnapshots(curCfg, now = Date.now()) {
@@ -996,18 +1092,17 @@ export function initSuiteExtensions({
       }
       const prev = nextSnaps[em] && typeof nextSnaps[em] === "object" ? nextSnaps[em] : {};
       const prevPools = prev.pools && typeof prev.pools === "object" ? prev.pools : {};
-      const baseKeys = new Set(["gemini-weekly", "3p-weekly", ...Object.keys(prevPools)]);
+      const baseKeys = new Set(["gemini-weekly", "3p-weekly", ...Object.keys(prevPools)].filter((pk) => !isDeprecatedPoolKey(pk)));
       const pools = {};
       const flat = {};
       for (const pk of baseKeys) {
         const oldP = prevPools[pk] || {};
+        if (isDeprecatedPoolKey(oldP?.key || oldP?.label)) continue;
         const defLabel =
           pk === "gemini-weekly"
             ? "Gemini 核心池"
             : pk === "3p-weekly"
             ? "Claude / GPT"
-            : pk === "gemini-argon-wtu-weekly"
-            ? "Gemini 4 Argon"
             : oldP.label || pk;
         pools[pk] = {
           key: pk,
@@ -1032,10 +1127,12 @@ export function initSuiteExtensions({
   function saveAutoSwitchConfig(patch) {
     const cur = loadAutoSwitchConfig();
     const now = Number(patch?.now) || Date.now();
+    const rawPoolPatch = typeof patch?.poolKey === "string" ? patch.poolKey.trim() : "";
+    const safePoolPatch = rawPoolPatch ? (isDeprecatedPoolKey(rawPoolPatch) ? DEFAULT_AUTO_SWITCH_CFG.poolKey : rawPoolPatch) : "";
     const next = {
       ...cur,
       ...(typeof patch?.enabled === "boolean" ? { enabled: patch.enabled } : {}),
-      ...(typeof patch?.poolKey === "string" && patch.poolKey.trim() ? { poolKey: patch.poolKey.trim() } : {}),
+      ...(safePoolPatch ? { poolKey: safePoolPatch } : {}),
       ...(typeof patch?.weeklyEnabled === "boolean" ? { weeklyEnabled: patch.weeklyEnabled } : {}),
       ...(patch?.thresholdPct !== undefined ? { thresholdPct: normalizePct(patch.thresholdPct, cur.thresholdPct) } : {}),
       ...(typeof patch?.fiveHourEnabled === "boolean" ? { fiveHourEnabled: patch.fiveHourEnabled } : {}),
@@ -1083,6 +1180,14 @@ export function initSuiteExtensions({
         if (!seen.has(k)) {
           ordered.push(a);
           seen.add(k);
+        }
+      }
+      const activeLower = String(opts?.activeEmail || "").trim().toLowerCase();
+      if (activeLower && ordered.length > 1) {
+        const activeIdx = ordered.findIndex((a) => a && a.email && a.email.toLowerCase() === activeLower);
+        if (activeIdx > 0) {
+          const [activeAcc] = ordered.splice(activeIdx, 1);
+          ordered.unshift(activeAcc);
         }
       }
       return ordered;
@@ -1210,23 +1315,25 @@ export function initSuiteExtensions({
 
     const poolsObj = snap.pools && typeof snap.pools === "object" ? snap.pools : null;
     if (poolsObj) {
-      const entries = Object.values(poolsObj).filter((p) => p && typeof p.weeklyPct === "number");
+      const entries = Object.values(poolsObj).filter(
+        (p) => p && typeof p.weeklyPct === "number" && !isDeprecatedPoolKey(p.key || p.label)
+      );
       if (!poolKey || poolKey === "any-weekly") {
         const normalized = entries.map(normalizeEntry);
         normalized.sort((a, b) => a.effectivePct - b.effectivePct);
         return normalized[0] || null;
       }
-      let matched = poolsObj[poolKey];
-      if (!matched) {
-        if (poolKey === "gemini-weekly") matched = entries.find((e) => /gemini/i.test(e.key || "") && !/argon/i.test(e.key || ""));
-        else if (poolKey === "3p-weekly") matched = entries.find((e) => /3p|claude|gpt/i.test(e.key || "") || /claude|gpt/i.test(e.label || ""));
-        else if (poolKey === "gemini-argon-wtu-weekly") matched = entries.find((e) => /argon/i.test(e.key || "") || /argon/i.test(e.label || ""));
+      const safeKey = isDeprecatedPoolKey(poolKey) ? "gemini-weekly" : poolKey;
+      let matched = poolsObj[safeKey];
+      if (!matched || isDeprecatedPoolKey(matched?.key || matched?.label)) {
+        if (safeKey === "gemini-weekly") matched = entries.find((e) => /gemini/i.test(e.key || "") && !isDeprecatedPoolKey(e.key || e.label));
+        else if (safeKey === "3p-weekly") matched = entries.find((e) => /3p|claude|gpt/i.test(e.key || "") || /claude|gpt/i.test(e.label || ""));
       }
       if (matched && typeof matched.weeklyPct === "number") {
         return normalizeEntry(matched);
       }
     }
-    if (poolKey && typeof snap[poolKey] === "number") {
+    if (poolKey && !isDeprecatedPoolKey(poolKey) && typeof snap[poolKey] === "number") {
       return {
         key: poolKey,
         pct: snap[poolKey],
@@ -1246,22 +1353,24 @@ export function initSuiteExtensions({
     const poolsObj = snap.pools && typeof snap.pools === "object" ? snap.pools : null;
     if (poolsObj) {
       return Object.values(poolsObj)
-        .filter((p) => p && typeof p.weeklyPct === "number")
+        .filter((p) => p && typeof p.weeklyPct === "number" && !isDeprecatedPoolKey(p.key || p.label))
         .map((p) => {
           const resetMs = p.weeklyResetTime ? Date.parse(p.weeklyResetTime) : NaN;
           const resetRecovered = Number.isFinite(resetMs) && now > resetMs;
+          const effectiveWeeklyPct = resetRecovered ? 100 : p.weeklyPct;
           const hResetMs = p.fiveHourResetTime ? Date.parse(p.fiveHourResetTime) : NaN;
           const fiveHourResetRecovered = Number.isFinite(hResetMs) && now > hResetMs;
-          const fiveHourPct = typeof p.fiveHourPct === "number" ? p.fiveHourPct : null;
+          const rawFiveHourPct = typeof p.fiveHourPct === "number" ? p.fiveHourPct : (effectiveWeeklyPct === 100 ? 100 : null);
+          const effectiveFiveHourPct = rawFiveHourPct !== null ? (fiveHourResetRecovered ? 100 : rawFiveHourPct) : null;
           return {
             key: p.key || "",
             label: p.label || p.key || "",
             weeklyPct: p.weeklyPct,
-            effectiveWeeklyPct: resetRecovered ? 100 : p.weeklyPct,
+            effectiveWeeklyPct,
             resetRecovered,
             weeklyResetTime: p.weeklyResetTime || "",
-            fiveHourPct,
-            effectiveFiveHourPct: fiveHourPct !== null ? (fiveHourResetRecovered ? 100 : fiveHourPct) : null,
+            fiveHourPct: rawFiveHourPct,
+            effectiveFiveHourPct,
             fiveHourResetRecovered,
             fiveHourResetTime: p.fiveHourResetTime || ""
           };
@@ -1269,12 +1378,11 @@ export function initSuiteExtensions({
     }
     const labelMap = {
       "gemini-weekly": "Gemini 核心池",
-      "3p-weekly": "Claude / GPT",
-      "gemini-argon-wtu-weekly": "Gemini 4 Argon"
+      "3p-weekly": "Claude / GPT"
     };
     const out = [];
     for (const [k, v] of Object.entries(snap)) {
-      if (k === "updatedAt" || k === "pools" || typeof v !== "number") continue;
+      if (k === "updatedAt" || k === "pools" || typeof v !== "number" || isDeprecatedPoolKey(k)) continue;
       out.push({
         key: k,
         label: labelMap[k] || k,
@@ -1322,8 +1430,8 @@ export function initSuiteExtensions({
     };
   }
 
-  function pickNextCandidate(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now) {
-    if (!Array.isArray(orderedAccounts) || orderedAccounts.length < 2) return null;
+  function pickNextCandidates(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now) {
+    if (!Array.isArray(orderedAccounts) || orderedAccounts.length < 2) return [];
 
     const activeLower = String(activeEmail || "").toLowerCase();
     const curIdx = orderedAccounts.findIndex((a) => a.email.toLowerCase() === activeLower);
@@ -1331,26 +1439,46 @@ export function initSuiteExtensions({
     const startIdx = curIdx >= 0 ? curIdx + 1 : 0;
     for (let i = 0; i < orderedAccounts.length; i++) {
       const acc = orderedAccounts[(startIdx + i) % orderedAccounts.length];
-      if (acc.email.toLowerCase() !== activeLower) rotated.push(acc);
+      if (acc && acc.email && acc.email.toLowerCase() !== activeLower) rotated.push(acc);
     }
-    if (rotated.length === 0) return null;
+    if (rotated.length === 0) return [];
 
+    const healthy = rotated.filter((cand) => !isCandidateAuthBlocked(cand, now));
+    if (healthy.length === 0) return [];
+
+    const out = [];
+    const seen = new Set();
     // 第 1 轮：严格按顺位优先选择已知余量充足（或未建快照/已到期重置）的候选账号
-    for (const cand of rotated) {
+    for (const cand of healthy) {
       const snap = findAccountSnapshot(snaps, cand.email);
       if (!isSnapshotBelowThreshold(snap, monitoredBucketId || cfg?.poolKey, cfg, now)) {
-        return cand;
+        const k = cand.email.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push(cand);
+        }
       }
     }
 
-    // 第 2 轮（提前重置兜底）：若全部候选的本地快照均不足，按顺位挑快照已超过 30 分钟的离线号实测一次（切入后 updatedAt 刷新，不会死循环）
-    for (const cand of rotated) {
-      const snap = findAccountSnapshot(snaps, cand.email);
-      if (snap && now - (snap.updatedAt || 0) >= 30 * 60 * 1000) {
-        return cand;
+    // 第 2 轮（提前重置兜底）：若全部候选的本地快照均不足，按顺位挑快照已超过 30 分钟的离线号实测一次
+    if (out.length === 0) {
+      for (const cand of healthy) {
+        const snap = findAccountSnapshot(snaps, cand.email);
+        if (snap && now - (snap.updatedAt || 0) >= 30 * 60 * 1000) {
+          const k = cand.email.toLowerCase();
+          if (!seen.has(k)) {
+            seen.add(k);
+            out.push(cand);
+          }
+        }
       }
     }
-    return null;
+    return out;
+  }
+
+  function pickNextCandidate(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now) {
+    const list = pickNextCandidates(orderedAccounts, activeEmail, monitoredBucketId, cfg, snaps, now);
+    return list[0] || null;
   }
 
   function getVaultSnapshot() {
@@ -1368,7 +1496,7 @@ export function initSuiteExtensions({
   }
 
   function extractMonitoredPoolMetrics(quotaPayload, poolKey, now = Date.now()) {
-    const groups = Array.isArray(quotaPayload?.groups) ? quotaPayload.groups : [];
+    const groups = filterDeprecatedQuotaGroups(quotaPayload?.groups);
     const entries = [];
     for (const g of groups) {
       const rawW = typeof g.weeklyPct === "number" ? g.weeklyPct : (typeof g.pct === "number" ? g.pct : null);
@@ -1410,11 +1538,11 @@ export function initSuiteExtensions({
       };
     }
 
-    let matched = entries.find((e) => e.bucketId === poolKey || e.key === poolKey);
+    const safeKey = isDeprecatedPoolKey(poolKey) ? "gemini-weekly" : poolKey;
+    let matched = entries.find((e) => e.bucketId === safeKey || e.key === safeKey);
     if (!matched) {
-      if (poolKey === "gemini-weekly") matched = entries.find((e) => /gemini/i.test(e.bucketId) && !/argon/i.test(e.bucketId)) || entries[0];
-      else if (poolKey === "3p-weekly") matched = entries.find((e) => /3p|claude|gpt/i.test(e.bucketId) || /claude|gpt/i.test(e.label)) || null;
-      else if (poolKey === "gemini-argon-wtu-weekly") matched = entries.find((e) => /argon/i.test(e.bucketId) || /argon/i.test(e.label)) || null;
+      if (safeKey === "gemini-weekly") matched = entries.find((e) => /gemini/i.test(e.bucketId) && !isDeprecatedPoolKey(e.bucketId)) || entries[0];
+      else if (safeKey === "3p-weekly") matched = entries.find((e) => /3p|claude|gpt/i.test(e.bucketId) || /claude|gpt/i.test(e.label)) || null;
     }
     if (!matched) return { weekly: null, fiveHour: null };
     return {
@@ -1488,10 +1616,22 @@ export function initSuiteExtensions({
       const email = String(cand?.email || "").trim();
       if (!email) return;
       const key = email.toLowerCase();
+      if (tokenPrewarmPromises.has(key)) return;
       const lastPrewarm = Number(tokenPrewarmAt.get(key) || 0);
       if (now - lastPrewarm < 180000) return;
       tokenPrewarmAt.set(key, now);
-      Promise.resolve(accountVault.refreshAccountBeforeSwitch(email)).catch(() => {});
+      const p = Promise.resolve(accountVault.refreshAccountBeforeSwitch(email))
+        .then((res) => {
+          if (res && res.invalidGrant) {
+            failedSwitchCandidates.set(key, { at: Date.now(), reason: res.error || "invalid_grant" });
+          }
+          return res;
+        })
+        .catch(() => null)
+        .finally(() => {
+          tokenPrewarmPromises.delete(key);
+        });
+      tokenPrewarmPromises.set(key, p);
     } catch {}
   }
 
@@ -1557,10 +1697,12 @@ export function initSuiteExtensions({
   function notifyManualAccountSwitch(email = "", fromEmail = "") {
     pendingSwitchGuard = null;
     switchBounceWarning = null;
+    autoSwitchWarning = null;
     clearGuardVerifyTimers();
     resetBreachStreak();
     const clean = String(email || "").trim();
     const fromClean = String(fromEmail || "").trim();
+    if (clean) failedSwitchCandidates.delete(clean.toLowerCase());
     if (clean.includes("@")) {
       notifyHistoryAccount(clean);
     }
@@ -1635,19 +1777,41 @@ export function initSuiteExtensions({
       ) {
         pendingSwitchGuard.retries += 1;
         pendingSwitchGuard.lastRetryAt = now;
+        const toEmail = pendingSwitchGuard.toEmail;
+        const doBounceRetry = () => {
+          try {
+            accountVault.switchAccount(toEmail);
+            notifyHistoryAccount(toEmail);
+            if (typeof recordAccountSwitch === "function") {
+              try { recordAccountSwitch(toEmail); } catch {}
+            }
+            const cfg = cfgOverride || loadAutoSwitchConfig();
+            if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
+              setTimeout(() => {
+                Promise.resolve(reloadHostWindow()).catch(() => {});
+              }, 600).unref?.();
+            }
+          } catch {}
+        };
+        if (
+          typeof accountVault.isAccountTokenExpiring === "function" &&
+          typeof accountVault.refreshAccountBeforeSwitch === "function" &&
+          accountVault.isAccountTokenExpiring(toEmail)
+        ) {
+          Promise.resolve(accountVault.refreshAccountBeforeSwitch(toEmail, 5000))
+            .then((ref) => {
+              if (ref && (ref.refreshed || ref.fresh)) doBounceRetry();
+            })
+            .catch(() => {});
+          return {
+            triggered: false,
+            bounceRetryRefreshing: true,
+            fromEmail: liveEmailRaw,
+            toEmail
+          };
+        }
         try {
-          const toEmail = pendingSwitchGuard.toEmail;
-          accountVault.switchAccount(toEmail);
-          notifyHistoryAccount(toEmail);
-          if (typeof recordAccountSwitch === "function") {
-            try { recordAccountSwitch(toEmail); } catch {}
-          }
-          const cfg = cfgOverride || loadAutoSwitchConfig();
-          if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
-            setTimeout(() => {
-              Promise.resolve(reloadHostWindow()).catch(() => {});
-            }, 600).unref?.();
-          }
+          doBounceRetry();
           return {
             triggered: true,
             bounceRecovered: true,
@@ -1671,6 +1835,160 @@ export function initSuiteExtensions({
     return null;
   }
 
+  function commitAutoSwitchTarget({
+    fromEmail,
+    activeEmail,
+    activeLower,
+    curLower,
+    target,
+    orderedAccounts,
+    cfg,
+    weeklyHit,
+    fiveHourHit,
+    metrics,
+    monitored,
+    now = Date.now()
+  }) {
+    // 切换前仅在 Keychain 与 LS 账号一致时保存当前账号凭据，防止错位态覆盖
+    if (typeof accountVault.saveCurrentAccount === "function" && (!activeEmail || activeLower === curLower)) {
+      try { accountVault.saveCurrentAccount(fromEmail); } catch {}
+    }
+    const switched = accountVault.switchAccount(target.email);
+    const toEmail = switched.email || target.email;
+    if (!toEmail || toEmail.toLowerCase() === curLower) {
+      return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
+    }
+    autoSwitchWarning = null;
+    failedSwitchCandidates.delete(toEmail.toLowerCase());
+    notifyHistoryAccount(toEmail);
+    if (typeof recordAccountSwitch === "function") {
+      try { recordAccountSwitch(toEmail); } catch {}
+    }
+    pendingSwitchGuard = {
+      fromEmail,
+      toEmail,
+      at: now,
+      expiresAt: now + 90000,
+      retries: 0,
+      lastRetryAt: now
+    };
+    switchBounceWarning = null;
+    scheduleGuardVerifications();
+    const reasonParts = [];
+    if (weeklyHit && metrics?.weekly) reasonParts.push(`${metrics.weekly.label} 每周剩余 ${metrics.weekly.pct}% ≤ ${cfg.thresholdPct}%`);
+    if (fiveHourHit && metrics?.fiveHour) reasonParts.push(`${metrics.fiveHour.label} 5小时剩余 ${metrics.fiveHour.pct}% ≤ ${cfg.fiveHourThresholdPct}%`);
+    const reason = reasonParts.join(" 且 ");
+    const historyEntry = {
+      at: now,
+      fromEmail,
+      toEmail,
+      reason,
+      weeklyPct: metrics?.weekly?.pct ?? null,
+      fiveHourPct: metrics?.fiveHour?.pct ?? null
+    };
+    const prevHistory = Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [];
+    const rotatedOrder = rotateAccountOrderOnSwitch(orderedAccounts, fromEmail, toEmail);
+    writeJsonSafe(autoSwitchFile, {
+      ...cfg,
+      accountOrder: rotatedOrder,
+      lastSwitchAt: now,
+      lastSwitchFrom: fromEmail,
+      lastSwitchTo: toEmail,
+      lastTriggerReason: reason,
+      switchHistory: [historyEntry, ...prevHistory].slice(0, 10)
+    });
+    resetBreachStreak();
+
+    if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
+      waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
+    }
+
+    return {
+      triggered: true,
+      fromEmail,
+      toEmail,
+      reason,
+      monitored,
+      metrics
+    };
+  }
+
+  function runAsyncRefreshAndAutoSwitch({
+    candidates,
+    fromEmail,
+    activeEmail,
+    activeLower,
+    curLower,
+    orderedAccounts,
+    cfg,
+    weeklyHit,
+    fiveHourHit,
+    metrics,
+    monitored
+  }) {
+    if (autoSwitchRefreshInFlight) return autoSwitchRefreshInFlight;
+    autoSwitchRefreshInFlight = (async () => {
+      try {
+        for (const cand of candidates) {
+          if (!cand || !cand.email || cand.email.toLowerCase() === curLower) continue;
+          let needsSwitch = true;
+          if (typeof accountVault.isAccountTokenExpiring === "function" && accountVault.isAccountTokenExpiring(cand.email)) {
+            let ref = null;
+            const candKey = cand.email.toLowerCase();
+            try {
+              const pendingPrewarm = tokenPrewarmPromises.get(candKey);
+              ref = pendingPrewarm
+                ? await pendingPrewarm
+                : await accountVault.refreshAccountBeforeSwitch(cand.email, 5000);
+            } catch (err) {
+              ref = { refreshed: false, fresh: false, error: err instanceof Error ? err.message : String(err) };
+            }
+            if (!ref || (!ref.refreshed && !ref.fresh)) {
+              failedSwitchCandidates.set(candKey, {
+                at: Date.now(),
+                reason: ref?.error || (ref?.invalidGrant ? "invalid_grant" : "refresh_failed")
+              });
+              needsSwitch = false;
+            }
+          }
+          if (!needsSwitch) continue;
+          const res = commitAutoSwitchTarget({
+            fromEmail,
+            activeEmail,
+            activeLower,
+            curLower,
+            target: cand,
+            orderedAccounts,
+            cfg,
+            weeklyHit,
+            fiveHourHit,
+            metrics,
+            monitored,
+            now: Date.now()
+          });
+          lastAutoSwitchResult = res;
+          if (res?.triggered) return res;
+        }
+        autoSwitchWarning = {
+          at: Date.now(),
+          reason: "all_candidates_auth_invalid",
+          message: "备选账号 OAuth 凭据已失效或刷新失败，已阻止自动切号以免触发谷歌重新登录，请先重新登录刷新备选账号凭据"
+        };
+        const blockedRes = {
+          triggered: false,
+          reason: "all_candidates_auth_invalid",
+          monitored,
+          metrics
+        };
+        lastAutoSwitchResult = blockedRes;
+        return blockedRes;
+      } finally {
+        autoSwitchRefreshInFlight = null;
+      }
+    })();
+    return autoSwitchRefreshInFlight;
+  }
+
   function evaluateAutoSwitch(quotaPayload, opts = {}) {
     const now = Number(opts?.now) || Date.now();
     if (typeof opts?.agentBusy === "boolean") {
@@ -1682,21 +2000,32 @@ export function initSuiteExtensions({
     const cfg = loadAutoSwitchConfig();
     const curEmail = String(quotaPayload?.email || "").trim();
 
-    // 记录当前账号各模型池的完整每周/5h快照与重置时间，方便自动重置判定与切号挑选
+    // 记录当前账号各模型池的完整每周/5h快照与重置时间，方便自动重置判定与切号挑选（已剔除下架池，并保护完整周快照不被降级回退破坏）
     if (curEmail && Array.isArray(quotaPayload?.groups)) {
       const snap = { ...(cfg.accountQuotaSnapshots || {}) };
+      const prevSnap = findAccountSnapshot(snap, curEmail);
+      const prevPools = prevSnap?.pools && typeof prevSnap.pools === "object" ? prevSnap.pools : {};
       const emailSnap = { updatedAt: now, pools: {} };
-      for (const g of quotaPayload.groups) {
+      for (const g of filterDeprecatedQuotaGroups(quotaPayload.groups)) {
         const k = g.weeklyBucketId || g.key;
-        if (!k) continue;
-        if (typeof g.weeklyPct === "number") emailSnap[k] = g.weeklyPct;
+        if (!k || isDeprecatedPoolKey(k)) continue;
+        const prevP = prevPools[k] && typeof prevPools[k] === "object" ? prevPools[k] : null;
+        const isFallback = g.source === "fallback";
+        const prevWValid = prevP && typeof prevP.weeklyPct === "number" && Boolean(prevP.weeklyResetTime) && (!Number.isFinite(Date.parse(prevP.weeklyResetTime)) || Date.parse(prevP.weeklyResetTime) > now);
+        const rawWPct = typeof g.weeklyPct === "number" ? g.weeklyPct : (typeof g.pct === "number" ? g.pct : null);
+        const weeklyPct = (isFallback && prevWValid) ? prevP.weeklyPct : rawWPct;
+        const weeklyResetTime = (isFallback && prevWValid) ? prevP.weeklyResetTime : (g.weeklyResetTime || (isFallback ? "" : g.resetTime) || prevP?.weeklyResetTime || "");
+        const rawHPct = typeof g.fiveHourPct === "number" ? g.fiveHourPct : (isFallback && typeof g.pct === "number" ? g.pct : null);
+        const fiveHourPct = rawHPct !== null ? rawHPct : (weeklyPct === 100 ? 100 : (typeof prevP?.fiveHourPct === "number" ? prevP.fiveHourPct : null));
+        const fiveHourResetTime = g.fiveHourResetTime || (isFallback ? (g.resetTime || prevP?.fiveHourResetTime || "") : (prevP?.fiveHourResetTime || ""));
+        if (typeof weeklyPct === "number") emailSnap[k] = weeklyPct;
         emailSnap.pools[k] = {
           key: k,
           label: g.label || k,
-          weeklyPct: typeof g.weeklyPct === "number" ? g.weeklyPct : (typeof g.pct === "number" ? g.pct : null),
-          weeklyResetTime: g.weeklyResetTime || g.resetTime || "",
-          fiveHourPct: typeof g.fiveHourPct === "number" ? g.fiveHourPct : null,
-          fiveHourResetTime: g.fiveHourResetTime || ""
+          weeklyPct,
+          weeklyResetTime,
+          fiveHourPct,
+          fiveHourResetTime
         };
       }
       snap[curEmail] = emailSnap;
@@ -1791,7 +2120,7 @@ export function initSuiteExtensions({
       return { triggered: false, reason: "cooldown", monitored, metrics };
     }
 
-    // 闸门 7：严格顺位候选校验（必须存在不同账号且未双限额同时不足）
+    // 闸门 7：严格顺位候选校验（必须存在不同账号、凭据健康且未双限额同时不足）
     const fromEmail = curEmail;
     const activeLower = activeEmail ? activeEmail.toLowerCase() : "";
     const isDesynced = Boolean(activeEmail && activeLower !== curLower);
@@ -1805,114 +2134,105 @@ export function initSuiteExtensions({
       return { triggered: false, reason: "no_candidate_accounts", monitored, metrics };
     }
 
-    let target = null;
+    const candidates = [];
     if (isDesynced) {
       const activeAcc = orderedAccounts.find((a) => a && a.email && a.email.toLowerCase() === activeLower);
-      if (activeAcc) {
+      if (activeAcc && !isCandidateAuthBlocked(activeAcc, now)) {
         const activeSnap = findAccountSnapshot(cfg.accountQuotaSnapshots || {}, activeAcc.email);
         if (!isSnapshotBelowThreshold(activeSnap, monitoredBucket, cfg, now)) {
-          target = activeAcc;
+          candidates.push(activeAcc);
         }
       }
     }
+    const ranked = pickNextCandidates(
+      orderedAccounts,
+      fromEmail,
+      monitoredBucket,
+      cfg,
+      cfg.accountQuotaSnapshots || {},
+      now
+    );
+    for (const c of ranked) {
+      if (!c || !c.email) continue;
+      if (c.email.toLowerCase() === activeLower && isDesynced) {
+        const activeSnap = findAccountSnapshot(cfg.accountQuotaSnapshots || {}, c.email);
+        if (isSnapshotBelowThreshold(activeSnap, monitoredBucket, cfg, now)) continue;
+      }
+      if (!candidates.some((x) => x.email.toLowerCase() === c.email.toLowerCase())) {
+        candidates.push(c);
+      }
+    }
+
+    const filteredCandidates = candidates.filter((c) => {
+      if (!c || !c.email || c.email.toLowerCase() === curLower) return false;
+      if (
+        switchedToNewAndExhausted &&
+        !bouncedBackToOld &&
+        cfg.lastSwitchAt &&
+        sinceLastSwitch < cooldownMs &&
+        cfg.lastSwitchFrom &&
+        c.email.toLowerCase() === cfg.lastSwitchFrom.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const target = filteredCandidates[0] || null;
     if (!target) {
-      target = pickNextCandidate(
-        orderedAccounts,
-        fromEmail,
-        monitoredBucket,
-        cfg,
-        cfg.accountQuotaSnapshots || {},
-        now
-      );
-      if (target && target.email && target.email.toLowerCase() === activeLower && isDesynced) {
-        const activeSnap = findAccountSnapshot(cfg.accountQuotaSnapshots || {}, target.email);
-        if (isSnapshotBelowThreshold(activeSnap, monitoredBucket, cfg, now)) {
-          target = null;
-        }
+      if (candidates.length > 0) {
+        return { triggered: false, reason: "cooldown", monitored, metrics };
       }
-    }
-    if (!target || !target.email || target.email.toLowerCase() === curLower) {
       return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
-    }
-    if (
-      switchedToNewAndExhausted &&
-      !bouncedBackToOld &&
-      cfg.lastSwitchAt &&
-      sinceLastSwitch < cooldownMs &&
-      cfg.lastSwitchFrom &&
-      target.email.toLowerCase() === cfg.lastSwitchFrom.toLowerCase()
-    ) {
-      return { triggered: false, reason: "cooldown", monitored, metrics };
     }
 
     try {
-      // 切换前仅在 Keychain 与 LS 账号一致时保存当前账号凭据，防止错位态覆盖
-      if (typeof accountVault.saveCurrentAccount === "function" && (!activeEmail || activeLower === curLower)) {
-        try { accountVault.saveCurrentAccount(fromEmail); } catch {}
-      }
-      const switched = accountVault.switchAccount(target.email);
-      const toEmail = switched.email || target.email;
-      if (!toEmail || toEmail.toLowerCase() === curLower) {
-        return { triggered: false, reason: "all_candidates_below_threshold", monitored, metrics };
-      }
-      notifyHistoryAccount(toEmail);
-      if (typeof recordAccountSwitch === "function") {
-        try { recordAccountSwitch(toEmail); } catch {}
-      }
-      pendingSwitchGuard = {
-        fromEmail,
-        toEmail,
-        at: now,
-        expiresAt: now + 90000,
-        retries: 0,
-        lastRetryAt: now
-      };
-      switchBounceWarning = null;
-      scheduleGuardVerifications();
-      const reasonParts = [];
-      if (weeklyHit) reasonParts.push(`${metrics.weekly.label} 每周剩余 ${metrics.weekly.pct}% ≤ ${cfg.thresholdPct}%`);
-      if (fiveHourHit) reasonParts.push(`${metrics.fiveHour.label} 5小时剩余 ${metrics.fiveHour.pct}% ≤ ${cfg.fiveHourThresholdPct}%`);
-      const reason = reasonParts.join(" 且 ");
-      const historyEntry = {
-        at: now,
-        fromEmail,
-        toEmail,
-        reason,
-        weeklyPct: metrics.weekly?.pct ?? null,
-        fiveHourPct: metrics.fiveHour?.pct ?? null
-      };
-      const prevHistory = Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [];
-      const rotatedOrder = rotateAccountOrderOnSwitch(orderedAccounts, fromEmail, toEmail);
-      writeJsonSafe(autoSwitchFile, {
-        ...cfg,
-        accountOrder: rotatedOrder,
-        lastSwitchAt: now,
-        lastSwitchFrom: fromEmail,
-        lastSwitchTo: toEmail,
-        lastTriggerReason: reason,
-        switchHistory: [historyEntry, ...prevHistory].slice(0, 10)
-      });
-      resetBreachStreak();
-
-      if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
-        waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
+      // 目标账号缓存 Token 已过期或即将过期时，必须先完成异步 OAuth 刷新并校验有效后再写入 Keychain，严禁写入过期 Token 触发客户端谷歌登录！
+      if (
+        typeof accountVault.isAccountTokenExpiring === "function" &&
+        typeof accountVault.refreshAccountBeforeSwitch === "function" &&
+        accountVault.isAccountTokenExpiring(target.email)
+      ) {
+        if (autoSwitchRefreshInFlight) {
+          return { triggered: false, reason: "refreshing_candidate_token", pendingRefresh: true, targetEmail: target.email, monitored, metrics };
+        }
+        runAsyncRefreshAndAutoSwitch({
+          candidates: filteredCandidates,
+          fromEmail,
+          activeEmail,
+          activeLower,
+          curLower,
+          orderedAccounts,
+          cfg,
+          weeklyHit,
+          fiveHourHit,
+          metrics,
+          monitored
+        });
+        return { triggered: false, reason: "refreshing_candidate_token", pendingRefresh: true, targetEmail: target.email, monitored, metrics };
       }
 
-      return {
-        triggered: true,
+      return commitAutoSwitchTarget({
         fromEmail,
-        toEmail,
-        reason,
+        activeEmail,
+        activeLower,
+        curLower,
+        target,
+        orderedAccounts,
+        cfg,
+        weeklyHit,
+        fiveHourHit,
+        metrics,
         monitored,
-        metrics
-      };
+        now
+      });
     } catch (err) {
       return { triggered: false, error: err instanceof Error ? err.message : String(err), monitored, metrics };
     }
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.16", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.17", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -2161,52 +2481,72 @@ export function initSuiteExtensions({
     const summaryGroups = summary?.response?.groups || [];
     let groups = [];
     if (Array.isArray(summaryGroups) && summaryGroups.length > 0) {
-      groups = summaryGroups.map((g) => {
-        const buckets = Array.isArray(g.buckets) ? g.buckets : [];
-        const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
-        const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
-        const weeklyPct = extractLsBucketPct(weekly);
-        const fiveHourPct = extractLsBucketPct(fiveH);
-        let cnLabel = g.displayName || "模型池";
-        if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
-        else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
-        return {
-          key: (weekly && weekly.bucketId) || (fiveH && fiveH.bucketId) || cnLabel,
-          label: cnLabel,
-          description: g.description || "",
-          weeklyBucketId: (weekly && weekly.bucketId) || "",
-          weeklyPct,
-          weeklyResetTime: (weekly && weekly.resetTime) || "",
-          fiveHourPct,
-          fiveHourResetTime: (fiveH && fiveH.resetTime) || "",
-          pct: weeklyPct !== null ? weeklyPct : fiveHourPct,
-          resetTime: (weekly && weekly.resetTime) || (fiveH && fiveH.resetTime) || ""
-        };
-      });
+      groups = summaryGroups
+        .filter((g) => {
+          const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+          if (isDeprecatedPoolKey(g?.displayName || g?.groupId)) return false;
+          return !buckets.some((bk) => isDeprecatedPoolKey(bk?.bucketId));
+        })
+        .map((g) => {
+          const buckets = Array.isArray(g.buckets) ? g.buckets : [];
+          const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
+          const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
+          const weeklyPct = extractLsBucketPct(weekly);
+          const fiveHourPct = extractLsBucketPct(fiveH);
+          let cnLabel = g.displayName || "模型池";
+          if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
+          else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
+          return {
+            key: (weekly && weekly.bucketId) || (fiveH && fiveH.bucketId) || cnLabel,
+            label: cnLabel,
+            description: g.description || "",
+            weeklyBucketId: (weekly && weekly.bucketId) || "",
+            weeklyPct,
+            weeklyResetTime: (weekly && weekly.resetTime) || "",
+            fiveHourPct,
+            fiveHourResetTime: (fiveH && fiveH.resetTime) || "",
+            pct: weeklyPct !== null ? weeklyPct : fiveHourPct,
+            resetTime: (weekly && weekly.resetTime) || (fiveH && fiveH.resetTime) || ""
+          };
+        });
     } else {
       const configs = us?.cascadeModelConfigData?.clientModelConfigs || [];
       const bucketMap = new Map();
       for (const c of configs) {
         const label = String(c.label || "");
+        if (isDeprecatedPoolKey(label)) continue;
         const rem = c.quotaInfo && typeof c.quotaInfo.remainingFraction === "number" ? c.quotaInfo.remainingFraction : null;
         const resetTime = (c.quotaInfo && c.quotaInfo.resetTime) || "";
         if (rem === null) continue;
         let groupKey = "gemini-weekly";
         let groupLabel = "Gemini 核心池";
-        if (/Argon/i.test(label)) {
-          groupKey = "gemini-argon-wtu-weekly";
-          groupLabel = "Gemini 4 Argon";
-        } else if (/Claude|GPT/i.test(label)) {
+        if (/Claude|GPT/i.test(label)) {
           groupKey = "3p-weekly";
           groupLabel = "Claude / GPT";
         }
         const pct = Math.round(rem * 100);
         const prev = bucketMap.get(groupKey);
         if (!prev) {
-          bucketMap.set(groupKey, { key: groupKey, weeklyBucketId: groupKey, label: groupLabel, weeklyPct: pct, pct, resetTime, weeklyResetTime: resetTime });
+          bucketMap.set(groupKey, {
+            key: groupKey,
+            weeklyBucketId: groupKey,
+            label: groupLabel,
+            weeklyPct: pct,
+            weeklyResetTime: "",
+            fiveHourPct: pct,
+            fiveHourResetTime: resetTime,
+            pct,
+            resetTime,
+            source: "fallback"
+          });
         } else if (pct < prev.pct) {
           prev.pct = pct;
           prev.weeklyPct = pct;
+          prev.fiveHourPct = pct;
+          if (resetTime) {
+            prev.resetTime = resetTime;
+            prev.fiveHourResetTime = resetTime;
+          }
         }
       }
       groups = Array.from(bucketMap.values());
@@ -2214,7 +2554,7 @@ export function initSuiteExtensions({
     return {
       email: us?.email || "",
       planName: us?.planStatus?.planInfo?.planName || us?.userTier?.name || "",
-      groups
+      groups: filterDeprecatedQuotaGroups(groups)
     };
   }
 
@@ -2273,13 +2613,27 @@ export function initSuiteExtensions({
   function updateQuotaCache(payload, opts = {}) {
     if (!payload || typeof payload !== "object") return { ok: false, error: "Invalid quota payload" };
     const now = Number(opts?.now) || Date.now();
+    const cleanedPayload = {
+      ...payload,
+      groups: filterDeprecatedQuotaGroups(payload.groups)
+    };
     let bounceRecovery = null;
-    if (payload.email) {
-      notifyHistoryAccount(payload.email);
-      bounceRecovery = verifyPostSwitchState(payload.email, now);
+    if (cleanedPayload.email) {
+      notifyHistoryAccount(cleanedPayload.email);
+      failedSwitchCandidates.delete(String(cleanedPayload.email).trim().toLowerCase());
+      if (cleanedPayload.planName && accountVault && typeof accountVault.syncProfile === "function") {
+        try {
+          accountVault.syncProfile({
+            email: cleanedPayload.email,
+            planName: cleanedPayload.planName,
+            isPro: !/\bfree\b/i.test(String(cleanedPayload.planName))
+          });
+        } catch {}
+      }
+      bounceRecovery = verifyPostSwitchState(cleanedPayload.email, now);
     }
     cachedQuota = {
-      ...payload,
+      ...cleanedPayload,
       updatedAt: now
     };
     try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
@@ -2288,7 +2642,7 @@ export function initSuiteExtensions({
       now,
       agentBusy: typeof opts?.agentBusy === "boolean"
         ? opts.agentBusy
-        : (typeof payload.agentBusy === "boolean" ? payload.agentBusy : undefined)
+        : (typeof cleanedPayload.agentBusy === "boolean" ? cleanedPayload.agentBusy : undefined)
     });
     return { ok: true, updatedAt: cachedQuota.updatedAt, autoSwitch: lastAutoSwitchResult };
   }
@@ -2349,6 +2703,21 @@ export function initSuiteExtensions({
       cfg.accountOrder,
       makeOrderOpts(activeEmail, cfg, monitoredBucket || cfg.poolKey, now)
     );
+    const orderedEmails = ordered.map((a) => a.email);
+    if (
+      activeEmail &&
+      orderedEmails.length >= 2 &&
+      orderedEmails[0].toLowerCase() === activeEmail.toLowerCase() &&
+      Array.isArray(cfg.accountOrder) &&
+      cfg.accountOrder.length > 0 &&
+      String(cfg.accountOrder[0] || "").toLowerCase() !== orderedEmails[0].toLowerCase() &&
+      fs.existsSync(autoSwitchFile)
+    ) {
+      try {
+        writeJsonSafe(autoSwitchFile, { ...cfg, accountOrder: orderedEmails });
+        cfg.accountOrder = orderedEmails;
+      } catch {}
+    }
     const nextCand = pickNextCandidate(
       ordered,
       activeEmail,
@@ -2370,6 +2739,8 @@ export function initSuiteExtensions({
       now - breachStreak.lastAt <= 180000
     );
     const deferredBusy = Boolean(lastAutoSwitchResult?.reason === "deferred_agent_busy");
+    const hasOnlineInList = Boolean(activeEmail && ordered.some((a) => a && a.email && a.email.toLowerCase() === activeEmail.toLowerCase()));
+    const backupCount = Math.max(0, ordered.length - (hasOnlineInList ? 1 : 0));
     return {
       ok: true,
       config: {
@@ -2382,20 +2753,29 @@ export function initSuiteExtensions({
       monitoredFiveHourLabel: metrics.fiveHour ? metrics.fiveHour.label : "",
       cooldownRemainingSec,
       pendingConfirm,
+      pendingRefresh: Boolean(autoSwitchRefreshInFlight),
       deferredBusy,
       switchBounceWarning,
+      autoSwitchWarning,
       switchHistory: Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [],
       lastEvaluation: lastAutoSwitchResult,
       vaultCount: ordered.length,
+      backupCount,
       currentEmail: activeEmail,
       nextTargetEmail,
       accounts: ordered.map((a, idx) => {
         const acctSnap = findAccountSnapshot(cfg.accountQuotaSnapshots, a.email);
+        const rec = failedSwitchCandidates.get(a.email.toLowerCase());
+        const recActive = Boolean(rec && now - rec.at < FAILED_CANDIDATE_TTL_MS);
         return {
           orderIndex: idx + 1,
           email: a.email,
           isCurrent: Boolean(activeEmail && a.email.toLowerCase() === activeEmail.toLowerCase()),
           isNext: Boolean(nextTargetEmail && a.email.toLowerCase() === nextTargetEmail.toLowerCase()),
+          isPro: Boolean(a.isPro),
+          planName: a.planName || "",
+          authInvalid: Boolean(a.authInvalid || recActive),
+          authError: a.authError || (recActive ? rec.reason : ""),
           lastWeekly: acctSnap,
           snapshotUpdatedAt: acctSnap?.updatedAt || 0,
           manualResetAt: acctSnap?.manualResetAt || 0,
@@ -2405,24 +2785,92 @@ export function initSuiteExtensions({
     };
   }
 
-  function findDarwinAntigravityProcess(appPath) {
+  function resolveDevToolsActivePortFile() {
+    const home = os.homedir();
+    if (process.platform === "darwin") {
+      return path.join(home, "Library", "Application Support", "Antigravity", "DevToolsActivePort");
+    }
+    if (process.platform === "win32") {
+      const appData = process.env.APPDATA || path.join(home, "AppData", "Roaming");
+      return path.join(appData, "Antigravity", "DevToolsActivePort");
+    }
+    const cfgHome = process.env.XDG_CONFIG_HOME || path.join(home, ".config");
+    return path.join(cfgHome, "Antigravity", "DevToolsActivePort");
+  }
+
+  async function isLocalCdpLive() {
+    if (typeof isCdpConnected === "function") {
+      try {
+        if (isCdpConnected()) return true;
+      } catch {}
+    }
     try {
-      const appBin = path.join(appPath, "Contents", "MacOS", "Antigravity");
+      const portFile = resolveDevToolsActivePortFile();
+      if (!fs.existsSync(portFile)) return false;
+      const firstLine = fs.readFileSync(portFile, "utf8").split(/\r?\n/)[0]?.trim();
+      const port = parseInt(firstLine || "", 10);
+      if (!Number.isFinite(port) || port <= 0) return false;
+      const ctrl = new AbortController();
+      const tm = setTimeout(() => { try { ctrl.abort(); } catch {} }, 800);
+      tm.unref?.();
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: ctrl.signal });
+        return Boolean(resp && resp.ok);
+      } finally {
+        clearTimeout(tm);
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  function findDarwinAntigravityProcess(preferredAppPath = "") {
+    try {
+      const preferredBin = preferredAppPath ? path.join(preferredAppPath, "Contents", "MacOS", "Antigravity") : "";
       const out = execFileSync("/bin/ps", ["-axo", "pid=,command="], {
         cwd: getSafeExecCwd(),
         encoding: "utf8",
         timeout: 2000,
         stdio: ["ignore", "pipe", "ignore"]
       });
+      let fallbackProc = null;
       for (const rawLine of out.split(/\r?\n/)) {
         const line = rawLine.trim();
         if (!line) continue;
         const m = line.match(/^(\d+)\s+(.+)$/);
         if (!m) continue;
+        const pid = m[1];
         const cmd = m[2];
-        if (cmd === appBin || cmd.startsWith(appBin + " ")) {
-          return { pid: m[1], cmdLine: cmd };
+        if (preferredBin && (cmd === preferredBin || cmd.startsWith(preferredBin + " "))) {
+          return { pid, cmdLine: cmd, appPath: preferredAppPath };
         }
+        const matchAny = cmd.match(/^(\/.+?\.app)\/Contents\/MacOS\/Antigravity(?:\s|$)/);
+        if (matchAny && !cmd.includes("Helper")) {
+          fallbackProc = { pid, cmdLine: cmd, appPath: matchAny[1] };
+        }
+      }
+      return fallbackProc;
+    } catch {}
+    return null;
+  }
+
+  function findWindowsAntigravityProcess() {
+    try {
+      const psScript = "$p = Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch '--type=' } | Select-Object -First 1; if ($p) { @{ pid = $p.ProcessId; exePath = $p.ExecutablePath; cmdLine = $p.CommandLine } | ConvertTo-Json -Compress }";
+      const encoded = Buffer.from(psScript, "utf16le").toString("base64");
+      const out = execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+        { cwd: getSafeExecCwd(), encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
+      ).trim();
+      if (!out) return null;
+      const parsed = JSON.parse(out);
+      if (parsed && parsed.pid) {
+        return {
+          pid: String(parsed.pid),
+          exePath: String(parsed.exePath || ""),
+          cmdLine: String(parsed.cmdLine || "")
+        };
       }
     } catch {}
     return null;
@@ -2430,15 +2878,16 @@ export function initSuiteExtensions({
 
   function relaunchAntigravityWithCdp() {
     if (process.platform === "darwin") {
-      const appPath = fs.existsSync("/Applications/Antigravity.app")
+      const defaultAppPath = fs.existsSync("/Applications/Antigravity.app")
         ? "/Applications/Antigravity.app"
         : path.join(os.homedir(), "Applications", "Antigravity.app");
+      const proc = findDarwinAntigravityProcess(defaultAppPath);
+      const appPath = proc?.appPath && fs.existsSync(proc.appPath) ? proc.appPath : defaultAppPath;
       const launcherApp = fs.existsSync("/Applications/Antigravity Gravity.app")
         ? "/Applications/Antigravity Gravity.app"
         : fs.existsSync("/Applications/Antigravity Nebula.app")
           ? "/Applications/Antigravity Nebula.app"
           : "/Applications/Antigravity Aura.app";
-      const proc = findDarwinAntigravityProcess(appPath);
       const oldPid = proc?.pid || "";
 
       // 优先通过 launchd (open -g -a "Antigravity Gravity.app") 拉起重启流程：
@@ -2459,7 +2908,11 @@ while [ "$i" -lt 40 ]; do
   sleep 0.2
   i=$((i + 1))
 done
-sleep 1
+if [ -n "${oldPid}" ] && kill -0 "${oldPid}" 2>/dev/null; then
+  kill -TERM "${oldPid}" 2>/dev/null || true
+  sleep 1
+fi
+sleep 0.8
 /usr/bin/open -a "${appPath}" --args --remote-debugging-port=0
 `;
       const child = spawn("/usr/bin/nohup", ["/bin/sh", "-c", sh], { cwd: getSafeExecCwd(), detached: true, stdio: "ignore" });
@@ -2467,37 +2920,60 @@ sleep 1
       return { ok: true, platform: "darwin", appPath, oldPid };
     }
     if (process.platform === "win32") {
-      const ps = `Start-Sleep -Milliseconds 600; $p=(Get-Process -Name Antigravity -ErrorAction SilentlyContinue | Select-Object -First 1).Path; Stop-Process -Name Antigravity -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 1200; if ($p) { Start-Process -FilePath $p -ArgumentList '--remote-debugging-port=0' }`;
-      const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-Command", ps], {
+      const escPs = (v) => String(v || "").replace(/'/g, "''");
+      const winProc = findWindowsAntigravityProcess();
+      const psLines = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        "Start-Sleep -Milliseconds 600",
+        "$p = (Get-Process -Name Antigravity -ErrorAction SilentlyContinue | Select-Object -First 1).Path",
+        `if (-not $p) { $p = '${escPs(winProc?.exePath || "")}' }`,
+        "Stop-Process -Name Antigravity -ErrorAction SilentlyContinue",
+        "Wait-Process -Name Antigravity -Timeout 10 -ErrorAction SilentlyContinue",
+        "Start-Sleep -Milliseconds 800",
+        "if ($p -and (Test-Path -LiteralPath $p)) { Start-Process -FilePath $p -ArgumentList '--remote-debugging-port=0' }"
+      ].join("\n");
+      const encoded = Buffer.from(psLines, "utf16le").toString("base64");
+      const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], {
         cwd: getSafeExecCwd(),
         detached: true,
         stdio: "ignore",
         windowsHide: true
       });
       child.unref();
-      return { ok: true, platform: "win32" };
+      return { ok: true, platform: "win32", oldPid: winProc?.pid || "" };
     }
     return { ok: false, error: `Unsupported platform: ${process.platform}` };
   }
 
   const autoCdpFile = path.join(dataDir, "suite-auto-cdp-relaunch.json");
 
-  function autoEnsureCdpModeOnStartup() {
-    if (process.platform !== "darwin") return;
+  async function autoEnsureCdpModeOnStartup() {
+    if (process.platform !== "darwin" && process.platform !== "win32") return;
     try {
       const auraCfg = readJsonSafe(path.join(dataDir, "config.json"), { enabled: true });
       if (auraCfg && (auraCfg.enabled === false || auraCfg.autoRelaunchCdp === false)) {
         return;
       }
-      const appPath = fs.existsSync("/Applications/Antigravity.app")
-        ? "/Applications/Antigravity.app"
-        : path.join(os.homedir(), "Applications", "Antigravity.app");
-      if (!fs.existsSync(appPath)) return;
+      if (await isLocalCdpLive()) {
+        return;
+      }
 
-      const proc = findDarwinAntigravityProcess(appPath);
-      const curPid = proc?.pid || "";
-      const cmdLine = proc?.cmdLine || "";
-      if (!curPid || !cmdLine || cmdLine.includes("--remote-debugging-port")) {
+      let curPid = "";
+      let cmdLine = "";
+      if (process.platform === "darwin") {
+        const defaultAppPath = fs.existsSync("/Applications/Antigravity.app")
+          ? "/Applications/Antigravity.app"
+          : path.join(os.homedir(), "Applications", "Antigravity.app");
+        const proc = findDarwinAntigravityProcess(defaultAppPath);
+        curPid = proc?.pid || "";
+        cmdLine = proc?.cmdLine || "";
+      } else if (process.platform === "win32") {
+        const proc = findWindowsAntigravityProcess();
+        curPid = proc?.pid || "";
+        cmdLine = proc?.cmdLine || "";
+      }
+
+      if (!curPid || (cmdLine && cmdLine.includes("--remote-debugging-port"))) {
         return;
       }
 
@@ -2510,18 +2986,22 @@ sleep 1
       writeJsonSafe(autoCdpFile, {
         lastPid: String(curPid),
         lastRelaunchAt: now,
+        platform: process.platform,
         reason: "missing_remote_debugging_port_after_update_or_launch"
       });
-      console.log(`[Gravity Hub] Detected Antigravity (pid=${curPid}) running without --remote-debugging-port; auto-relaunching into Gravity Theme mode...`);
+      console.log(`[Gravity Hub] Detected Antigravity (${process.platform} pid=${curPid}) running without --remote-debugging-port; auto-relaunching into Gravity Theme mode...`);
       relaunchAntigravityWithCdp();
     } catch (err) {
       console.warn("[Gravity Hub] autoEnsureCdpModeOnStartup failed:", err?.message || err);
     }
   }
 
-  setTimeout(() => {
-    autoEnsureCdpModeOnStartup();
-  }, 1500);
+  if (!isBridgeTestEnv) {
+    const cdpEnsureTimer = setTimeout(() => {
+      autoEnsureCdpModeOnStartup().catch(() => {});
+    }, 2200);
+    cdpEnsureTimer.unref?.();
+  }
 
   function findAntigravityAsarAndExe() {
     const home = os.homedir();
@@ -2962,9 +3442,6 @@ ${relaunchLine}
   }
 
   // 启动带持久化密钥与固定优先端口段的本地 CORS 桥接服务，确保 Sidecar 重启后宿主窗口无需重开即可继续通信
-  const isBridgeTestEnv = Boolean(
-    process.env.NODE_TEST_CONTEXT || path.resolve(dataDir).startsWith(path.resolve(os.tmpdir()))
-  );
   const bridgeSecretFile = isBridgeTestEnv
     ? path.join(dataDir, "suite-bridge-secret.json")
     : path.join(appDataDir, "plugin_data", "gravity-hub", "suite-bridge-secret.json");
@@ -3329,6 +3806,7 @@ ${relaunchLine}
 
   return {
     getBridgeInfo: () => (bridgeOrigin ? { origin: bridgeOrigin, token: bridgeToken } : null),
+    getQuotaCache: () => cachedQuota,
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
     waitForLsAccountAdoptionAndReload,

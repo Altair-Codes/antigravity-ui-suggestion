@@ -1,11 +1,12 @@
 {
-  "version": "2.2.16",
-  "publishedAt": "2026-12-03T12:55:00+08:00",
+  "version": "2.2.17",
+  "publishedAt": "2026-12-04T15:15:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复 Sidecar 扩展面板重启/热更新后卡死转圈：新增卡顿检测、自动关建自愈与启动恢复看门狗",
-    "修复自动切号在 Keychain 与语言服务错位时出现 A→A 自切与顺位污染，热更新改为保留用户 config.json",
-    "全盘安全加固：OAuth 刷新改走 stdin 防命令行泄露、补齐远程更新弹窗 XSS 转义、封堵引力目录路径越界与 Windows cmd 命令注入，并排除套件按钮免被跨语种误译为「刷新」"
+    "账号 Token 用量分布新增默认合并展示模式，支持一键切换「分账号额度消耗」展开/收起各账号明细与热力图",
+    "自动切号全面加固：切号前强制异步刷新并校验 OAuth 凭据（精准识别 invalid_grant 并自动跳过失效账号），严禁写入过期凭据触发谷歌重新登录",
+    "修复当前在线账号外部重登录后未置顶 #1、账号数文案误标、侧边栏「G 用户账号」丢失头像/Pro/认证标签、回退快照 5h 口径不统一以及已下架 Argon 额度池残留",
+    "跨平台自愈与全量汉化：启动自动检测并切入 CDP（macOS & Windows）、补齐 Windows 任务栏快捷方式修补，补齐新版设置项、placeholder 与侧边栏筛选/分组/排序菜单汉化"
   ]
 }

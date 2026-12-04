@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.16 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.17 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
@@ -103,7 +103,7 @@ if (Test-Path $VerFile) {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已跳过首次安装耗时的快捷方式/CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.16) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.17) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
   exit 0
 }
 
@@ -118,21 +118,26 @@ try {
   $ErrorActionPreference = $prevEap
 }
 
-# 5. 同时为桌面与开始菜单的 Antigravity 快捷方式加上 --remote-debugging-port=0
+# 5. 同时为桌面、开始菜单、任务栏固定图标与公共目录的 Antigravity 快捷方式加上 --remote-debugging-port=0
 try {
   $WshShell = New-Object -ComObject WScript.Shell
   $lnkRoots = @(
     [Environment]::GetFolderPath("Desktop"),
-    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs")
+    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"),
+    (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+    [Environment]::GetFolderPath("CommonDesktopDirectory"),
+    (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
   )
   foreach ($root in $lnkRoots) {
-    if (Test-Path $root) {
+    if ($root -and (Test-Path $root)) {
       Get-ChildItem -Path $root -Filter "*Antigravity*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-        $sc = $WshShell.CreateShortcut($_.FullName)
-        if ($sc.Arguments -notmatch "remote-debugging-port") {
-          $sc.Arguments = (($sc.Arguments + " --remote-debugging-port=0").Trim())
-          $sc.Save()
-        }
+        try {
+          $sc = $WshShell.CreateShortcut($_.FullName)
+          if ($sc.Arguments -notmatch "remote-debugging-port") {
+            $sc.Arguments = (($sc.Arguments + " --remote-debugging-port=0").Trim())
+            $sc.Save()
+          }
+        } catch {}
       }
     }
   }
@@ -212,4 +217,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.16) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.17) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
