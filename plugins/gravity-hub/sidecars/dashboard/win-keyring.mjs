@@ -1,10 +1,11 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 
 const READ_CACHE_TTL_MS = 4000;
-const WINCRED_SCRIPT_TIMEOUT_MS = 8000;
+const WINCRED_SCRIPT_TIMEOUT_MS = 12000;
 const DEFAULT_PERSIST_LOCAL_MACHINE = 2;
 
 const WIN_CRED_PS_SCRIPT = `
@@ -97,6 +98,22 @@ public static class AgWinCred {
     };
   }
 
+  private static bool IsLikelyAntigravityTarget(string targetName, bool strictWildcard) {
+    string t = (targetName ?? "").Trim();
+    if (string.IsNullOrEmpty(t)) return false;
+    bool hasAntigravity = t.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) >= 0;
+    bool hasGemini = t.IndexOf("gemini", StringComparison.OrdinalIgnoreCase) >= 0;
+    bool hasOtherApp =
+      t.IndexOf("mcp", StringComparison.OrdinalIgnoreCase) >= 0 ||
+      t.IndexOf("plugin", StringComparison.OrdinalIgnoreCase) >= 0 ||
+      t.IndexOf("gemini-cli", StringComparison.OrdinalIgnoreCase) >= 0;
+    if (!hasAntigravity && hasOtherApp) return false;
+    if (strictWildcard) {
+      return (hasAntigravity || hasGemini) && !hasOtherApp;
+    }
+    return true;
+  }
+
   public static ReadResult TryReadTargets(string[] targets, string[] enumFilters) {
     if (targets != null) {
       foreach (string t in targets) {
@@ -116,7 +133,8 @@ public static class AgWinCred {
       foreach (string filter in enumFilters) {
         uint count = 0;
         IntPtr arrayPtr = IntPtr.Zero;
-        string nativeFilter = string.IsNullOrEmpty(filter) ? null : filter;
+        bool strictWildcard = string.IsNullOrEmpty(filter);
+        string nativeFilter = strictWildcard ? null : filter;
         if (CredEnumerateW(nativeFilter, 0, out count, out arrayPtr)) {
           try {
             for (int i = 0; i < (int)count; i++) {
@@ -124,6 +142,7 @@ public static class AgWinCred {
               if (pCred == IntPtr.Zero) continue;
               CREDENTIAL cred = (CREDENTIAL)Marshal.PtrToStructure(pCred, typeof(CREDENTIAL));
               if (cred.Type != 1 || cred.CredentialBlob == IntPtr.Zero || cred.CredentialBlobSize == 0) continue;
+              if (!IsLikelyAntigravityTarget(cred.TargetName, strictWildcard)) continue;
               byte[] blob = new byte[cred.CredentialBlobSize];
               Marshal.Copy(cred.CredentialBlob, blob, 0, (int)cred.CredentialBlobSize);
               if (LooksLikeOAuthBlob(blob)) {
@@ -187,12 +206,12 @@ if ($mode -eq "find") {
   $acct = $env:AG_WINCRED_ACCOUNT
   $hint = $env:AG_WINCRED_HINT_TARGET
   $targets = @()
-  if ($hint) { $targets += $hint }
   if ($svc -and $acct) {
     $targets += "$svc\`:$acct"
     $targets += "LegacyGeneric:target=$svc\`:$acct"
     $targets += "$svc-$acct"
   }
+  if ($hint -and ($targets -notcontains $hint)) { $targets += $hint }
   $filters = @()
   if ($svc) { $filters += "$svc*" }
   if ($acct) { $filters += "*$acct*" }
@@ -630,4 +649,57 @@ export function createCrossPlatformKeychainExec({
 
     throw new Error(`Unsupported security command: ${parsed.action}`);
   };
+}
+
+/**
+ * 若 ~/.gemini/jetski-standalone-oauth-token 文件回退凭据已存在，则原子同步写入新账号 JSON 凭据；
+ * 若该文件不存在，则直接跳过，绝不主动创建。
+ * @param {string} rawPayload
+ * @param {string} [homeDir=os.homedir()]
+ * @returns {{ updated: boolean, path?: string, reason?: string }}
+ */
+export function syncStandaloneTokenFileIfPresent(rawPayload, homeDir = os.homedir()) {
+  const tokenFilePath = path.join(String(homeDir || os.homedir()), ".gemini", "jetski-standalone-oauth-token");
+  if (!fs.existsSync(tokenFilePath)) {
+    return { updated: false, reason: "absent" };
+  }
+  const trimmed = String(rawPayload || "").trim();
+  if (!trimmed) {
+    return { updated: false, reason: "empty_payload" };
+  }
+  let jsonText = trimmed;
+  if (trimmed.startsWith("go-keyring-base64:")) {
+    try {
+      jsonText = Buffer.from(trimmed.slice(18), "base64").toString("utf8");
+    } catch {
+      return { updated: false, reason: "decode_failed" };
+    }
+  }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { updated: false, reason: "invalid_json" };
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return { updated: false, reason: "invalid_payload" };
+  }
+  const hasOAuthToken = Boolean(
+    parsed.token?.refresh_token ||
+    parsed.token?.access_token ||
+    parsed.refresh_token ||
+    parsed.access_token
+  );
+  if (!hasOAuthToken) {
+    return { updated: false, reason: "missing_oauth_token" };
+  }
+  const tmpPath = `${tokenFilePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(tmpPath, JSON.stringify(parsed), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(tmpPath, tokenFilePath);
+    return { updated: true, path: tokenFilePath };
+  } catch (err) {
+    try { fs.rmSync(tmpPath, { force: true }); } catch {}
+    throw err;
+  }
 }

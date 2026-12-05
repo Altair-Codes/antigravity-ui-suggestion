@@ -468,6 +468,7 @@ export function initSuiteExtensions({
   recordAccountSwitch,
   reloadHostWindow,
   triggerHostQuotaRefresh = null,
+  triggerHostAuthSync = null,
   queryHostAgentBusy = null,
   isCdpConnected = null,
   disableThemeBeforeUninstall
@@ -1635,6 +1636,47 @@ export function initSuiteExtensions({
     } catch {}
   }
 
+  async function triggerLsAuthSync(timeoutMs = 3500) {
+    const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || "";
+    const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || "";
+    try {
+      if (lsAddress && csrfToken) {
+        const baseUrl = /^https?:\/\//i.test(lsAddress) ? lsAddress.replace(/\/+$/, "") : `http://${lsAddress}`;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), Math.max(500, Number(timeoutMs) || 3500));
+        if (typeof timer.unref === "function") timer.unref();
+        try {
+          const opts = {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-codeium-csrf-token": csrfToken },
+            body: "{}",
+            signal: ctrl.signal
+          };
+          let hasAuthTokenOk = false;
+          let getAuthStatusOk = false;
+          try {
+            const r1 = await fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/HasAuthToken`, opts);
+            hasAuthTokenOk = Boolean(r1 && r1.ok);
+          } catch {}
+          try {
+            const r2 = await fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/GetAuthStatus`, opts);
+            getAuthStatusOk = Boolean(r2 && r2.ok);
+          } catch {}
+          if (hasAuthTokenOk || getAuthStatusOk) {
+            return { ok: true, via: "ls", hasAuthTokenOk, getAuthStatusOk };
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (typeof triggerHostAuthSync === "function") {
+        const hostOk = Boolean(await triggerHostAuthSync());
+        return { ok: hostOk, via: "host" };
+      }
+    } catch {}
+    return { ok: false };
+  }
+
   async function waitForLsAccountAdoptionAndReload(toEmail, fromEmail = "", { reloadWindow = true } = {}) {
     if (!reloadWindow || typeof reloadHostWindow !== "function") {
       return { adopted: false, reloaded: false };
@@ -1649,11 +1691,14 @@ export function initSuiteExtensions({
 
     adoptionWaitActive = true;
     let adopted = false;
+    let reloaded = false;
     try {
-      if (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN && toLower) {
-        const delays = [750, 650, 800];
+      const hasLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+      if ((hasLsEnv || typeof triggerHostAuthSync === "function") && toLower) {
+        const delays = [250, 700, 1000, 1200];
         for (let i = 0; i < delays.length; i++) {
           await sleep(delays[i]);
+          try { await triggerLsAuthSync(3500); } catch {}
           try { await fetchQuotaFromLanguageServer(true); } catch {}
           const liveLower = String(cachedQuota?.email || "").trim().toLowerCase();
           if (liveLower === toLower) {
@@ -1662,11 +1707,17 @@ export function initSuiteExtensions({
           }
           if (i === 1 && (!liveLower || liveLower === fromLower || liveLower !== toLower)) {
             if (accountVault) {
-              if (typeof accountVault.refreshAccountBeforeSwitch === "function") {
-                try { await accountVault.refreshAccountBeforeSwitch(toEmail); } catch {}
-              }
-              if (typeof accountVault.switchAccount === "function") {
-                try { accountVault.switchAccount(toEmail); } catch {}
+              let kcLower = "";
+              try {
+                kcLower = String(accountVault.getCurrentKeychainAccount?.()?.email || "").trim().toLowerCase();
+              } catch {}
+              if (!kcLower || kcLower !== toLower) {
+                if (typeof accountVault.refreshAccountBeforeSwitch === "function") {
+                  try { await accountVault.refreshAccountBeforeSwitch(toEmail); } catch {}
+                }
+                if (typeof accountVault.switchAccount === "function") {
+                  try { accountVault.switchAccount(toEmail); } catch {}
+                }
               }
             }
           }
@@ -1674,21 +1725,30 @@ export function initSuiteExtensions({
       } else {
         await sleep(1100);
       }
+
+      try {
+        reloaded = Boolean(await reloadHostWindow());
+      } catch {}
     } finally {
       adoptionWaitActive = false;
+      if (pendingSwitchGuard && String(pendingSwitchGuard.toEmail || "").trim().toLowerCase() === toLower) {
+        const doneAt = Date.now();
+        pendingSwitchGuard.lastRetryAt = doneAt;
+        pendingSwitchGuard.graceUntil = doneAt + 5000;
+        scheduleGuardVerifications();
+      }
     }
 
-    let reloaded = false;
-    try {
-      reloaded = Boolean(await reloadHostWindow());
-    } catch {}
-
     const postTimer = setTimeout(() => {
-      Promise.resolve(fetchQuotaFromLanguageServer(true)).catch(() => {});
-      if (typeof triggerHostQuotaRefresh === "function") {
-        Promise.resolve(triggerHostQuotaRefresh()).catch(() => {});
-      }
-    }, 1500);
+      Promise.resolve(adopted ? null : triggerLsAuthSync(3000))
+        .catch(() => {})
+        .finally(() => {
+          Promise.resolve(fetchQuotaFromLanguageServer(true)).catch(() => {});
+          if (typeof triggerHostQuotaRefresh === "function") {
+            Promise.resolve(triggerHostQuotaRefresh()).catch(() => {});
+          }
+        });
+    }, 2500);
     if (typeof postTimer.unref === "function") postTimer.unref();
 
     return { adopted, reloaded };
@@ -1732,7 +1792,8 @@ export function initSuiteExtensions({
         at: now,
         expiresAt: now + 90000,
         retries: 0,
-        lastRetryAt: now
+        lastRetryAt: now,
+        graceUntil: 0
       };
       scheduleGuardVerifications();
     }
@@ -1740,10 +1801,17 @@ export function initSuiteExtensions({
 
   function scheduleGuardVerifications() {
     clearGuardVerifyTimers();
-    if (!process.env.ANTIGRAVITY_LS_ADDRESS || !process.env.ANTIGRAVITY_CSRF_TOKEN) return;
-    for (const delayMs of [3000, 8000, 18000]) {
+    const hasLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+    if (!hasLsEnv && typeof triggerHostAuthSync !== "function") return;
+    for (const delayMs of [6000, 14000, 26000]) {
       const t = setTimeout(() => {
-        fetchQuotaFromLanguageServer(true).catch(() => {});
+        if (!pendingSwitchGuard || adoptionWaitActive) return;
+        Promise.resolve(triggerLsAuthSync(3000))
+          .catch(() => {})
+          .finally(() => {
+            if (!pendingSwitchGuard || adoptionWaitActive) return;
+            fetchQuotaFromLanguageServer(true).catch(() => {});
+          });
       }, delayMs);
       if (typeof t.unref === "function") t.unref();
       guardVerifyTimers.push(t);
@@ -1756,6 +1824,9 @@ export function initSuiteExtensions({
     if (now > pendingSwitchGuard.expiresAt) {
       pendingSwitchGuard = null;
       clearGuardVerifyTimers();
+      return null;
+    }
+    if (pendingSwitchGuard.graceUntil && now < pendingSwitchGuard.graceUntil) {
       return null;
     }
     const liveLower = String(liveEmailRaw || "").trim().toLowerCase();
@@ -1779,19 +1850,40 @@ export function initSuiteExtensions({
         pendingSwitchGuard.lastRetryAt = now;
         const toEmail = pendingSwitchGuard.toEmail;
         const doBounceRetry = () => {
+          const retryNow = Date.now();
+          if (pendingSwitchGuard) {
+            pendingSwitchGuard.graceUntil = Math.max(pendingSwitchGuard.graceUntil || 0, retryNow + 4500);
+          }
           try {
             accountVault.switchAccount(toEmail);
             notifyHistoryAccount(toEmail);
             if (typeof recordAccountSwitch === "function") {
               try { recordAccountSwitch(toEmail); } catch {}
             }
-            const cfg = cfgOverride || loadAutoSwitchConfig();
-            if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
-              setTimeout(() => {
-                Promise.resolve(reloadHostWindow()).catch(() => {});
-              }, 600).unref?.();
-            }
           } catch {}
+          const cfg = cfgOverride || loadAutoSwitchConfig();
+          const hasLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+          const shouldReload = Boolean(cfg.reloadWindow && typeof reloadHostWindow === "function");
+          if (hasLsEnv || typeof triggerHostAuthSync === "function" || shouldReload) {
+            adoptionWaitActive = true;
+            (async () => {
+              try {
+                try { await triggerLsAuthSync(3500); } catch {}
+                if (shouldReload) {
+                  await new Promise((resolve) => {
+                    const t = setTimeout(resolve, 500);
+                    if (typeof t.unref === "function") t.unref();
+                  });
+                  try { await reloadHostWindow(); } catch {}
+                }
+              } finally {
+                adoptionWaitActive = false;
+                if (pendingSwitchGuard) {
+                  pendingSwitchGuard.graceUntil = Math.max(pendingSwitchGuard.graceUntil || 0, Date.now() + 4500);
+                }
+              }
+            })().catch(() => {});
+          }
         };
         if (
           typeof accountVault.isAccountTokenExpiring === "function" &&
@@ -1815,6 +1907,7 @@ export function initSuiteExtensions({
           return {
             triggered: true,
             bounceRecovered: true,
+            at: now,
             fromEmail: liveEmailRaw,
             toEmail,
             reason: `检测到切号回弹至 ${liveEmailRaw}，已自动纠偏切换至 ${toEmail}`
@@ -1870,7 +1963,8 @@ export function initSuiteExtensions({
       at: now,
       expiresAt: now + 90000,
       retries: 0,
-      lastRetryAt: now
+      lastRetryAt: now,
+      graceUntil: 0
     };
     switchBounceWarning = null;
     scheduleGuardVerifications();
@@ -1901,10 +1995,16 @@ export function initSuiteExtensions({
 
     if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
       waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
+    } else if (
+      (process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN) ||
+      typeof triggerHostAuthSync === "function"
+    ) {
+      triggerLsAuthSync(3500).catch(() => {});
     }
 
     return {
       triggered: true,
+      at: now,
       fromEmail,
       toEmail,
       reason,
@@ -2237,7 +2337,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.18", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.19", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -3831,6 +3931,7 @@ ${relaunchLine}
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
     waitForLsAccountAdoptionAndReload,
+    triggerLsAuthSync,
     registerOnOe,
     closeBridge: () => {
       bridgeClosed = true;

@@ -1,11 +1,12 @@
 {
-  "version": "2.2.18",
-  "publishedAt": "2026-12-04T17:55:00+08:00",
+  "version": "2.2.19",
+  "publishedAt": "2026-12-05T20:30:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "多账号备选金库与自动切号列表新增订阅档位徽章展示（Ultra / Pro / Team / Free），并自动持久化各账号档位快照",
-    "修复侧边栏手动切号遇到凭据失效或刷新失败时因回调对象误用导致无限卡转圈的问题，补齐明确错误回显与 15 秒前端超时防卡死保护",
-    "放宽代理环境下 OAuth 凭据刷新超时窗口（curl 6s / 手动切号 8s），并区分凭据失效（invalid_grant）与网络超时提示"
+    "根治切号回弹与重复纠偏提示：切号后主动触发 language_server 外部凭据同步（HasAuthToken / GetAuthStatus），完善窗口重载后 5 秒防误判宽限期并消除重复气泡文案",
+    "加固 Windows 凭据管理器目标优先级与文件回退凭据（jetski-standalone-oauth-token）原子同步，避免误锁无关 OAuth 凭据与回弹",
+    "补齐问答卡片 (Recommended) 前后缀动态汉化为（推荐）及 Skip / Other (write your answer) 等交互词条",
+    "完成侧边栏「扩展插件」顶部主导航统一视觉适配：补齐双色渐变微图标、统一行高间距与深浅主题配色"
   ]
 }

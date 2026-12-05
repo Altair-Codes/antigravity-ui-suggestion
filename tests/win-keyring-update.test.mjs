@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
@@ -11,7 +12,8 @@ import {
   parseKeychainPayload,
   isTokenExpiringSoon,
   prepareSwitchPayload,
-  createCrossPlatformKeychainExec
+  createCrossPlatformKeychainExec,
+  syncStandaloneTokenFileIfPresent
 } from "../plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs";
 import { initSuiteExtensions } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
 
@@ -1555,4 +1557,263 @@ test("Sidebar account switch error propagation uses v('Runtime.evaluate') and en
   }
   const rtCode = vm.runInNewContext("`" + mainSrc.slice(rtStart, rtEnd) + "`");
   assert.doesNotThrow(() => new vm.Script(rtCode), "main.mjs coreRuntimeJs must remain syntactically valid");
+});
+
+test("waitForLsAccountAdoptionAndReload invokes HasAuthToken + GetAuthStatus before GetUserStatus and enforces post-reload grace window", async () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-ls-auth-sync-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const rpcCalls = [];
+  let lsEmail = "acctA@gmail.com";
+  let hasAuthCalled = false;
+  let getAuthStatusCalled = false;
+  const server = http.createServer((req, res) => {
+    rpcCalls.push(req.url);
+    if (req.url?.endsWith("/HasAuthToken")) {
+      hasAuthCalled = true;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ hasToken: true }));
+      return;
+    }
+    if (req.url?.endsWith("/GetAuthStatus")) {
+      getAuthStatusCalled = true;
+      if (hasAuthCalled) lsEmail = "acctB@gmail.com";
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ authResult: { email: lsEmail } }));
+      return;
+    }
+    if (req.url?.endsWith("/GetUserStatus")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          userStatus: {
+            email: lsEmail,
+            planStatus: { planInfo: { planName: "Google AI Pro" } }
+          }
+        })
+      );
+      return;
+    }
+    if (req.url?.endsWith("/RetrieveUserQuotaSummary")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          response: {
+            groups: [
+              {
+                displayName: "Gemini Models",
+                buckets: [{ bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.9 }]
+              }
+            ]
+          }
+        })
+      );
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  let ext = null;
+  try {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    process.env.ANTIGRAVITY_LS_ADDRESS = `http://127.0.0.1:${addr.port}`;
+    process.env.ANTIGRAVITY_CSRF_TOKEN = "test-csrf-token";
+
+    let switchCalls = [];
+    let reloadCount = 0;
+    ext = initSuiteExtensions({
+      dataDir,
+      pluginRoot: path.resolve("plugins/gravity-hub"),
+      reloadHostWindow: async () => {
+        reloadCount += 1;
+        return true;
+      },
+      accountVault: {
+        listAccounts: () => ({
+          currentEmail: "acctB@gmail.com",
+          accounts: [
+            { email: "acctA@gmail.com", isCurrent: false },
+            { email: "acctB@gmail.com", isCurrent: true }
+          ]
+        }),
+        getCurrentKeychainAccount: () => ({ email: "acctB@gmail.com" }),
+        switchAccount: (email) => {
+          switchCalls.push(email);
+          return { success: true, email };
+        }
+      }
+    });
+
+    let bridge = null;
+    for (let i = 0; i < 40; i++) {
+      bridge = ext.getBridgeInfo();
+      if (bridge) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(bridge?.origin);
+
+    ext.notifyManualAccountSwitch("acctB@gmail.com", "acctA@gmail.com");
+    const adoptRes = await ext.waitForLsAccountAdoptionAndReload("acctB@gmail.com", "acctA@gmail.com", {
+      reloadWindow: true
+    });
+
+    assert.equal(adoptRes.adopted, true);
+    assert.equal(adoptRes.reloaded, true);
+    assert.equal(reloadCount, 1);
+    assert.equal(hasAuthCalled && getAuthStatusCalled, true);
+
+    const hasIdx = rpcCalls.findIndex((u) => u?.endsWith("/HasAuthToken"));
+    const statusIdx = rpcCalls.findIndex((u) => u?.endsWith("/GetAuthStatus"));
+    const userIdx = rpcCalls.findIndex((u) => u?.endsWith("/GetUserStatus"));
+    assert.ok(hasIdx >= 0 && statusIdx > hasIdx && userIdx > statusIdx, "Must call HasAuthToken -> GetAuthStatus -> GetUserStatus");
+
+    const callBridge = (p, opts = {}) =>
+      fetch(`${bridge.origin}${p}`, {
+        ...opts,
+        headers: { "X-Suite-Token": bridge.token, "Content-Type": "application/json", ...(opts.headers || {}) }
+      }).then((r) => r.json());
+
+    // 重载结束后 5s 宽限期内即使收到旧页面在途 acctA 上报，也不应误触发回弹纠偏
+    const rGrace = await callBridge("/api/suite-quota", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "acctA@gmail.com",
+        now: Date.now() + 1000,
+        agentBusy: false,
+        groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 80 }]
+      })
+    });
+    assert.equal(Boolean(rGrace.autoSwitch?.bounceRecovered), false);
+    assert.equal(switchCalls.length, 0);
+
+    // 超过 5s 宽限期后若仍真正弹回旧号，则触发防回弹纠偏
+    const rAfterGrace = await callBridge("/api/suite-quota", {
+      method: "POST",
+      body: JSON.stringify({
+        email: "acctA@gmail.com",
+        now: Date.now() + 6500,
+        agentBusy: false,
+        groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 80 }]
+      })
+    });
+    assert.equal(rAfterGrace.autoSwitch?.triggered, true);
+    assert.equal(rAfterGrace.autoSwitch?.bounceRecovered, true);
+    assert.equal(rAfterGrace.autoSwitch?.toEmail, "acctB@gmail.com");
+    assert.deepEqual(switchCalls, ["acctB@gmail.com"]);
+  } finally {
+    try { ext?.closeBridge(); } catch {}
+    await new Promise((resolve) => server.close(resolve));
+    if (prevLsAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    if (prevCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("syncStandaloneTokenFileIfPresent updates existing fallback file atomically without creating absent files", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ag-fallback-token-"));
+  try {
+    const geminiDir = path.join(tmpHome, ".gemini");
+    fs.mkdirSync(geminiDir, { recursive: true });
+    const tokenPath = path.join(geminiDir, "jetski-standalone-oauth-token");
+    const newPayload = makePayload("newacct@gmail.com", "freshTok");
+
+    const resAbsent = syncStandaloneTokenFileIfPresent(newPayload, tmpHome);
+    assert.deepEqual(resAbsent, { updated: false, reason: "absent" });
+    assert.equal(fs.existsSync(tokenPath), false);
+
+    fs.writeFileSync(tokenPath, JSON.stringify({ id_token_email: "oldacct@gmail.com", token: { refresh_token: "1//old" } }), "utf8");
+    const resUpdated = syncStandaloneTokenFileIfPresent(newPayload, tmpHome);
+    assert.equal(resUpdated.updated, true);
+    assert.equal(resUpdated.path, tokenPath);
+
+    const parsed = JSON.parse(fs.readFileSync(tokenPath, "utf8"));
+    assert.equal(parsed.id_token_email, "newacct@gmail.com");
+    assert.equal(parsed.token?.access_token, "ya29.freshTok");
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test("win-keyring prioritizes standard credential targets and filters unrelated wildcard credentials", () => {
+  const wkSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs"), "utf8");
+  assert.ok(wkSrc.includes("const WINCRED_SCRIPT_TIMEOUT_MS = 12000;"));
+  assert.ok(wkSrc.includes("IsLikelyAntigravityTarget"));
+  const findIdx = wkSrc.indexOf('if ($mode -eq "find")');
+  const findSlice = wkSrc.slice(findIdx, findIdx + 450);
+  const stdIdx = findSlice.indexOf('$targets += "$svc\\`:$acct"');
+  const hintIdx = findSlice.indexOf('if ($hint -and ($targets -notcontains $hint))');
+  assert.ok(stdIdx > 0 && hintIdx > stdIdx, "Standard $svc:$acct target must be queried before cached $hint");
+});
+
+test("custom.js deduplicates bounce notices without double phrasing, stays mirrored, and main.mjs wires auth sync", () => {
+  const rootCustom = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const mirrorCustom = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(rootCustom, mirrorCustom), 0, "custom.js mirror copy must stay byte-identical");
+
+  const customTxt = rootCustom.toString("utf8");
+  assert.ok(customTxt.includes("async function syncLsAuth()"));
+  assert.ok(customTxt.includes("LanguageServerService/HasAuthToken") && customTxt.includes("LanguageServerService/GetAuthStatus"));
+  assert.ok(customTxt.includes("syncLsAuth,") && customTxt.includes("syncQuota:"));
+  assert.ok(customTxt.includes("lastAutoSwitchNoticeKey") && customTxt.includes("alreadyDescribesSwitch"));
+
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("syncStandaloneTokenFileIfPresent as _syncStandaloneTokenFile"));
+  assert.ok(mainSrc.includes("_syncStandaloneTokenFile(c.keychainPayload)"));
+  assert.ok(mainSrc.includes("__agLastProgrammaticSwitchAt"));
+  assert.ok(mainSrc.includes("async triggerHostAuthSync()") && mainSrc.includes("triggerHostAuthSync:()=>Ve.triggerHostAuthSync()"));
+});
+
+test("Question card (Recommended) i18n rules and sidebar Plugins nav styling stay wired and mirrored", () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
+  assert.ok(idxPat > 0, "zh-CN patterns must exist in main.mjs");
+  const idxPatEnd = mainSrc.indexOf("],", idxPat);
+  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
+  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
+  const patterns = new Function(`return ${rawArrLiteral}`)();
+  const applyPattern = (input) => {
+    const trimmed = input.trim();
+    for (const p of patterns) {
+      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
+    }
+    return input;
+  };
+  assert.equal(
+    applyPattern("(Recommended) 严格锁定「原分辨率 2560×1440 @ 2×」"),
+    "（推荐）严格锁定「原分辨率 2560×1440 @ 2×」"
+  );
+  assert.equal(applyPattern("自动回滚 (Recommended)"), "自动回滚（推荐）");
+  assert.equal(applyPattern("(Recommended)"), "（推荐）");
+
+  const rootI18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
+  const mirrorI18nBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
+  assert.equal(Buffer.compare(rootI18nBuf, mirrorI18nBuf), 0, "i18n.override.json mirror must stay byte-identical");
+  const i18nDict = JSON.parse(rootI18nBuf.toString("utf8"));
+  assert.equal(i18nDict["(Recommended)"], "（推荐）");
+  assert.equal(i18nDict["Skip"], "跳过");
+  assert.equal(i18nDict["Other (write your answer)"], "其他（请输入你的回答）");
+
+  const rootCustomJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const mirrorCustomJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(rootCustomJsBuf, mirrorCustomJsBuf), 0, "custom.js mirror must stay byte-identical");
+  const customJs = rootCustomJsBuf.toString("utf8");
+  assert.ok(customJs.includes("let navPluginsEl = null;"));
+  assert.ok(customJs.includes("inTopNavZone"));
+  assert.ok(customJs.includes("navPeers.every((p) => anc.contains(p))"));
+  assert.ok(customJs.includes('setRole(row, "nav-item", "plugins")'));
+  assert.ok(customJs.includes('ic.setAttribute("data-nb-sb-ico", "plugins")'));
+
+  const rootCustomCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
+  const mirrorCustomCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
+  assert.equal(Buffer.compare(rootCustomCssBuf, mirrorCustomCssBuf), 0, "custom.css mirror must stay byte-identical");
+  const customCss = rootCustomCssBuf.toString("utf8");
+  assert.ok(customCss.includes('[data-nb-sb-role="nav-group"] > *'));
+  assert.ok(customCss.includes('[data-nb-sb-role="nav-item"][data-nb-sb-kind="plugins"]'));
+  assert.ok(customCss.includes('svg[data-nb-sb-ico="plugins"]'));
 });

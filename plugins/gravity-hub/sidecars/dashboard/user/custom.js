@@ -1508,6 +1508,39 @@ try {
     }
   }
 
+  async function syncLsAuth() {
+    const csrf = window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken;
+    if (!csrf) return false;
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 3000) : null;
+    try {
+      const reqOpts = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Codeium-Csrf-Token": csrf
+        },
+        body: "{}",
+        signal: ac ? ac.signal : undefined
+      };
+      let hasOk = false;
+      let statusOk = false;
+      try {
+        const r1 = await fetch("/exa.language_server_pb.LanguageServerService/HasAuthToken", reqOpts);
+        hasOk = Boolean(r1 && r1.ok);
+      } catch {}
+      try {
+        const r2 = await fetch("/exa.language_server_pb.LanguageServerService/GetAuthStatus", reqOpts);
+        statusOk = Boolean(r2 && r2.ok);
+      } catch {}
+      return Boolean(hasOk || statusOk);
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   window.__NB_QUOTA_UI__ = {
     ensureLiveQuotaPill,
     renderLiveQuotaPill,
@@ -1522,6 +1555,7 @@ try {
     matchQuotaGroupForLabel,
     decorateUsageSubmenus,
     isQuotaPopoverOpen: () => isQuotaPopoverOpen(),
+    syncLsAuth,
     syncQuota: (force) => syncNativeModelQuotas(force)
   };
 
@@ -1812,10 +1846,20 @@ try {
       if (autoSwitchNotice && autoSwitchNotice.triggered) {
         quotaState.lastDeferredNoticeAt = 0;
         quotaState.lastBounceWarnAt = 0;
-        showMiniNotice(
-          `⚡ ${autoSwitchNotice.reason}，已自动切换账号至 ${autoSwitchNotice.toEmail}`,
-          false
-        );
+        const reasonText = String(autoSwitchNotice.reason || "").trim();
+        const toText = String(autoSwitchNotice.toEmail || "").trim();
+        const noticeKey = `${autoSwitchNotice.at || ""}|${autoSwitchNotice.bounceRecovered ? "bounce" : "auto"}|${autoSwitchNotice.fromEmail || ""}|${toText}|${reasonText}`;
+        if (quotaState.lastAutoSwitchNoticeKey !== noticeKey) {
+          quotaState.lastAutoSwitchNoticeKey = noticeKey;
+          const alreadyDescribesSwitch = Boolean(
+            autoSwitchNotice.bounceRecovered ||
+            (toText && reasonText.includes(toText))
+          );
+          const msg = alreadyDescribesSwitch
+            ? `⚡ ${reasonText || `已自动切换账号至 ${toText}`}`
+            : `⚡ ${reasonText ? `${reasonText}，` : ""}已自动切换账号至 ${toText}`;
+          showMiniNotice(msg, false);
+        }
       } else if (
         autoSwitchNotice &&
         autoSwitchNotice.reason === "deferred_agent_busy" &&
@@ -2920,6 +2964,7 @@ try {
         let newChatEl = null;
         let navAutoEl = null;
         let navSkillsEl = null;
+        let navPluginsEl = null;
         const convRows = [];
 
         const rows = sb.querySelectorAll('[data-testid="conversation-row-sidebar"], a[href^="/c/"], a, button, [role="button"], [role="treeitem"]');
@@ -2934,6 +2979,7 @@ try {
 
           const txt = (row.textContent || "").replace(/\s+/g, " ").trim();
           const tid = (row.getAttribute("data-testid") || "").toLowerCase();
+          const inTopNavZone = sectionHeaderEl ? rr.top < sectionTop + 6 : rr.top < Math.max(sectionTop + 6, sbRect.top + 200);
 
           if (/^(?:\+?\s*)?(新建对话|New conversation|New chat)$/i.test(txt) || tid.includes("new-conversation")) {
             newChatEl = row;
@@ -2941,15 +2987,29 @@ try {
             setActiveFlag(row);
             continue;
           }
-          if (/^(自动化任务|Automations)$/i.test(txt)) {
+          if (inTopNavZone && (/^(自动化任务|Automations)(?:\s+\d+)?$/i.test(txt) || tid.includes("automations"))) {
             navAutoEl = row;
             setRole(row, "nav-item", "automation");
             setActiveFlag(row);
             continue;
           }
-          if (/^(技能与自定义|Customizations|Skills)$/i.test(txt)) {
+          if (inTopNavZone && /^(技能与自定义|Customizations|Skills)(?:\s+\d+)?$/i.test(txt)) {
             navSkillsEl = row;
             setRole(row, "nav-item", "skills");
+            setActiveFlag(row);
+            continue;
+          }
+          if (
+            inTopNavZone &&
+            (
+              /^(扩展插件|插件|插件管理|Plugins|Extensions|Plugin\s+Manager|Marketplace)(?:\s+\d+)?$/i.test(txt) ||
+              tid.includes("plugins") ||
+              tid.includes("extensions") ||
+              /\/plugins\b/i.test(row.getAttribute("href") || "")
+            )
+          ) {
+            navPluginsEl = row;
+            setRole(row, "nav-item", "plugins");
             setActiveFlag(row);
             continue;
           }
@@ -3006,11 +3066,14 @@ try {
         }
 
         // 4) 为顶部主导航寻找连续分组容器 (nav-group)
-        if (newChatEl && (navAutoEl || navSkillsEl)) {
+        sb.querySelectorAll('[data-nb-sb-role="nav-group"]').forEach((g) => {
+          g.removeAttribute("data-nb-sb-role");
+        });
+        const navPeers = [navAutoEl, navSkillsEl, navPluginsEl].filter(Boolean);
+        if (newChatEl && navPeers.length > 0) {
           let anc = newChatEl.parentElement;
-          const peer = navSkillsEl || navAutoEl;
-          for (let step = 0; step < 5 && anc && anc !== sb; step++) {
-            if (anc.contains(peer)) {
+          for (let step = 0; step < 6 && anc && anc !== sb; step++) {
+            if (navPeers.every((p) => anc.contains(p))) {
               if ((!sectionHeaderEl || !anc.contains(sectionHeaderEl)) && !anc.querySelector('[data-nb-sb-role="conv-row"]')) {
                 setRole(anc, "nav-group");
               }
@@ -3051,6 +3114,10 @@ try {
         if (navSkillsEl) {
           const ic = navSkillsEl.querySelector("svg");
           if (ic) ic.setAttribute("data-nb-sb-ico", "skills");
+        }
+        if (navPluginsEl) {
+          const ic = navPluginsEl.querySelector("svg");
+          if (ic) ic.setAttribute("data-nb-sb-ico", "plugins");
         }
         sb.querySelectorAll('[data-nb-sb-role="project-row"]').forEach((pr) => {
           const prRect = pr.getBoundingClientRect();
@@ -3119,6 +3186,8 @@ try {
     "New chat": "新建对话",
     "Automations": "自动化任务",
     "Customizations": "技能与自定义",
+    "Plugins": "扩展插件",
+    "Extensions": "扩展插件",
     "Thinking effort": "思考深度",
     "Thinking Effort": "思考深度",
     "Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.": "控制模型在回复前投入多少思考时间与额度。更高的思考深度可提升复杂问题的准确度，但会增加响应耗时并消耗更多额度。"
