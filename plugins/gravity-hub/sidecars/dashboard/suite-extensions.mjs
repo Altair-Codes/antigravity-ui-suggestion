@@ -5,6 +5,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { createHistoryIndex } from "./history-index.mjs";
+import { createAccountOAuthManager } from "./account-oauth.mjs";
 
 const REPO_URL = "https://github.com/Altair-Codes/antigravity-ui-suggestion";
 const REPO_GIT_URL = `${REPO_URL}.git`;
@@ -465,6 +466,8 @@ export function initSuiteExtensions({
   pluginRoot,
   reloadAll,
   accountVault,
+  oauthConfig = null,
+  syncHostAccounts = null,
   recordAccountSwitch,
   reloadHostWindow,
   triggerHostQuotaRefresh = null,
@@ -992,6 +995,37 @@ export function initSuiteExtensions({
   const tokenPrewarmPromises = new Map();
   const failedSwitchCandidates = new Map();
   const FAILED_CANDIDATE_TTL_MS = 10 * 60 * 1000;
+
+  const accountOAuth = createAccountOAuthManager({
+    accountVault,
+    getOAuthCredentials: () => ({
+      clientId: String(process.env.AGY_OAUTH_CLIENT_ID || oauthConfig?.clientId || "").trim(),
+      clientSecret: String(process.env.AGY_OAUTH_CLIENT_SECRET || oauthConfig?.clientSecret || "").trim()
+    }),
+    buildProxyEnv: buildProxyChildEnv,
+    getSafeCwd: getSafeExecCwd,
+    onAccountAdded: (savedAccount) => {
+      const addedLower = String(savedAccount?.email || "").trim().toLowerCase();
+      if (addedLower) {
+        failedSwitchCandidates.delete(addedLower);
+        if (
+          autoSwitchWarning &&
+          (autoSwitchWarning.reason === "all_candidates_auth_invalid" ||
+            String(autoSwitchWarning.message || "").toLowerCase().includes(addedLower))
+        ) {
+          autoSwitchWarning = null;
+        }
+        if (
+          switchBounceWarning &&
+          (String(switchBounceWarning.toEmail || "").toLowerCase() === addedLower ||
+            String(switchBounceWarning.fromEmail || "").toLowerCase() === addedLower)
+        ) {
+          switchBounceWarning = null;
+        }
+      }
+      Promise.resolve(syncHostAccounts?.()).catch(() => {});
+    }
+  });
 
   function isCandidateAuthBlocked(acc, now = Date.now()) {
     if (!acc || !acc.email) return true;
@@ -2337,7 +2371,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.19", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.20", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -3843,6 +3877,48 @@ ${relaunchLine}
       return getAutoSwitchState();
     }, "POST");
 
+    Oe.api("/api/accounts/oauth/start", async (e) => {
+      const b = parseBody(e);
+      try {
+        return await accountOAuth.startSession({
+          openBrowser: b.openBrowser !== false,
+          loginHint: typeof b.loginHint === "string" ? b.loginHint : ""
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }, "POST");
+    Oe.api("/api/accounts/oauth/status", (e, req) => {
+      const u = new URL(String(req?.url || "/api/accounts/oauth/status"), "http://127.0.0.1");
+      const sessionId = String(e?.sessionId || u.searchParams.get("sessionId") || "").trim();
+      return accountOAuth.getStatus(sessionId);
+    }, "GET");
+    Oe.api("/api/accounts/oauth/complete", async (e) => {
+      const b = parseBody(e);
+      try {
+        return await accountOAuth.completeManualCallback({
+          sessionId: typeof b.sessionId === "string" ? b.sessionId : "",
+          callbackUrl: typeof b.callbackUrl === "string" ? b.callbackUrl : ""
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }, "POST");
+    Oe.api("/api/accounts/oauth/cancel", (e) => {
+      const b = parseBody(e);
+      return accountOAuth.cancelSession(typeof b.sessionId === "string" ? b.sessionId : "");
+    }, "POST");
+    Oe.api("/api/accounts/import-token", async (e) => {
+      const b = parseBody(e);
+      try {
+        return await accountOAuth.importRefreshToken({
+          input: typeof b.input === "string" ? b.input : ""
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }, "POST");
+
     Oe.api("/api/suite-last-route", () => getLastRouteState(), "GET");
     Oe.api("/api/suite-last-route", (e) => saveLastRouteState(parseBody(e)), "POST");
     Oe.api("/api/suite-auto-compact", () => getAutoCompactState(), "GET");
@@ -3946,6 +4022,7 @@ ${relaunchLine}
         clearTimeout(deferredBusyTimer);
         deferredBusyTimer = null;
       }
+      try { accountOAuth.dispose(); } catch {}
       try { historyIndex.close(); } catch {}
       try { bridgeServer.close(); } catch {}
     }

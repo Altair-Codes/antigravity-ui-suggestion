@@ -3423,4 +3423,233 @@ html[data-nb-fx-perf-mode="static"] body [data-nb-popover="hover-card"][data-nb-
   }
 }
 
+/* ============================================================================
+ * 15. 中央对话流主题沉浸分层布局（跟随 20 套日夜预设主副强调色 · 零常驻动画护栏）
+ * ============================================================================ */
+html[data-nb-fx-chat="on"] {
+  --nb-chat-user-bg-solid: color-mix(in srgb, var(--primary, #8ab4f8) 11%, var(--nb-composer-bg, #1b1c1f));
+  --nb-chat-user-bg: linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 14%, var(--nb-composer-bg, #1b1c1f)) 0%, color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 10%, var(--nb-composer-bg, #1b1c1f)) 100%);
+  --nb-chat-user-border: color-mix(in srgb, var(--primary, #8ab4f8) 26%, rgba(255, 255, 255, 0.08));
+  --nb-chat-user-border-hover: color-mix(in srgb, var(--primary, #8ab4f8) 44%, rgba(255, 255, 255, 0.12));
+  --nb-chat-user-shadow: 0 4px 18px -10px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --nb-chat-card-bg: color-mix(in srgb, var(--primary, #8ab4f8) 4.5%, var(--nb-composer-bg, #1b1c1f));
+  --nb-chat-card-border: color-mix(in srgb, var(--primary, #8ab4f8) 16%, rgba(255, 255, 255, 0.07));
+  --nb-chat-card-border-hover: color-mix(in srgb, var(--primary, #8ab4f8) 32%, rgba(255, 255, 255, 0.10));
+  --nb-chat-answer-bg: color-mix(in srgb, var(--primary, #8ab4f8) 7.5%, rgba(255, 255, 255, 0.02));
+  --nb-chat-code-bg: color-mix(in srgb, var(--primary, #8ab4f8) 12%, rgba(255, 255, 255, 0.04));
+  --nb-chat-code-border: color-mix(in srgb, var(--primary, #8ab4f8) 20%, transparent);
+  --nb-chat-code-fg: color-mix(in srgb, var(--primary, #8ab4f8) 58%, var(--foreground, #e3e3e3));
+  --nb-chat-pre-bg: color-mix(in srgb, var(--primary, #8ab4f8) 3.5%, var(--nb-composer-bg, #16171a));
+  --nb-chat-quote-bg: color-mix(in srgb, var(--primary, #8ab4f8) 6.5%, transparent);
+  --nb-chat-pill-hover: color-mix(in srgb, var(--primary, #8ab4f8) 11%, rgba(255, 255, 255, 0.03));
+  --nb-chat-chip-bg: linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 18%, transparent), color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 14%, transparent));
+  --nb-chat-chip-border: color-mix(in srgb, var(--primary, #8ab4f8) 32%, transparent);
+}
+
+html:not([data-ag-color-scheme="dark"])[data-nb-fx-chat="on"] {
+  --nb-chat-user-bg-solid: color-mix(in srgb, var(--primary, #1a73e8) 8%, var(--nb-composer-bg-light, #ffffff));
+  --nb-chat-user-bg: linear-gradient(135deg, color-mix(in srgb, var(--primary, #1a73e8) 9%, var(--nb-composer-bg-light, #ffffff)) 0%, color-mix(in srgb, var(--nb-sb-accent-2, #7627bb) 6.5%, var(--nb-composer-bg-light, #ffffff)) 100%);
+  --nb-chat-user-border: color-mix(in srgb, var(--primary, #1a73e8) 24%, rgba(15, 23, 42, 0.08));
+  --nb-chat-user-border-hover: color-mix(in srgb, var(--primary, #1a73e8) 42%, rgba(15, 23, 42, 0.12));
+  --nb-chat-user-shadow: 0 4px 16px -10px color-mix(in srgb, var(--primary, #1a73e8) 28%, rgba(15, 23, 42, 0.12)), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --nb-chat-card-bg: color-mix(in srgb, var(--primary, #1a73e8) 4%, var(--nb-composer-bg-light, #ffffff));
+  --nb-chat-card-border: color-mix(in srgb, var(--primary, #1a73e8) 16%, rgba(15, 23, 42, 0.08));
+  --nb-chat-card-border-hover: color-mix(in srgb, var(--primary, #1a73e8) 30%, rgba(15, 23, 42, 0.12));
+  --nb-chat-answer-bg: color-mix(in srgb, var(--primary, #1a73e8) 5.5%, rgba(15, 23, 42, 0.015));
+  --nb-chat-code-bg: color-mix(in srgb, var(--primary, #1a73e8) 9%, rgba(15, 23, 42, 0.03));
+  --nb-chat-code-border: color-mix(in srgb, var(--primary, #1a73e8) 18%, transparent);
+  --nb-chat-code-fg: color-mix(in srgb, var(--primary, #1a73e8) 76%, #111827);
+  --nb-chat-pre-bg: color-mix(in srgb, var(--primary, #1a73e8) 3%, var(--nb-composer-bg-light, #f8fafc));
+  --nb-chat-quote-bg: color-mix(in srgb, var(--primary, #1a73e8) 5.5%, transparent);
+  --nb-chat-pill-hover: color-mix(in srgb, var(--primary, #1a73e8) 8.5%, rgba(15, 23, 42, 0.02));
+  --nb-chat-chip-bg: linear-gradient(135deg, color-mix(in srgb, var(--primary, #1a73e8) 13%, transparent), color-mix(in srgb, var(--nb-sb-accent-2, #7627bb) 10%, transparent));
+  --nb-chat-chip-border: color-mix(in srgb, var(--primary, #1a73e8) 28%, transparent);
+}
+
+/* 15.1 用户发送消息（右对齐微玻璃气泡 · 自适应宽度 · 缩略图与斜杠徽章） */
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-turn"] {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-end !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-end !important;
+  gap: 8px !important;
+  margin-bottom: 6px !important;
+  max-width: min(84%, 760px) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img {
+  border-radius: 10px !important;
+  border: 1px solid var(--nb-chat-card-border) !important;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img:hover {
+  transform: translateY(-2px) !important;
+  border-color: var(--nb-chat-user-border-hover) !important;
+  box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.45) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"] {
+  max-width: min(84%, 760px) !important;
+  width: fit-content !important;
+  align-self: flex-end !important;
+  border-radius: 18px 18px 6px 18px !important;
+  background: var(--nb-chat-user-bg) !important;
+  border: 1px solid var(--nb-chat-user-border) !important;
+  box-shadow: var(--nb-chat-user-shadow) !important;
+  transition: border-color 140ms ease, box-shadow 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"]:hover {
+  border-color: var(--nb-chat-user-border-hover) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-fade"] {
+  background: linear-gradient(to bottom, transparent 0%, var(--nb-chat-user-bg-solid) 88%) !important;
+  border-bottom-left-radius: 17px !important;
+  border-bottom-right-radius: 5px !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="slash-chip"] {
+  background: var(--nb-chat-chip-bg) !important;
+  border: 1px solid var(--nb-chat-chip-border) !important;
+  border-radius: 6px !important;
+  color: var(--nb-chat-code-fg) !important;
+  padding: 1px 6px !important;
+  font-weight: 550 !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="slash-chip"] svg {
+  color: var(--primary, #8ab4f8) !important;
+}
+
+/* 15.2 结构化问答历史卡（问题柔化 vs 已选答案主题强调竖条） */
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-card"] {
+  border-radius: 14px !important;
+  background: var(--nb-chat-card-bg) !important;
+  border: 1px solid var(--nb-chat-card-border) !important;
+  box-shadow: 0 2px 12px -8px rgba(0, 0, 0, 0.35) !important;
+  transition: border-color 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-card"]:hover {
+  border-color: var(--nb-chat-card-border-hover) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-header"] {
+  color: color-mix(in srgb, var(--primary, #8ab4f8) 70%, var(--foreground, #e3e3e3)) !important;
+  font-weight: 600 !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-header"] svg {
+  color: var(--primary, #8ab4f8) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-question"] {
+  color: color-mix(in srgb, var(--foreground, #e3e3e3) 76%, transparent) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-answer"] {
+  position: relative !important;
+  padding: 6px 10px 6px 12px !important;
+  margin-top: 4px !important;
+  border-radius: 8px !important;
+  border-left: 2.5px solid var(--primary, #8ab4f8) !important;
+  background: var(--nb-chat-answer-bg) !important;
+  color: var(--foreground, #e3e3e3) !important;
+  font-weight: 500 !important;
+}
+
+/* 15.3 思考与工作过程折叠胶囊条 */
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"] {
+  border-radius: 9px !important;
+  border: 1px solid transparent !important;
+  padding: 4px 10px !important;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"]:hover {
+  background: var(--nb-chat-pill-hover) !important;
+  border-color: var(--nb-chat-card-border) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"] svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"] svg {
+  color: color-mix(in srgb, var(--primary, #8ab4f8) 80%, var(--foreground, #e3e3e3)) !important;
+}
+
+/* 15.4 AI 回复正文精致排版（行内代码微胶囊 · 引用提示卡 · 代码块 · 表格 · 文件链接） */
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) :not(pre) > code {
+  background: var(--nb-chat-code-bg) !important;
+  border: 1px solid var(--nb-chat-code-border) !important;
+  color: var(--nb-chat-code-fg) !important;
+  border-radius: 6px !important;
+  padding: 1px 5px !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) blockquote {
+  border-left: 3px solid var(--primary, #8ab4f8) !important;
+  background: var(--nb-chat-quote-bg) !important;
+  border-radius: 0 10px 10px 0 !important;
+  padding: 8px 14px !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) pre {
+  border-radius: 12px !important;
+  border: 1px solid var(--nb-chat-card-border) !important;
+  background-color: var(--nb-chat-pre-bg) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) table {
+  border-collapse: separate !important;
+  border-spacing: 0 !important;
+  border: 1px solid var(--nb-chat-card-border) !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) thead th {
+  background: var(--nb-chat-card-bg) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) tbody tr:hover {
+  background: var(--nb-chat-pill-hover) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) a[href^="file://"] {
+  border-radius: 6px !important;
+  padding: 0 3px !important;
+  transition: background 140ms ease, color 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is(.prose, .markdown) a[href^="file://"]:hover {
+  background: var(--nb-chat-code-bg) !important;
+}
+
+/* 15.5 文件变更审阅条与悬停浮现操作栏 */
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="diff-bar"] {
+  border-radius: 12px !important;
+  background: var(--nb-chat-card-bg) !important;
+  border: 1px solid var(--nb-chat-card-border) !important;
+  transition: border-color 140ms ease, background 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="diff-bar"]:hover {
+  border-color: var(--nb-chat-card-border-hover) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="diff-review-btn"] {
+  border-radius: 8px !important;
+  background: var(--nb-chat-code-bg) !important;
+  border: 1px solid var(--nb-chat-chip-border) !important;
+  color: var(--nb-chat-code-fg) !important;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="diff-review-btn"]:hover {
+  background: color-mix(in srgb, var(--primary, #8ab4f8) 22%, transparent) !important;
+  border-color: var(--nb-chat-user-border-hover) !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-footer"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="ai-footer"] {
+  opacity: 0.62 !important;
+  transition: opacity 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-turn"]:hover [data-nb-chat-role="user-footer"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="ai-turn"]:hover [data-nb-chat-role="ai-footer"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-footer"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="ai-footer"]:hover {
+  opacity: 1 !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is([data-nb-chat-role="user-footer"], [data-nb-chat-role="ai-footer"]) button {
+  border-radius: 7px !important;
+  transition: background 140ms ease, color 140ms ease !important;
+}
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is([data-nb-chat-role="user-footer"], [data-nb-chat-role="ai-footer"]) button:hover {
+  background: var(--nb-chat-pill-hover) !important;
+}
+
+
 

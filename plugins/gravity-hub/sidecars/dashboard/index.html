@@ -16,7 +16,7 @@
           <div>
             <div class="nb-title-wrap">
               <h1 class="nb-title">引力中枢</h1>
-              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.19</span>
+              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.20</span>
               <span class="nb-cdp-pill" id="nb-cdp-pill">● 检测中</span>
             </div>
             <p class="nb-subtitle">Gravity Hub · Google Gemini 流光视觉、模型额度自动轮换与算力遥测驾驶舱</p>
@@ -107,6 +107,7 @@
           <div class="nb-inline-controls">
             <button type="button" class="nb-btn ghost nb-btn-sm" id="nb-btn-refresh-vault-quota" title="立即向宿主与语言服务强制拉取最新模型额度并刷新金库状态">↻ 刷新额度</button>
             <button type="button" class="nb-btn ghost nb-btn-sm" id="nb-btn-reset-offline-quota" title="当官方提前统一重置全部账号额度时，一键将离线备选账号的旧缓存标记为 100% 已重置">✓ 标记离线已重置</button>
+            <button type="button" class="nb-btn ghost nb-btn-sm" id="nb-btn-add-account" title="通过官方 Google OAuth 浏览器授权直接登记其他账号入库，无需退出当前登录会话（纯本地金库存储，零反代/零后台直连轮询）">+ 添加账号</button>
             <button type="button" class="nb-btn ghost" id="nb-btn-save-current-acct">+ 保存当前账号入库</button>
             <button type="button" class="nb-btn ghost nb-btn-sm" id="nb-btn-mask-accounts" title="一键对页面中所有账号邮箱进行星号脱敏（如 son****270@gmail.com），方便安全截图分享">🙈 隐藏账号</button>
             <label class="nb-switch-label">
@@ -635,6 +636,17 @@
 
           <div class="nb-form-row">
             <div>
+              <div class="nb-row-title">对话流沉浸布局 <span class="nb-badge ok">默认开启</span></div>
+              <div class="nb-muted">控制中央对话流的用户右置主题微玻璃气泡、结构化问答历史卡、思考过程胶囊、行内代码/引用卡与变更审阅条（纯静态悬停微交互，零常驻动画）</div>
+            </div>
+            <label class="nb-switch-label">
+              <input type="checkbox" id="nb-fx-chat-enabled" checked />
+              <span>启用对话流布局</span>
+            </label>
+          </div>
+
+          <div class="nb-form-row">
+            <div>
               <div class="nb-row-title">其他品牌特效 <span class="nb-badge ok">默认开启</span></div>
               <div class="nb-muted">控制引力中枢品牌头部旋转环与光影、激活标签渐变光晕、主按钮流光渐变及顶栏套件发光徽章</div>
             </div>
@@ -1060,6 +1072,68 @@
       <div class="nb-modal-actions">
         <button type="button" class="nb-btn ghost" id="nb-btn-cancel-uninstall">取消</button>
         <button type="button" class="nb-btn danger" id="nb-btn-confirm-uninstall" disabled>确认彻底清除并还原原生</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 添加备选账号弹窗（同源 Google OAuth 授权 / Refresh Token 导入） -->
+  <div id="nb-add-account-modal" class="nb-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="nb-add-account-title">
+    <div class="nb-modal nb-modal-oauth">
+      <div class="nb-modal-head">
+        <h3 class="nb-modal-title" id="nb-add-account-title">✦ 添加备选账号至引力金库</h3>
+        <button type="button" class="nb-modal-close" id="nb-btn-close-add-account" aria-label="关闭">×</button>
+      </div>
+      <div class="nb-modal-body">
+        <div class="nb-seg nb-oauth-seg" id="nb-add-acct-seg" role="tablist" aria-label="添加账号方式">
+          <button type="button" class="active" data-mode="oauth" role="tab" aria-selected="true">🌐 Google OAuth 授权</button>
+          <button type="button" data-mode="import" role="tab" aria-selected="false">🔑 Refresh Token / JSON 导入</button>
+        </div>
+
+        <div class="nb-oauth-safety-box">
+          🛡️ <b>合规防封设计</b>：仅复用 Antigravity 官方桌面端 OAuth 授权流程（PKCE），凭据仅写入本地 <code>accounts_vault.json</code>（权限 0o600），<b>不搭建反代、不直连 Cloud Code 轮询离线账号配额、也不退出您当前的登录会话</b>。新账号的真实额度与档位将在切入后由官方语言服务被动同步。
+        </div>
+
+        <!-- 页签 1：Google OAuth 浏览器授权 -->
+        <div id="nb-add-acct-panel-oauth" class="nb-oauth-panel">
+          <div class="nb-oauth-actions">
+            <button type="button" class="nb-btn primary" id="nb-btn-oauth-start">🌐 打开浏览器完成 Google 授权</button>
+            <button type="button" class="nb-btn ghost" id="nb-btn-oauth-regen" title="不自动弹出浏览器，仅生成一次性授权链接方便复制到其他 Chrome 配置文件或无痕窗口">🔗 仅生成授权链接</button>
+          </div>
+
+          <div id="nb-oauth-status-box" class="nb-oauth-status">点击上方按钮发起 Google 授权；完成后页面将自动接收回环回调并登记入库。</div>
+
+          <div id="nb-oauth-url-wrap" class="nb-oauth-field" style="display:none;">
+            <label class="nb-oauth-label" for="nb-oauth-url-input">授权链接（可复制后在其他浏览器或无痕窗口打开）</label>
+            <div class="nb-oauth-input-row">
+              <input type="text" id="nb-oauth-url-input" class="nb-input-text nb-oauth-input" readonly />
+              <button type="button" class="nb-btn ghost nb-btn-sm" id="nb-btn-oauth-copy">📋 复制链接</button>
+            </div>
+          </div>
+
+          <div id="nb-oauth-callback-wrap" class="nb-oauth-field" style="display:none;">
+            <label class="nb-oauth-label" for="nb-oauth-callback-input">手动输入回调地址（若浏览器未自动跳转回本地成功页，可复制地址栏完整 URL 粘贴到此处）</label>
+            <div class="nb-oauth-input-row">
+              <input type="text" id="nb-oauth-callback-input" class="nb-input-text nb-oauth-input" placeholder="粘贴完整回调地址，例如 http://localhost:xxxx/oauth-callback?state=...&code=..." />
+              <button type="button" class="nb-btn" id="nb-btn-oauth-complete">✓ 我已授权，继续</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 页签 2：Refresh Token / JSON 导入 -->
+        <div id="nb-add-acct-panel-import" class="nb-oauth-panel" style="display:none;">
+          <div class="nb-muted">仅支持导入同源 Antigravity Google OAuth 的 <code>refresh_token</code>、含 <code>refresh_token</code> 的 JSON 或 <code>go-keyring-base64:...</code> 凭据串。系统仅向 Google 官方 OAuth 端点验证令牌与邮箱后存入本地金库。</div>
+          <div class="nb-oauth-field">
+            <label class="nb-oauth-label" for="nb-import-token-input">凭据内容</label>
+            <textarea id="nb-import-token-input" class="nb-oauth-textarea" rows="4" placeholder="粘贴 1//0g... 格式的 refresh_token，或包含 refresh_token 的 JSON / go-keyring-base64:... 凭据串"></textarea>
+          </div>
+          <div class="nb-oauth-actions">
+            <button type="button" class="nb-btn primary" id="nb-btn-import-token-submit">✓ 验证并登记入库</button>
+          </div>
+          <div id="nb-import-token-status" class="nb-oauth-status" style="display:none;"></div>
+        </div>
+      </div>
+      <div class="nb-modal-actions">
+        <button type="button" class="nb-btn ghost" id="nb-btn-cancel-add-account">关闭</button>
       </div>
     </div>
   </div>

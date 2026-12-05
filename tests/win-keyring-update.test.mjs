@@ -1817,3 +1817,79 @@ test("Question card (Recommended) i18n rules and sidebar Plugins nav styling sta
   assert.ok(customCss.includes('[data-nb-sb-role="nav-item"][data-nb-sb-kind="plugins"]'));
   assert.ok(customCss.includes('svg[data-nb-sb-ico="plugins"]'));
 });
+
+test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account button, and residual i18n rules stay intact", () => {
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
+  const idxPatEnd = mainSrc.indexOf("],", idxPat);
+  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
+  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
+  const patterns = new Function(`return ${rawArrLiteral}`)();
+  const applyPattern = (input) => {
+    const trimmed = input.trim();
+    for (const p of patterns) {
+      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
+    }
+    return input;
+  };
+  assert.equal(applyPattern("1 question"), "1 个问题");
+  assert.equal(applyPattern("2 questions"), "2 个问题");
+  assert.equal(applyPattern("3/3 steps"), "3/3 步");
+  assert.equal(applyPattern("10m ago"), "10 分钟前");
+  assert.equal(applyPattern("53m ago"), "53 分钟前");
+  assert.equal(applyPattern("2h ago"), "2 小时前");
+
+  const indexHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  assert.ok(indexHtml.includes('class="nb-btn ghost nb-btn-sm" id="nb-btn-add-account"'), "#nb-btn-add-account must use ghost button style");
+  assert.ok(indexHtml.includes('id="nb-fx-chat-enabled"'), "index.html must expose #nb-fx-chat-enabled switch");
+
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appJs.includes('tv["--nb-fx-chat"] !== "off"'));
+  assert.ok(appJs.includes('nb-fx-chat-enabled') && appJs.includes('"--nb-fx-chat": on ? "on" : "off"'));
+
+  const rootCfgBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/config.json"));
+  const mirrorCfgBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/config.json"));
+  assert.equal(Buffer.compare(rootCfgBuf, mirrorCfgBuf), 0, "config.json mirror must stay byte-identical");
+  const cfg = JSON.parse(rootCfgBuf.toString("utf8"));
+  assert.equal(cfg.themeVars?.["--nb-fx-chat"], "on");
+
+  const rootI18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
+  const mirrorI18nBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
+  assert.equal(Buffer.compare(rootI18nBuf, mirrorI18nBuf), 0, "i18n.override.json mirror must stay byte-identical");
+  const i18nDict = JSON.parse(rootI18nBuf.toString("utf8"));
+  assert.equal(i18nDict["Just now"], "刚刚");
+  assert.equal(i18nDict["Review"], "审阅");
+
+  const rootJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const mirrorJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(rootJsBuf, mirrorJsBuf), 0, "custom.js mirror must stay byte-identical");
+  const customJs = rootJsBuf.toString("utf8");
+  for (const sym of [
+    "decorateChatStreamDom",
+    "ensureChatStreamObserver",
+    "clearChatStreamDecorations",
+    "data-nb-fx-chat",
+    "data-nb-chat-role",
+    '"--nb-fx-chat"'
+  ]) {
+    assert.ok(customJs.includes(sym), `custom.js missing ${sym}`);
+  }
+
+  const rootCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
+  const mirrorCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
+  assert.equal(Buffer.compare(rootCssBuf, mirrorCssBuf), 0, "custom.css mirror must stay byte-identical");
+  const customCss = rootCssBuf.toString("utf8");
+  const sec15Idx = customCss.indexOf("15. 中央对话流主题沉浸分层布局");
+  assert.ok(sec15Idx > 0, "custom.css must contain section 15");
+  const sec15 = customCss.slice(sec15Idx);
+  for (const sel of [
+    'html[data-nb-fx-chat="on"]',
+    '[data-nb-chat-role="user-bubble"]',
+    '[data-nb-chat-role="qa-card"]',
+    '[data-nb-chat-role="diff-bar"]',
+    '[data-nb-chat-role="worked-trigger"]'
+  ]) {
+    assert.ok(sec15.includes(sel), `Section 15 missing selector ${sel}`);
+  }
+  assert.equal(/@keyframes|\banimation\s*:/i.test(sec15), false, "Section 15 must have zero persistent @keyframes/animation");
+});

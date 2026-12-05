@@ -539,7 +539,7 @@
         const rawSummary =
           j.vaultCount >= 2
             ? `${monNote}轮换队列已就绪（共 ${j.vaultCount} 个账号${j.nextTargetEmail ? "，下一顺位：" + j.nextTargetEmail : ""}），可用 ↑/↓ 调整顺位${guardNote}${coolNote}${lastLog}`
-            : `${monNote}当前金库已存 ${j.vaultCount} 个账号。先点「+ 保存当前账号入库」，切换登录其他账号后再保存一次即可启用自动轮换${guardNote}${lastLog}`;
+            : `${monNote}当前金库已存 ${j.vaultCount} 个账号。点击「+ 添加账号」通过官方 Google OAuth 一键登记其他账号（无需退出当前会话），也可切换登录后点「+ 保存当前账号入库」${guardNote}${lastLog}`;
         summaryEl.textContent = maskEmailsInText(rawSummary);
       }
       if (listEl) {
@@ -626,7 +626,9 @@
                       return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val">${wHtml}${hHtml}</span></span>`;
                     })
                     .join("")}</div>`
-                : "";
+                : (!a.isCurrent
+                  ? `<div class="nb-acct-pool-tags"><span class="nb-pool-chip nb-pool-chip-muted">未切入同步额度（切入后由官方语言服务被动同步）</span></div>`
+                  : "");
             const agoLabel = !a.isCurrent && a.manualResetAt
               ? "手动标记已重置"
               : (a.snapshotUpdatedAt ? fmtSyncAgo(a.snapshotUpdatedAt) : "");
@@ -649,6 +651,7 @@
                 <div class="nb-order-actions">
                   <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${idx === 0 || a.isCurrent || (idx === 1 && accounts[0]?.isCurrent) ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "上移顺位"}">↑</button>
                   <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${idx === accounts.length - 1 || a.isCurrent ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "下移顺位"}">↓</button>
+                  ${a.authInvalid ? `<button type="button" class="nb-mini-btn nb-mini-reauth" data-reauth="${esc(a.email)}" title="通过官方 Google OAuth 重新授权刷新凭据">重新授权</button>` : ""}
                   ${!a.isCurrent ? `<button type="button" class="nb-mini-btn" data-switch="${esc(a.email)}">切换</button>` : ""}
                   ${!a.isCurrent ? `<button type="button" class="nb-mini-btn danger" data-delete="${esc(a.email)}" title="从备选金库移除">移除</button>` : ""}
                 </div>
@@ -722,6 +725,12 @@
             } finally {
               btn.disabled = false;
             }
+          });
+        });
+
+        listEl.querySelectorAll("button[data-reauth]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            openAddAccountModal({ loginHint: btn.dataset.reauth || "", mode: "oauth" });
           });
         });
       }
@@ -814,6 +823,298 @@
     await Promise.all([refreshQuota(false), syncAutoSwitch()]);
     showToast(maskAccountsState ? "🙈 已开启账号隐私脱敏，可安心截图分享" : "👁 已恢复完整账号显示");
   });
+
+  // 4.5 添加备选账号弹窗（同源 Google OAuth 浏览器授权 + Refresh Token 导入）
+  const addAcctModal = document.getElementById("nb-add-account-modal");
+  const addAcctSeg = document.getElementById("nb-add-acct-seg");
+  const addAcctPanelOAuth = document.getElementById("nb-add-acct-panel-oauth");
+  const addAcctPanelImport = document.getElementById("nb-add-acct-panel-import");
+  const oauthStartBtn = document.getElementById("nb-btn-oauth-start");
+  const oauthRegenBtn = document.getElementById("nb-btn-oauth-regen");
+  const oauthStatusBox = document.getElementById("nb-oauth-status-box");
+  const oauthUrlWrap = document.getElementById("nb-oauth-url-wrap");
+  const oauthUrlInput = document.getElementById("nb-oauth-url-input");
+  const oauthCopyBtn = document.getElementById("nb-btn-oauth-copy");
+  const oauthCallbackWrap = document.getElementById("nb-oauth-callback-wrap");
+  const oauthCallbackInput = document.getElementById("nb-oauth-callback-input");
+  const oauthCompleteBtn = document.getElementById("nb-btn-oauth-complete");
+  const importTokenInput = document.getElementById("nb-import-token-input");
+  const importTokenSubmitBtn = document.getElementById("nb-btn-import-token-submit");
+  const importTokenStatusBox = document.getElementById("nb-import-token-status");
+
+  let oauthPollTimer = null;
+  let activeOAuthSessionId = "";
+  let activeOAuthStatus = "idle";
+  let pendingOAuthLoginHint = "";
+
+  async function copyTextToClipboard(text) {
+    const value = String(text || "");
+    if (!value) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = value;
+      ta.setAttribute("readonly", "readonly");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      ta.style.pointerEvents = "none";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function stopOAuthPolling() {
+    if (oauthPollTimer) {
+      clearTimeout(oauthPollTimer);
+      oauthPollTimer = null;
+    }
+  }
+
+  function setStatusBox(el, kind, text) {
+    if (!el) return;
+    el.classList.remove("is-waiting", "is-ok", "is-err");
+    if (kind === "waiting") el.classList.add("is-waiting");
+    else if (kind === "ok") el.classList.add("is-ok");
+    else if (kind === "err") el.classList.add("is-err");
+    el.style.display = text ? "" : "none";
+    el.textContent = text || "";
+  }
+
+  function switchAddAccountMode(mode) {
+    const nextMode = mode === "import" ? "import" : "oauth";
+    if (addAcctSeg) {
+      addAcctSeg.querySelectorAll("button[data-mode]").forEach((btn) => {
+        const isActive = btn.dataset.mode === nextMode;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      });
+    }
+    if (addAcctPanelOAuth) addAcctPanelOAuth.style.display = nextMode === "oauth" ? "" : "none";
+    if (addAcctPanelImport) addAcctPanelImport.style.display = nextMode === "import" ? "" : "none";
+  }
+
+  function applyOAuthSessionState(j) {
+    if (!j || typeof j !== "object") return;
+    if (j.sessionId) activeOAuthSessionId = j.sessionId;
+    activeOAuthStatus = j.status || "idle";
+
+    if (j.authUrl) {
+      if (oauthUrlWrap) oauthUrlWrap.style.display = "";
+      if (oauthUrlInput) oauthUrlInput.value = j.authUrl;
+      if (oauthCallbackWrap) oauthCallbackWrap.style.display = "";
+    }
+
+    if (activeOAuthStatus === "pending") {
+      const hintTxt = pendingOAuthLoginHint ? `（目标账号：${maskAccountEmail(pendingOAuthLoginHint)}）` : "";
+      const msg = j.browserOpened
+        ? `⏳ 已打开系统浏览器，请在网页中完成 Google 授权并允许访问${hintTxt}；授权后将自动回传并入库。`
+        : `🔗 授权链接已生成${hintTxt}；请复制上方链接在浏览器打开，完成后若未自动回调可粘贴回调地址到下方。`;
+      setStatusBox(oauthStatusBox, "waiting", msg);
+    } else if (activeOAuthStatus === "exchanging") {
+      setStatusBox(oauthStatusBox, "waiting", "🔄 已收到授权码，正在向 Google 验证令牌并写入本地金库...");
+    } else if (activeOAuthStatus === "success") {
+      stopOAuthPolling();
+      const masked = maskAccountEmail(j.account?.email || "");
+      const verb = j.account?.updated ? "已刷新并更新" : "已成功登记";
+      setStatusBox(oauthStatusBox, "ok", `✓ ${verb}账号 ${masked} 至本地引力金库（未退出当前登录会话）。`);
+      showToast(`已登记账号 ${masked}`);
+      syncAutoSwitch();
+    } else if (activeOAuthStatus === "error" || activeOAuthStatus === "expired" || activeOAuthStatus === "cancelled") {
+      stopOAuthPolling();
+      const errText = j.error || (activeOAuthStatus === "expired" ? "授权会话已过期，请重新生成链接" : "授权会话已取消");
+      setStatusBox(oauthStatusBox, "err", `✕ ${errText}`);
+    } else if (j.ok === false && j.error) {
+      stopOAuthPolling();
+      setStatusBox(oauthStatusBox, "err", `✕ ${j.error}`);
+    }
+  }
+
+  async function pollOAuthStatus() {
+    stopOAuthPolling();
+    if (!addAcctModal || addAcctModal.style.display === "none") return;
+    if (!activeOAuthSessionId) return;
+    if (activeOAuthStatus !== "pending" && activeOAuthStatus !== "exchanging") return;
+
+    try {
+      const r = await apiFetch(`/api/accounts/oauth/status?sessionId=${encodeURIComponent(activeOAuthSessionId)}`, {
+        method: "GET"
+      });
+      const j = await r.json();
+      applyOAuthSessionState(j);
+    } catch {}
+
+    if (
+      addAcctModal &&
+      addAcctModal.style.display !== "none" &&
+      (activeOAuthStatus === "pending" || activeOAuthStatus === "exchanging")
+    ) {
+      oauthPollTimer = setTimeout(pollOAuthStatus, 1200);
+    }
+  }
+
+  async function startOAuthFlow({ openBrowser }) {
+    stopOAuthPolling();
+    if (oauthStartBtn) oauthStartBtn.disabled = true;
+    if (oauthRegenBtn) oauthRegenBtn.disabled = true;
+    setStatusBox(oauthStatusBox, "waiting", openBrowser ? "正在启动本地回环监听并打开浏览器..." : "正在生成一次性 PKCE 授权链接...");
+    try {
+      const r = await apiFetch("/api/accounts/oauth/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ openBrowser, loginHint: pendingOAuthLoginHint })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        setStatusBox(oauthStatusBox, "err", `✕ 启动授权失败：${j.error || "未知错误"}`);
+        return;
+      }
+      if (oauthCallbackInput) oauthCallbackInput.value = "";
+      applyOAuthSessionState(j);
+      if (j.status === "pending" || j.status === "exchanging") {
+        oauthPollTimer = setTimeout(pollOAuthStatus, 1200);
+      }
+    } catch (err) {
+      setStatusBox(oauthStatusBox, "err", `✕ 无法连接本地服务：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (oauthStartBtn) oauthStartBtn.disabled = false;
+      if (oauthRegenBtn) oauthRegenBtn.disabled = false;
+    }
+  }
+
+  async function completeManualOAuth() {
+    const rawCallback = String(oauthCallbackInput?.value || "").trim();
+    if (!rawCallback) {
+      setStatusBox(oauthStatusBox, "err", "请先粘贴完整的 localhost 回调地址");
+      return;
+    }
+    if (oauthCompleteBtn) oauthCompleteBtn.disabled = true;
+    setStatusBox(oauthStatusBox, "waiting", "🔄 正在校验回调并向 Google 换取令牌...");
+    try {
+      const r = await apiFetch("/api/accounts/oauth/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: activeOAuthSessionId, callbackUrl: rawCallback })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        setStatusBox(oauthStatusBox, "err", `✕ ${j.error || "完成授权失败"}`);
+        return;
+      }
+      if (oauthCallbackInput) oauthCallbackInput.value = "";
+      applyOAuthSessionState(j);
+    } catch (err) {
+      setStatusBox(oauthStatusBox, "err", `✕ 提交失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (oauthCompleteBtn) oauthCompleteBtn.disabled = false;
+    }
+  }
+
+  async function submitImportToken() {
+    const rawToken = String(importTokenInput?.value || "").trim();
+    if (!rawToken) {
+      setStatusBox(importTokenStatusBox, "err", "请先粘贴 Refresh Token、JSON 或 go-keyring-base64 凭据串");
+      return;
+    }
+    if (importTokenSubmitBtn) importTokenSubmitBtn.disabled = true;
+    setStatusBox(importTokenStatusBox, "waiting", "🔄 正在向 Google OAuth 校验令牌并获取账号邮箱...");
+    try {
+      const r = await apiFetch("/api/accounts/import-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input: rawToken })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) {
+        setStatusBox(importTokenStatusBox, "err", `✕ ${j.error || "导入失败"}`);
+        return;
+      }
+      if (importTokenInput) importTokenInput.value = "";
+      const masked = maskAccountEmail(j.account?.email || "");
+      const verb = j.account?.updated ? "已刷新并更新" : "已成功导入";
+      setStatusBox(importTokenStatusBox, "ok", `✓ ${verb}账号 ${masked} 至本地引力金库（未退出当前登录会话）。`);
+      showToast(`已导入账号 ${masked}`);
+      syncAutoSwitch();
+    } catch (err) {
+      setStatusBox(importTokenStatusBox, "err", `✕ 请求失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      if (importTokenSubmitBtn) importTokenSubmitBtn.disabled = false;
+    }
+  }
+
+  function openAddAccountModal({ loginHint = "", mode = "oauth" } = {}) {
+    if (!addAcctModal) return;
+    stopOAuthPolling();
+    activeOAuthSessionId = "";
+    activeOAuthStatus = "idle";
+    pendingOAuthLoginHint = String(loginHint || "").trim();
+    switchAddAccountMode(mode);
+    if (oauthUrlWrap) oauthUrlWrap.style.display = "none";
+    if (oauthUrlInput) oauthUrlInput.value = "";
+    if (oauthCallbackWrap) oauthCallbackWrap.style.display = "none";
+    if (oauthCallbackInput) oauthCallbackInput.value = "";
+    if (importTokenInput) importTokenInput.value = "";
+    setStatusBox(importTokenStatusBox, "", "");
+    const initTip = pendingOAuthLoginHint
+      ? `准备为失效账号 ${maskAccountEmail(pendingOAuthLoginHint)} 重新授权；点击下方按钮在浏览器重新登录同意即可刷新凭据。`
+      : "点击上方按钮发起 Google 授权；完成后页面将自动接收回环回调并登记入库。";
+    setStatusBox(oauthStatusBox, "", initTip);
+    addAcctModal.style.display = "flex";
+  }
+
+  function closeAddAccountModal() {
+    stopOAuthPolling();
+    const sid = activeOAuthSessionId;
+    const statusNow = activeOAuthStatus;
+    activeOAuthSessionId = "";
+    activeOAuthStatus = "idle";
+    pendingOAuthLoginHint = "";
+    if (importTokenInput) importTokenInput.value = "";
+    if (addAcctModal) addAcctModal.style.display = "none";
+    if (sid && statusNow === "pending") {
+      apiFetch("/api/accounts/oauth/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: sid })
+      }).catch(() => {});
+    }
+  }
+
+  document.getElementById("nb-btn-add-account")?.addEventListener("click", () => {
+    openAddAccountModal({ mode: "oauth" });
+  });
+  document.getElementById("nb-btn-close-add-account")?.addEventListener("click", closeAddAccountModal);
+  document.getElementById("nb-btn-cancel-add-account")?.addEventListener("click", closeAddAccountModal);
+  addAcctModal?.addEventListener("click", (e) => {
+    if (e.target === addAcctModal) closeAddAccountModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && addAcctModal && addAcctModal.style.display !== "none") {
+      closeAddAccountModal();
+    }
+  });
+  addAcctSeg?.querySelectorAll("button[data-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      switchAddAccountMode(btn.dataset.mode || "oauth");
+    });
+  });
+  oauthStartBtn?.addEventListener("click", () => startOAuthFlow({ openBrowser: true }));
+  oauthRegenBtn?.addEventListener("click", () => startOAuthFlow({ openBrowser: false }));
+  oauthCopyBtn?.addEventListener("click", async () => {
+    const ok = await copyTextToClipboard(oauthUrlInput?.value || "");
+    showToast(ok ? "已复制 Google OAuth 授权链接" : "复制失败，请手动选中链接复制");
+  });
+  oauthCompleteBtn?.addEventListener("click", completeManualOAuth);
+  importTokenSubmitBtn?.addEventListener("click", submitImportToken);
 
   // 5. 全量会话与全局 SQLite 遥测引擎 + 交互式图表 + 热力图
   const MODEL_COLORS = ["#3B82F6", "#F59E0B", "#10B981", "#8B5CF6", "#EC4899", "#06B6D4", "#6366F1", "#14B8A6"];
@@ -2899,6 +3200,7 @@
           ? tv["--nb-fx-composer"] !== "off"
           : tv["--nb-glow-play-state"] !== "paused";
         const popoversFxOn = tv["--nb-fx-popovers"] !== "off";
+        const chatFxOn = tv["--nb-fx-chat"] !== "off";
         const brandFxOn = tv["--nb-fx-brand"] !== "off";
 
         document.documentElement.dataset.nbFxBrand = brandFxOn ? "on" : "off";
@@ -2906,11 +3208,13 @@
         const sbFxEl = document.getElementById("nb-fx-sidebar-enabled");
         const compFxEl = document.getElementById("nb-fx-composer-enabled");
         const popFxEl = document.getElementById("nb-fx-popovers-enabled");
+        const chatFxEl = document.getElementById("nb-fx-chat-enabled");
         const brandFxEl = document.getElementById("nb-fx-brand-enabled");
         const compParamsEl = document.getElementById("nb-composer-fx-params");
         if (sbFxEl) sbFxEl.checked = sidebarFxOn;
         if (compFxEl) compFxEl.checked = composerFxOn;
         if (popFxEl) popFxEl.checked = popoversFxOn;
+        if (chatFxEl) chatFxEl.checked = chatFxOn;
         if (brandFxEl) brandFxEl.checked = brandFxOn;
         if (compParamsEl) compParamsEl.classList.toggle("is-dimmed", !composerFxOn);
 
@@ -3247,6 +3551,14 @@
     patchConfig(
       { themeVars: { "--nb-fx-popovers": on ? "on" : "off" } },
       on ? "已开启浮窗与菜单主题流光特效" : "已关闭浮窗动态流光（保留统一玻璃底色与 1px 静态边框）"
+    );
+  });
+
+  document.getElementById("nb-fx-chat-enabled")?.addEventListener("change", (e) => {
+    const on = Boolean(e.currentTarget.checked);
+    patchConfig(
+      { themeVars: { "--nb-fx-chat": on ? "on" : "off" } },
+      on ? "已开启中央对话流主题沉浸布局" : "已关闭对话流沉浸布局（还原原生消息流样式）"
     );
   });
 
