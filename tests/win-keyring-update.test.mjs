@@ -1893,3 +1893,360 @@ test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account butto
   }
   assert.equal(/@keyframes|\banimation\s*:/i.test(sec15), false, "Section 15 must have zero persistent @keyframes/animation");
 });
+
+test("quota sweep silently probes all accounts via official LS bridge, isolates auto-switch, restores original, and enforces cooldown", async () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-quota-sweep-ok-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dataDir, "suite-auto-switch.json"),
+    JSON.stringify({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 90,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 90,
+      cooldownMinutes: 10,
+      reloadWindow: true,
+      accountOrder: ["orig@gmail.com", "off1@gmail.com", "off2@gmail.com"],
+      accountQuotaSnapshots: {}
+    }, null, 2),
+    "utf8"
+  );
+
+  let activeEmail = "orig@gmail.com";
+  let lsAdoptedEmail = "orig@gmail.com";
+  let reloadCalls = 0;
+  const switchLog = [];
+  const syncProfileLog = [];
+  const sampleByEmail = {
+    "orig@gmail.com": {
+      email: "orig@gmail.com",
+      planName: "Google AI Pro",
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 95, fiveHourPct: 98, weeklyResetTime: "2026-12-13T10:00:00Z", fiveHourResetTime: "2026-12-06T19:00:00Z" }]
+    },
+    "off1@gmail.com": {
+      email: "off1@gmail.com",
+      planName: "Google AI Ultra",
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 42, fiveHourPct: 100, weeklyResetTime: "2026-12-10T10:00:00Z", fiveHourResetTime: "" }]
+    },
+    "off2@gmail.com": {
+      email: "off2@gmail.com",
+      planName: "Google AI Pro",
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 77, fiveHourPct: 80, weeklyResetTime: "2026-12-11T10:00:00Z", fiveHourResetTime: "2026-12-06T18:30:00Z" }]
+    }
+  };
+
+  const accountVault = {
+    listAccounts: () => ({
+      currentEmail: activeEmail,
+      accounts: ["orig@gmail.com", "off1@gmail.com", "off2@gmail.com"].map((em) => ({
+        email: em,
+        isCurrent: em === activeEmail,
+        isPro: true,
+        planName: "Pro"
+      }))
+    }),
+    getCurrentKeychainAccount: () => ({ email: activeEmail, payload: "{}" }),
+    saveCurrentAccount: (em) => ({ success: true, email: em }),
+    syncProfile: (p) => {
+      syncProfileLog.push(p);
+      return true;
+    },
+    refreshAccountBeforeSwitch: async () => ({ refreshed: true, fresh: true, expired: false }),
+    switchAccount: (email, opts) => {
+      switchLog.push({ email, silentProbe: Boolean(opts?.silentProbe) });
+      activeEmail = email;
+      return { success: true, email };
+    }
+  };
+
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault,
+    reloadHostWindow: async () => { reloadCalls += 1; return true; },
+    triggerHostAuthSync: async () => { lsAdoptedEmail = activeEmail; return true; },
+    probeHostLsQuota: async () => {
+      const snap = sampleByEmail[lsAdoptedEmail];
+      return snap ? JSON.parse(JSON.stringify(snap)) : null;
+    },
+    queryHostAgentBusy: async () => false,
+    isCdpConnected: () => true,
+    quotaSweepCooldownMs: 5 * 60 * 1000,
+    quotaSweepPollDelaysMs: [15, 25],
+    quotaSweepRestoreDelaysMs: [15, 25]
+  });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postSweep = routes.get("POST /api/suite-quota/sweep");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+
+    const startRes = await postSweep({});
+    assert.equal(startRes.ok, true);
+    assert.equal(startRes.started, true);
+
+    // 巡检期间模拟宿主自动切号上报 & 状态轮询：必须完全隔离（不切号、不乱序、不污染 cachedQuota）
+    await new Promise((r) => setTimeout(r, 10));
+    const midPost = postQuota(sampleByEmail["off1@gmail.com"]);
+    assert.equal(midPost.suppressedBySweep, true);
+    assert.equal(midPost.autoSwitch.reason, "quota_sweep_active");
+
+    const midState = getAuto({});
+    assert.equal(midState.currentEmail, "orig@gmail.com", "getAutoSwitchState must stay pinned on originalEmail during sweep");
+    assert.deepEqual(midState.config.accountOrder, ["orig@gmail.com", "off1@gmail.com", "off2@gmail.com"]);
+
+    const finalSweep = await ext.waitQuotaSweepDone();
+    assert.equal(finalSweep.active, false);
+    assert.equal(finalSweep.phase, "completed");
+    assert.equal(finalSweep.restored, true);
+    assert.equal(finalSweep.updatedCount, 3);
+    assert.equal(reloadCalls, 0, "silent quota sweep must never reload host window");
+    assert.equal(activeEmail, "orig@gmail.com", "must restore original account");
+    assert.equal(lsAdoptedEmail, "orig@gmail.com", "LS must adopt original account back");
+    assert.deepEqual(switchLog, [
+      { email: "off1@gmail.com", silentProbe: true },
+      { email: "off2@gmail.com", silentProbe: true },
+      { email: "orig@gmail.com", silentProbe: true }
+    ]);
+
+    const afterState = getAuto({});
+    assert.equal(afterState.currentEmail, "orig@gmail.com");
+    const off1 = afterState.accounts.find((a) => a.email === "off1@gmail.com");
+    const off2 = afterState.accounts.find((a) => a.email === "off2@gmail.com");
+    assert.equal(off1.pools[0].weeklyPct, 42);
+    assert.equal(off2.pools[0].weeklyPct, 77);
+    assert.equal(ext.getQuotaCache()?.email, "orig@gmail.com", "cachedQuota must stay pinned to original account");
+    assert.ok(syncProfileLog.some((p) => p.email === "off1@gmail.com" && p.planName === "Google AI Ultra"));
+
+    // 完成后立即二次触发必须命中 5 分钟防风控冷却
+    const secondRes = await postSweep({});
+    assert.equal(secondRes.ok, false);
+    assert.ok(secondRes.cooldownRemainingSec > 0);
+  } finally {
+    ext.closeBridge();
+    if (prevLsAddr !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    else delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    if (prevLsCsrf !== undefined) process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsCsrf;
+    else delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("quota sweep enforces busy/save guards, skips invalid_grant, fail-fasts unsupported LS, and supports cancellation", async () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const mkBase = (extraVault = {}, extraInit = {}) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-quota-sweep-guard-"));
+    const dataDir = path.join(tmpRoot, "data");
+    fs.mkdirSync(dataDir, { recursive: true });
+    let activeEmail = extraInit.initialEmail || "orig@gmail.com";
+    const switchCalls = [];
+    const accountsList = extraInit.accountsList || ["orig@gmail.com", "bad@gmail.com", "good@gmail.com"];
+    const accountVault = {
+      listAccounts: () => ({
+        currentEmail: activeEmail,
+        accounts: accountsList.map((em) => ({ email: em, isCurrent: em === activeEmail, isPro: true, planName: "Pro" }))
+      }),
+      getCurrentKeychainAccount: () => ({ email: activeEmail, payload: "{}" }),
+      saveCurrentAccount: (em) => ({ success: true, email: em }),
+      refreshAccountBeforeSwitch: async (em) => {
+        if (em === "bad@gmail.com") return { refreshed: false, fresh: false, invalidGrant: true, expired: true, error: "invalid_grant" };
+        return { refreshed: true, fresh: true, expired: false };
+      },
+      switchAccount: (em, opts) => {
+        switchCalls.push({ email: em, silentProbe: Boolean(opts?.silentProbe) });
+        activeEmail = em;
+        return { success: true, email: em };
+      },
+      ...extraVault
+    };
+    const ext = initSuiteExtensions({
+      dataDir,
+      pluginRoot: path.resolve("plugins/gravity-hub"),
+      accountVault,
+      triggerHostAuthSync: async () => true,
+      probeHostLsQuota: async () => ({
+        email: activeEmail,
+        planName: "Pro",
+        groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 88, fiveHourPct: 90 }]
+      }),
+      queryHostAgentBusy: async () => false,
+      isCdpConnected: () => true,
+      quotaSweepCooldownMs: 5 * 60 * 1000,
+      quotaSweepPollDelaysMs: [15, 25],
+      quotaSweepRestoreDelaysMs: [15, 25],
+      ...extraInit.overrides
+    });
+    return { tmpRoot, ext, switchCalls, getActive: () => activeEmail };
+  };
+
+  // 1) 对话忙拦截
+  {
+    const env = mkBase({}, { overrides: { queryHostAgentBusy: async () => true } });
+    try {
+      const r = await env.ext.startQuotaSweep();
+      assert.equal(r.ok, false);
+      assert.equal(r.busy, true);
+      assert.equal(env.switchCalls.length, 0);
+    } finally {
+      env.ext.closeBridge();
+      fs.rmSync(env.tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  // 2) 当前在线账号未入库拦截
+  {
+    const env = mkBase(
+      {
+        listAccounts: () => ({
+          currentEmail: "unsaved@gmail.com",
+          accounts: [
+            { email: "bad@gmail.com", isCurrent: false, isPro: true },
+            { email: "good@gmail.com", isCurrent: false, isPro: true }
+          ]
+        })
+      },
+      { initialEmail: "unsaved@gmail.com" }
+    );
+    try {
+      const r = await env.ext.startQuotaSweep();
+      assert.equal(r.ok, false);
+      assert.equal(r.needSaveCurrent, true);
+      assert.equal(env.switchCalls.length, 0);
+    } finally {
+      env.ext.closeBridge();
+      fs.rmSync(env.tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  // 3) invalid_grant 离线号跳过不写钥匙串，后续正常号完成并切回原号
+  {
+    const env = mkBase();
+    try {
+      const r = await env.ext.startQuotaSweep();
+      assert.equal(r.ok, true);
+      const done = await env.ext.waitQuotaSweepDone();
+      assert.equal(done.phase, "completed");
+      assert.equal(done.skippedCount, 1);
+      assert.equal(done.updatedCount, 2);
+      assert.equal(env.switchCalls.some((c) => c.email === "bad@gmail.com"), false, "must never switch keychain to invalid_grant account");
+      assert.equal(env.getActive(), "orig@gmail.com");
+    } finally {
+      env.ext.closeBridge();
+      fs.rmSync(env.tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  // 4) 首离线号无法无重载接管时快速失败并切回原号，不施加冷却
+  {
+    const env = mkBase({}, {
+      accountsList: ["orig@gmail.com", "off1@gmail.com", "off2@gmail.com"],
+      overrides: {
+        probeHostLsQuota: async () => ({
+          email: "orig@gmail.com",
+          planName: "Pro",
+          groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 90, fiveHourPct: 90 }]
+        })
+      }
+    });
+    try {
+      const r = await env.ext.startQuotaSweep();
+      assert.equal(r.ok, true);
+      const done = await env.ext.waitQuotaSweepDone();
+      assert.equal(done.phase, "unsupported");
+      assert.equal(done.stoppedReason, "ls_silent_adopt_unsupported");
+      assert.equal(done.restored, true);
+      assert.equal(done.cooldownRemainingSec, 0, "fail-fast unsupported must not impose cooldown");
+      assert.equal(env.switchCalls.some((c) => c.email === "off2@gmail.com"), false, "fail-fast must stop before probing second offline account");
+      assert.equal(env.getActive(), "orig@gmail.com");
+    } finally {
+      env.ext.closeBridge();
+      fs.rmSync(env.tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  // 5) 巡检中途取消立刻中止并安全切回原号
+  {
+    const env = mkBase({}, {
+      accountsList: ["orig@gmail.com", "off1@gmail.com", "off2@gmail.com"],
+      overrides: {
+        quotaSweepPollDelaysMs: [80, 80]
+      }
+    });
+    try {
+      const r = await env.ext.startQuotaSweep();
+      assert.equal(r.ok, true);
+      await new Promise((res) => setTimeout(res, 25));
+      const cancelRes = env.ext.cancelQuotaSweep();
+      assert.equal(cancelRes.cancelled, true);
+      const done = await env.ext.waitQuotaSweepDone();
+      assert.equal(done.active, false);
+      assert.equal(done.phase, "cancelled");
+      assert.equal(done.restored, true);
+      assert.equal(env.getActive(), "orig@gmail.com");
+    } finally {
+      env.ext.closeBridge();
+      fs.rmSync(env.tmpRoot, { recursive: true, force: true });
+    }
+  }
+  if (prevLsAddr !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+  else delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  if (prevLsCsrf !== undefined) process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsCsrf;
+  else delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+});
+
+test("quota sweep UI wiring, custom.js mirror, main.mjs bridge, and zero-Cloud-Code compliance guardrails stay intact", () => {
+  const customRoot = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const customMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(customRoot, customMirror), 0, "custom.js mirror must stay byte-identical");
+  const customTxt = customRoot.toString("utf8");
+  assert.ok(customTxt.includes("fetchRawLsQuotaPayload"));
+  assert.ok(customTxt.includes("probeLsQuota"));
+
+  const mainTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainTxt.includes("probeHostLsQuota"));
+  assert.ok(mainTxt.includes("silentProbe"));
+  assert.ok(mainTxt.includes("isQuotaSweepActive"));
+
+  const suiteTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  for (const txt of [customTxt, mainTxt, suiteTxt]) {
+    assert.equal(
+      /cloudcode-pa|daily-cloudcode-pa|loadCodeAssist|streamGenerateContent/i.test(txt),
+      false,
+      "quota sweep must never contact Cloud Code private endpoints"
+    );
+  }
+  for (const txt of [customTxt, suiteTxt]) {
+    assert.equal(
+      /fetchAvailableModels/i.test(txt),
+      false,
+      "quota sweep bridge must not call fetchAvailableModels"
+    );
+  }
+
+  const htmlTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  assert.ok(htmlTxt.includes('id="nb-btn-sweep-all-quota"'));
+  assert.ok(htmlTxt.includes('id="nb-sweep-banner"'));
+  assert.ok(htmlTxt.includes('id="nb-btn-cancel-sweep"'));
+
+  const cssTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  assert.ok(cssTxt.includes(".nb-sweep-banner"));
+  assert.ok(cssTxt.includes(".nb-order-item.is-probing"));
+
+  const appTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appTxt.includes("/api/suite-quota/sweep"));
+  assert.ok(appTxt.includes("nb-btn-sweep-all-quota"));
+  assert.ok(appTxt.includes("nb-btn-cancel-sweep"));
+});
+

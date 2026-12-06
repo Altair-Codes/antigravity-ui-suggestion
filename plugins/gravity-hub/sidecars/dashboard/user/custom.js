@@ -1563,6 +1563,7 @@ try {
     decorateUsageSubmenus,
     isQuotaPopoverOpen: () => isQuotaPopoverOpen(),
     syncLsAuth,
+    probeLsQuota: () => fetchRawLsQuotaPayload(3000),
     syncQuota: (force) => syncNativeModelQuotas(force)
   };
 
@@ -1652,9 +1653,127 @@ try {
     } catch {}
   }
 
+  async function fetchRawLsQuotaPayload(timeoutMs = 2500) {
+    const csrf = window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken;
+    if (!csrf) return null;
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, Math.max(800, Number(timeoutMs) || 2500)) : null;
+    try {
+      const reqOpts = {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Codeium-Csrf-Token": csrf
+        },
+        body: JSON.stringify({}),
+        signal: ac ? ac.signal : undefined
+      };
+      const [statusRes, summaryRes] = await Promise.allSettled([
+        fetch("/exa.language_server_pb.LanguageServerService/GetUserStatus", reqOpts).then((r) => (r.ok ? r.json() : null)),
+        fetch("/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary", reqOpts).then((r) => (r.ok ? r.json() : null))
+      ]);
+
+      const us = (statusRes.status === "fulfilled" && statusRes.value && statusRes.value.userStatus) || {};
+      const summaryGroups =
+        (summaryRes.status === "fulfilled" && summaryRes.value && summaryRes.value.response && summaryRes.value.response.groups) || [];
+
+      let groups = [];
+      if (Array.isArray(summaryGroups) && summaryGroups.length > 0) {
+        const readBucketPct = (bk) => {
+          if (!bk || typeof bk !== "object") return null;
+          if (typeof bk.remainingFraction === "number") return Math.round(bk.remainingFraction * 100);
+          if (bk.disabled === true || (bk.resetTime && bk.remainingFraction === undefined)) return 0;
+          return null;
+        };
+        groups = summaryGroups
+          .filter((g) => {
+            const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+            if (/\bargon\b/i.test(String(g?.displayName || g?.groupId || ""))) return false;
+            return !buckets.some((bk) => /\bargon\b/i.test(String(bk?.bucketId || "")));
+          })
+          .map((g) => {
+          const buckets = Array.isArray(g.buckets) ? g.buckets : [];
+          const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
+          const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
+          const weeklyPct = readBucketPct(weekly);
+          const fiveHourPct = readBucketPct(fiveH);
+          let cnLabel = g.displayName || "模型池";
+          if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
+          else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
+          return {
+            key: (weekly && weekly.bucketId) || (fiveH && fiveH.bucketId) || cnLabel,
+            label: cnLabel,
+            description: g.description || "",
+            weeklyBucketId: (weekly && weekly.bucketId) || "",
+            weeklyPct,
+            weeklyResetTime: (weekly && weekly.resetTime) || "",
+            fiveHourPct,
+            fiveHourResetTime: (fiveH && fiveH.resetTime) || "",
+            pct: weeklyPct !== null ? weeklyPct : fiveHourPct,
+            resetTime: (weekly && weekly.resetTime) || (fiveH && fiveH.resetTime) || ""
+          };
+        });
+      } else {
+        // 回退至 GetUserStatus 的单模型额度聚合
+        const configs = (us.cascadeModelConfigData && us.cascadeModelConfigData.clientModelConfigs) || [];
+        const bucketMap = new Map();
+        for (const c of configs) {
+          const label = String(c.label || "");
+          if (/\bargon\b/i.test(label)) continue;
+          const rem = c.quotaInfo && typeof c.quotaInfo.remainingFraction === "number" ? c.quotaInfo.remainingFraction : null;
+          const resetTime = (c.quotaInfo && c.quotaInfo.resetTime) || "";
+          if (rem === null) continue;
+          let groupKey = "gemini-weekly";
+          let groupLabel = "Gemini 核心池";
+          if (/Claude|GPT/i.test(label)) {
+            groupKey = "3p-weekly";
+            groupLabel = "Claude / GPT";
+          }
+          const pct = Math.round(rem * 100);
+          const prev = bucketMap.get(groupKey);
+          if (!prev) {
+            bucketMap.set(groupKey, {
+              key: groupKey,
+              weeklyBucketId: groupKey,
+              label: groupLabel,
+              weeklyPct: pct,
+              weeklyResetTime: "",
+              fiveHourPct: pct,
+              fiveHourResetTime: resetTime,
+              pct,
+              resetTime,
+              source: "fallback"
+            });
+          } else if (pct < prev.pct) {
+            prev.pct = pct;
+            prev.weeklyPct = pct;
+            prev.fiveHourPct = pct;
+            if (resetTime) {
+              prev.resetTime = resetTime;
+              prev.fiveHourResetTime = resetTime;
+            }
+          }
+        }
+        groups = Array.from(bucketMap.values());
+      }
+
+      if (groups.length > 0) {
+        return {
+          email: us.email || "",
+          planName: (us.planStatus && us.planStatus.planInfo && us.planStatus.planInfo.planName) || (us.userTier && us.userTier.name) || "",
+          groups
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function syncNativeModelQuotas(force = false) {
     const b = window.__AG_SUITE_BRIDGE__;
-    const csrf = window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken;
     if (!b) return { ok: false, refreshed: false, updatedAt: quotaState.updatedAt || 0 };
     if (quotaState.inFlightPromise) {
       if (!force) return await quotaState.inFlightPromise;
@@ -1669,122 +1788,8 @@ try {
     const run = (async () => {
       let liveOk = false;
       try {
-        let payload = null;
+        let payload = await fetchRawLsQuotaPayload(2500);
         let autoSwitchNotice = null;
-
-      if (csrf) {
-        const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
-        const timer = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 2500) : null;
-        try {
-          const reqOpts = {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-Codeium-Csrf-Token": csrf
-            },
-            body: JSON.stringify({}),
-            signal: ac ? ac.signal : undefined
-          };
-          const [statusRes, summaryRes] = await Promise.allSettled([
-            fetch("/exa.language_server_pb.LanguageServerService/GetUserStatus", reqOpts).then((r) => (r.ok ? r.json() : null)),
-            fetch("/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary", reqOpts).then((r) => (r.ok ? r.json() : null))
-          ]);
-
-          const us = (statusRes.status === "fulfilled" && statusRes.value && statusRes.value.userStatus) || {};
-          const summaryGroups =
-            (summaryRes.status === "fulfilled" && summaryRes.value && summaryRes.value.response && summaryRes.value.response.groups) || [];
-
-          let groups = [];
-          if (Array.isArray(summaryGroups) && summaryGroups.length > 0) {
-            const readBucketPct = (bk) => {
-              if (!bk || typeof bk !== "object") return null;
-              if (typeof bk.remainingFraction === "number") return Math.round(bk.remainingFraction * 100);
-              if (bk.disabled === true || (bk.resetTime && bk.remainingFraction === undefined)) return 0;
-              return null;
-            };
-            groups = summaryGroups
-              .filter((g) => {
-                const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
-                if (/\bargon\b/i.test(String(g?.displayName || g?.groupId || ""))) return false;
-                return !buckets.some((bk) => /\bargon\b/i.test(String(bk?.bucketId || "")));
-              })
-              .map((g) => {
-              const buckets = Array.isArray(g.buckets) ? g.buckets : [];
-              const weekly = buckets.find((bk) => bk.window === "weekly" || /weekly/i.test(bk.bucketId || ""));
-              const fiveH = buckets.find((bk) => bk.window === "5h" || /5h/i.test(bk.bucketId || ""));
-              const weeklyPct = readBucketPct(weekly);
-              const fiveHourPct = readBucketPct(fiveH);
-              let cnLabel = g.displayName || "模型池";
-              if (/Gemini Models/i.test(cnLabel)) cnLabel = "Gemini 核心池";
-              else if (/Claude and GPT/i.test(cnLabel)) cnLabel = "Claude / GPT";
-              return {
-                key: (weekly && weekly.bucketId) || (fiveH && fiveH.bucketId) || cnLabel,
-                label: cnLabel,
-                description: g.description || "",
-                weeklyBucketId: (weekly && weekly.bucketId) || "",
-                weeklyPct,
-                weeklyResetTime: (weekly && weekly.resetTime) || "",
-                fiveHourPct,
-                fiveHourResetTime: (fiveH && fiveH.resetTime) || "",
-                pct: weeklyPct !== null ? weeklyPct : fiveHourPct,
-                resetTime: (weekly && weekly.resetTime) || (fiveH && fiveH.resetTime) || ""
-              };
-            });
-          } else {
-            // 回退至 GetUserStatus 的单模型额度聚合
-            const configs = (us.cascadeModelConfigData && us.cascadeModelConfigData.clientModelConfigs) || [];
-            const bucketMap = new Map();
-            for (const c of configs) {
-              const label = String(c.label || "");
-              if (/\bargon\b/i.test(label)) continue;
-              const rem = c.quotaInfo && typeof c.quotaInfo.remainingFraction === "number" ? c.quotaInfo.remainingFraction : null;
-              const resetTime = (c.quotaInfo && c.quotaInfo.resetTime) || "";
-              if (rem === null) continue;
-              let groupKey = "gemini-weekly";
-              let groupLabel = "Gemini 核心池";
-              if (/Claude|GPT/i.test(label)) {
-                groupKey = "3p-weekly";
-                groupLabel = "Claude / GPT";
-              }
-              const pct = Math.round(rem * 100);
-              const prev = bucketMap.get(groupKey);
-              if (!prev) {
-                bucketMap.set(groupKey, {
-                  key: groupKey,
-                  weeklyBucketId: groupKey,
-                  label: groupLabel,
-                  weeklyPct: pct,
-                  weeklyResetTime: "",
-                  fiveHourPct: pct,
-                  fiveHourResetTime: resetTime,
-                  pct,
-                  resetTime,
-                  source: "fallback"
-                });
-              } else if (pct < prev.pct) {
-                prev.pct = pct;
-                prev.weeklyPct = pct;
-                prev.fiveHourPct = pct;
-                if (resetTime) {
-                  prev.resetTime = resetTime;
-                  prev.fiveHourResetTime = resetTime;
-                }
-              }
-            }
-            groups = Array.from(bucketMap.values());
-          }
-
-          if (groups.length > 0) {
-            payload = {
-              email: us.email || "",
-              planName: (us.planStatus && us.planStatus.planInfo && us.planStatus.planInfo.planName) || (us.userTier && us.userTier.name) || "",
-              groups
-            };
-          }
-        } catch {} finally {
-          if (timer) clearTimeout(timer);
-        }
-      }
 
       const agentBusy = Boolean(
         document.querySelector('button[data-testid="input-cancel-button"], button[data-testid="stop-button"]') ||

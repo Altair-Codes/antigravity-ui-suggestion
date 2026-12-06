@@ -455,6 +455,97 @@
 
   // 4. 多账号备选金库与自动切号
   let latestOrderedEmails = [];
+  let quotaSweepPollTimer = null;
+  let quotaSweepObservedActive = false;
+  let lastNotifiedSweepFinishedAt = 0;
+  const SWEEP_BTN_DEFAULT_TITLE = "静默通过本地官方语言服务依次读取金库内全部账号的真实周/5h额度，完成后自动切回原账号（需对话空闲，冷却 5 分钟，不直连私有接口）";
+
+  function stopQuotaSweepPolling() {
+    if (quotaSweepPollTimer) {
+      clearInterval(quotaSweepPollTimer);
+      quotaSweepPollTimer = null;
+    }
+  }
+
+  function startQuotaSweepPolling() {
+    if (quotaSweepPollTimer) return;
+    quotaSweepPollTimer = setInterval(() => {
+      syncAutoSwitch().catch(() => {});
+    }, 900);
+  }
+
+  function renderQuotaSweepState(sweep) {
+    const s = sweep && typeof sweep === "object" ? sweep : null;
+    const active = Boolean(s?.active);
+    const sweepBtn = document.getElementById("nb-btn-sweep-all-quota");
+    const refreshBtn = document.getElementById("nb-btn-refresh-vault-quota");
+    const resetOfflineBtn = document.getElementById("nb-btn-reset-offline-quota");
+    const banner = document.getElementById("nb-sweep-banner");
+    const textEl = document.getElementById("nb-sweep-text");
+    const fillEl = document.getElementById("nb-sweep-bar-fill");
+    const cancelBtn = document.getElementById("nb-btn-cancel-sweep");
+
+    if (sweepBtn) {
+      sweepBtn.disabled = active;
+      sweepBtn.textContent = active ? "↻ 巡检中..." : "↻ 巡检全部额度";
+      const cdSec = Number(s?.cooldownRemainingSec) || 0;
+      sweepBtn.title = !active && cdSec > 0
+        ? `${SWEEP_BTN_DEFAULT_TITLE}（冷却剩余约 ${cdSec >= 60 ? `${Math.ceil(cdSec / 60)} 分钟` : `${cdSec} 秒`}）`
+        : SWEEP_BTN_DEFAULT_TITLE;
+    }
+    if (refreshBtn) refreshBtn.disabled = active;
+    if (resetOfflineBtn) resetOfflineBtn.disabled = active;
+
+    if (active) {
+      quotaSweepObservedActive = true;
+      startQuotaSweepPolling();
+      if (banner) {
+        banner.style.display = "flex";
+        banner.classList.remove("is-warn");
+      }
+      if (textEl) {
+        const msg = s.message || `正在巡检全部账号额度（${Number(s.completed) || 0}/${Number(s.total) || 0}）...`;
+        textEl.textContent = maskEmailsInText(msg);
+      }
+      if (fillEl) {
+        const total = Math.max(1, Number(s.total) || 1);
+        const comp = Math.max(0, Math.min(total, Number(s.completed) || 0));
+        const pct = s.phase === "restoring" ? 96 : Math.round((comp / total) * 100);
+        fillEl.style.width = `${pct}%`;
+      }
+      if (cancelBtn) {
+        cancelBtn.style.display = s.phase === "restoring" ? "none" : "inline-flex";
+        cancelBtn.disabled = Boolean(s.cancelRequested);
+        cancelBtn.textContent = s.cancelRequested ? "正在取消..." : "取消巡检";
+      }
+      return;
+    }
+
+    stopQuotaSweepPolling();
+    const finishedAt = Number(s?.finishedAt) || 0;
+    if (quotaSweepObservedActive && finishedAt > 0 && finishedAt !== lastNotifiedSweepFinishedAt) {
+      quotaSweepObservedActive = false;
+      lastNotifiedSweepFinishedAt = finishedAt;
+      refreshQuota(false).catch(() => {});
+      if (s?.message) {
+        showToast(maskEmailsInText(s.message));
+      }
+    }
+
+    if (s && s.restored === false && s.phase === "restore_failed" && finishedAt > 0) {
+      if (banner) {
+        banner.style.display = "flex";
+        banner.classList.add("is-warn");
+      }
+      if (textEl) textEl.textContent = maskEmailsInText(s.message || "巡检后切回原账号未完成确认，请手动点击「切换」或重载一次窗口。");
+      if (fillEl) fillEl.style.width = "100%";
+      if (cancelBtn) cancelBtn.style.display = "none";
+    } else if (banner) {
+      banner.style.display = "none";
+      banner.classList.remove("is-warn");
+    }
+  }
+
   async function syncAutoSwitch() {
     try {
       const r = await apiFetch("/api/suite-auto-switch", { method: "GET" });
@@ -542,9 +633,12 @@
             : `${monNote}当前金库已存 ${j.vaultCount} 个账号。点击「+ 添加账号」通过官方 Google OAuth 一键登记其他账号（无需退出当前会话），也可切换登录后点「+ 保存当前账号入库」${guardNote}${lastLog}`;
         summaryEl.textContent = maskEmailsInText(rawSummary);
       }
+      const accounts = j.accounts || [];
+      latestOrderedEmails = accounts.map((a) => a.email);
+      const sweepState = j.quotaSweep || null;
+      const sweepActive = Boolean(sweepState?.active);
+      renderQuotaSweepState(sweepState);
       if (listEl) {
-        const accounts = j.accounts || [];
-        latestOrderedEmails = accounts.map((a) => a.email);
         const fmtSyncAgo = (ts) => {
           if (!ts) return "未同步";
           const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -634,8 +728,9 @@
               : (a.snapshotUpdatedAt ? fmtSyncAgo(a.snapshotUpdatedAt) : "");
             const agoTxt = agoLabel ? `<span class="nb-muted nb-order-ago">${esc(agoLabel)}</span>` : "";
             const tierBadgeHtml = formatPlanTierBadge(a.planName || (a.isCurrent ? j.currentPlanName : ""), Boolean(a.isPro));
+            const isProbing = Boolean(sweepActive && sweepState?.currentEmail && a.email && a.email.toLowerCase() === String(sweepState.currentEmail).toLowerCase());
             return `
-              <div class="nb-order-item${a.isCurrent ? " is-current" : ""}${a.isNext ? " is-next" : ""}">
+              <div class="nb-order-item${a.isCurrent ? " is-current" : ""}${a.isNext ? " is-next" : ""}${isProbing ? " is-probing" : ""}">
                 <div class="nb-order-main">
                   <div class="nb-order-head">
                     <span class="nb-order-idx">#${a.orderIndex || idx + 1}</span>
@@ -643,17 +738,18 @@
                     ${tierBadgeHtml}
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
                     ${a.isNext ? `<span class="nb-badge">下一顺位</span>` : ""}
+                    ${isProbing ? `<span class="nb-badge">巡检中...</span>` : ""}
                     ${a.authInvalid ? `<span class="nb-badge danger" title="${esc(a.authError || "OAuth凭据已失效")}">凭据失效 · 需重登</span>` : ""}
                     ${agoTxt}
                   </div>
                   ${poolsHtml}
                 </div>
                 <div class="nb-order-actions">
-                  <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${idx === 0 || a.isCurrent || (idx === 1 && accounts[0]?.isCurrent) ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "上移顺位"}">↑</button>
-                  <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${idx === accounts.length - 1 || a.isCurrent ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "下移顺位"}">↓</button>
-                  ${a.authInvalid ? `<button type="button" class="nb-mini-btn nb-mini-reauth" data-reauth="${esc(a.email)}" title="通过官方 Google OAuth 重新授权刷新凭据">重新授权</button>` : ""}
-                  ${!a.isCurrent ? `<button type="button" class="nb-mini-btn" data-switch="${esc(a.email)}">切换</button>` : ""}
-                  ${!a.isCurrent ? `<button type="button" class="nb-mini-btn danger" data-delete="${esc(a.email)}" title="从备选金库移除">移除</button>` : ""}
+                  <button type="button" class="nb-mini-btn" data-move="up" data-idx="${idx}" ${sweepActive || idx === 0 || a.isCurrent || (idx === 1 && accounts[0]?.isCurrent) ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "上移顺位"}">↑</button>
+                  <button type="button" class="nb-mini-btn" data-move="down" data-idx="${idx}" ${sweepActive || idx === accounts.length - 1 || a.isCurrent ? "disabled" : ""} title="${a.isCurrent ? "当前在线账号固定在首位" : "下移顺位"}">↓</button>
+                  ${a.authInvalid ? `<button type="button" class="nb-mini-btn nb-mini-reauth" data-reauth="${esc(a.email)}" ${sweepActive ? "disabled" : ""} title="通过官方 Google OAuth 重新授权刷新凭据">重新授权</button>` : ""}
+                  ${!a.isCurrent ? `<button type="button" class="nb-mini-btn" data-switch="${esc(a.email)}" ${sweepActive ? "disabled" : ""}>切换</button>` : ""}
+                  ${!a.isCurrent ? `<button type="button" class="nb-mini-btn danger" data-delete="${esc(a.email)}" ${sweepActive ? "disabled" : ""} title="从备选金库移除">移除</button>` : ""}
                 </div>
               </div>
             `;
@@ -815,6 +911,45 @@
     } finally {
       b.disabled = false;
     }
+  });
+  document.getElementById("nb-btn-sweep-all-quota")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await apiFetch("/api/suite-quota/sweep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      const j = await r.json().catch(() => ({}));
+      if (j.ok && j.started) {
+        quotaSweepObservedActive = true;
+        if (j.status) renderQuotaSweepState(j.status);
+        showToast("已启动静默全量额度巡检，请勿发起新对话...");
+        await syncAutoSwitch();
+      } else {
+        if (j.status) renderQuotaSweepState(j.status);
+        showToast(maskEmailsInText(j.error || "无法启动全量额度巡检"));
+      }
+    } catch {
+      showToast("无法启动全量额度巡检，请稍后重试");
+    } finally {
+      if (!quotaSweepObservedActive) b.disabled = false;
+    }
+  });
+  document.getElementById("nb-btn-cancel-sweep")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await apiFetch("/api/suite-quota/sweep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "cancel" })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (j.status) renderQuotaSweepState(j.status);
+      showToast("已请求取消巡检，正在安全切回原账号...");
+    } catch {}
   });
   document.getElementById("nb-btn-mask-accounts")?.addEventListener("click", async () => {
     maskAccountsState = !maskAccountsState;

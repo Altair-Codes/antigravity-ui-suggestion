@@ -58,6 +58,7 @@ const DEFAULT_AUTO_SWITCH_CFG = {
   fiveHourThresholdPct: 0,
   cooldownMinutes: 10,
   reloadWindow: true,
+  lastQuotaSweepAt: 0,
   accountOrder: [],
   lastSwitchAt: 0,
   lastSwitchFrom: "",
@@ -472,8 +473,12 @@ export function initSuiteExtensions({
   reloadHostWindow,
   triggerHostQuotaRefresh = null,
   triggerHostAuthSync = null,
+  probeHostLsQuota = null,
   queryHostAgentBusy = null,
   isCdpConnected = null,
+  quotaSweepCooldownMs = 5 * 60 * 1000,
+  quotaSweepPollDelaysMs = [250, 650, 1000, 1200],
+  quotaSweepRestoreDelaysMs = [250, 600, 900, 1200],
   disableThemeBeforeUninstall
 }) {
   ensureValidProcessCwd();
@@ -995,6 +1000,28 @@ export function initSuiteExtensions({
   const tokenPrewarmPromises = new Map();
   const failedSwitchCandidates = new Map();
   const FAILED_CANDIDATE_TTL_MS = 10 * 60 * 1000;
+  const SWEEP_COOLDOWN_MS = Math.max(0, Number(quotaSweepCooldownMs) || 0);
+  let lastQuotaSweepCompletedAt = 0;
+  let sweepCapturedPayload = null;
+  let quotaSweepPromise = null;
+  let quotaSweepState = {
+    active: false,
+    cancelRequested: false,
+    phase: "idle",
+    originalEmail: "",
+    currentEmail: "",
+    total: 0,
+    completed: 0,
+    updatedCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    startedAt: 0,
+    finishedAt: 0,
+    restored: true,
+    stoppedReason: "",
+    message: "",
+    results: []
+  };
 
   const accountOAuth = createAccountOAuthManager({
     accountVault,
@@ -1853,6 +1880,7 @@ export function initSuiteExtensions({
   }
 
   function verifyPostSwitchState(liveEmailRaw, now = Date.now(), cfgOverride = null) {
+    if (quotaSweepState.active) return null;
     if (!pendingSwitchGuard) return null;
     if (adoptionWaitActive) return null;
     if (now > pendingSwitchGuard.expiresAt) {
@@ -2123,7 +2151,63 @@ export function initSuiteExtensions({
     return autoSwitchRefreshInFlight;
   }
 
+  function recordAccountQuotaSnapshot(quotaPayload, now = Date.now()) {
+    const curEmail = String(quotaPayload?.email || "").trim();
+    if (!curEmail || !Array.isArray(quotaPayload?.groups)) return null;
+    const cfg = loadAutoSwitchConfig();
+    const snap = { ...(cfg.accountQuotaSnapshots || {}) };
+    const prevSnap = findAccountSnapshot(snap, curEmail);
+    const prevPools = prevSnap?.pools && typeof prevSnap.pools === "object" ? prevSnap.pools : {};
+    const resolvedCurPlan = String(quotaPayload?.planName || prevSnap?.planName || "").trim();
+    if (resolvedCurPlan && accountVault && typeof accountVault.syncProfile === "function") {
+      try {
+        accountVault.syncProfile({
+          email: curEmail,
+          planName: resolvedCurPlan,
+          isPro: !/\bfree\b/i.test(resolvedCurPlan)
+        });
+      } catch {}
+    }
+    for (const k of Object.keys(snap)) {
+      if (k.toLowerCase() === curEmail.toLowerCase() && k !== curEmail) delete snap[k];
+    }
+    const emailSnap = {
+      updatedAt: now,
+      ...(resolvedCurPlan ? { planName: resolvedCurPlan } : {}),
+      pools: {}
+    };
+    for (const g of filterDeprecatedQuotaGroups(quotaPayload.groups)) {
+      const k = g.weeklyBucketId || g.key;
+      if (!k || isDeprecatedPoolKey(k)) continue;
+      const prevP = prevPools[k] && typeof prevPools[k] === "object" ? prevPools[k] : null;
+      const isFallback = g.source === "fallback";
+      const prevWValid = prevP && typeof prevP.weeklyPct === "number" && Boolean(prevP.weeklyResetTime) && (!Number.isFinite(Date.parse(prevP.weeklyResetTime)) || Date.parse(prevP.weeklyResetTime) > now);
+      const rawWPct = typeof g.weeklyPct === "number" ? g.weeklyPct : (typeof g.pct === "number" ? g.pct : null);
+      const weeklyPct = (isFallback && prevWValid) ? prevP.weeklyPct : rawWPct;
+      const weeklyResetTime = (isFallback && prevWValid) ? prevP.weeklyResetTime : (g.weeklyResetTime || (isFallback ? "" : g.resetTime) || prevP?.weeklyResetTime || "");
+      const rawHPct = typeof g.fiveHourPct === "number" ? g.fiveHourPct : (isFallback && typeof g.pct === "number" ? g.pct : null);
+      const fiveHourPct = rawHPct !== null ? rawHPct : (weeklyPct === 100 ? 100 : (typeof prevP?.fiveHourPct === "number" ? prevP.fiveHourPct : null));
+      const fiveHourResetTime = g.fiveHourResetTime || (isFallback ? (g.resetTime || prevP?.fiveHourResetTime || "") : (prevP?.fiveHourResetTime || ""));
+      if (typeof weeklyPct === "number") emailSnap[k] = weeklyPct;
+      emailSnap.pools[k] = {
+        key: k,
+        label: g.label || k,
+        weeklyPct,
+        weeklyResetTime,
+        fiveHourPct,
+        fiveHourResetTime
+      };
+    }
+    snap[curEmail] = emailSnap;
+    cfg.accountQuotaSnapshots = snap;
+    writeJsonSafe(autoSwitchFile, cfg);
+    return cfg;
+  }
+
   function evaluateAutoSwitch(quotaPayload, opts = {}) {
+    if (quotaSweepState.active) {
+      return { triggered: false, reason: "quota_sweep_active" };
+    }
     const now = Number(opts?.now) || Date.now();
     if (typeof opts?.agentBusy === "boolean") {
       hostAgentBusyState = { busy: opts.agentBusy, updatedAt: now };
@@ -2131,46 +2215,8 @@ export function initSuiteExtensions({
       hostAgentBusyState = { busy: quotaPayload.agentBusy, updatedAt: now };
     }
 
-    const cfg = loadAutoSwitchConfig();
+    const cfg = recordAccountQuotaSnapshot(quotaPayload, now) || loadAutoSwitchConfig();
     const curEmail = String(quotaPayload?.email || "").trim();
-
-    // 记录当前账号各模型池的完整每周/5h快照与重置时间，方便自动重置判定与切号挑选（已剔除下架池，并保护完整周快照不被降级回退破坏）
-    if (curEmail && Array.isArray(quotaPayload?.groups)) {
-      const snap = { ...(cfg.accountQuotaSnapshots || {}) };
-      const prevSnap = findAccountSnapshot(snap, curEmail);
-      const prevPools = prevSnap?.pools && typeof prevSnap.pools === "object" ? prevSnap.pools : {};
-      const resolvedCurPlan = String(quotaPayload?.planName || prevSnap?.planName || "").trim();
-      const emailSnap = {
-        updatedAt: now,
-        ...(resolvedCurPlan ? { planName: resolvedCurPlan } : {}),
-        pools: {}
-      };
-      for (const g of filterDeprecatedQuotaGroups(quotaPayload.groups)) {
-        const k = g.weeklyBucketId || g.key;
-        if (!k || isDeprecatedPoolKey(k)) continue;
-        const prevP = prevPools[k] && typeof prevPools[k] === "object" ? prevPools[k] : null;
-        const isFallback = g.source === "fallback";
-        const prevWValid = prevP && typeof prevP.weeklyPct === "number" && Boolean(prevP.weeklyResetTime) && (!Number.isFinite(Date.parse(prevP.weeklyResetTime)) || Date.parse(prevP.weeklyResetTime) > now);
-        const rawWPct = typeof g.weeklyPct === "number" ? g.weeklyPct : (typeof g.pct === "number" ? g.pct : null);
-        const weeklyPct = (isFallback && prevWValid) ? prevP.weeklyPct : rawWPct;
-        const weeklyResetTime = (isFallback && prevWValid) ? prevP.weeklyResetTime : (g.weeklyResetTime || (isFallback ? "" : g.resetTime) || prevP?.weeklyResetTime || "");
-        const rawHPct = typeof g.fiveHourPct === "number" ? g.fiveHourPct : (isFallback && typeof g.pct === "number" ? g.pct : null);
-        const fiveHourPct = rawHPct !== null ? rawHPct : (weeklyPct === 100 ? 100 : (typeof prevP?.fiveHourPct === "number" ? prevP.fiveHourPct : null));
-        const fiveHourResetTime = g.fiveHourResetTime || (isFallback ? (g.resetTime || prevP?.fiveHourResetTime || "") : (prevP?.fiveHourResetTime || ""));
-        if (typeof weeklyPct === "number") emailSnap[k] = weeklyPct;
-        emailSnap.pools[k] = {
-          key: k,
-          label: g.label || k,
-          weeklyPct,
-          weeklyResetTime,
-          fiveHourPct,
-          fiveHourResetTime
-        };
-      }
-      snap[curEmail] = emailSnap;
-      cfg.accountQuotaSnapshots = snap;
-      writeJsonSafe(autoSwitchFile, cfg);
-    }
 
     // 闸门 1：总开关 & 至少启用一条规则 & switchAccount 可用
     const checkWeekly = cfg.weeklyEnabled !== false;
@@ -2371,7 +2417,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.20", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.21", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -2698,6 +2744,7 @@ export function initSuiteExtensions({
   }
 
   async function fetchQuotaFromLanguageServer(force = false) {
+    if (quotaSweepState.active) return cachedQuota;
     const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || "";
     const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || "";
     if (!lsAddress || !csrfToken) return cachedQuota;
@@ -2756,6 +2803,27 @@ export function initSuiteExtensions({
       ...payload,
       groups: filterDeprecatedQuotaGroups(payload.groups)
     };
+    if (quotaSweepState.active) {
+      sweepCapturedPayload = cleanedPayload;
+      if (cleanedPayload.email && Array.isArray(cleanedPayload.groups) && cleanedPayload.groups.length > 0) {
+        recordAccountQuotaSnapshot(cleanedPayload, now);
+      }
+      const origLower = String(quotaSweepState.originalEmail || "").trim().toLowerCase();
+      const payLower = String(cleanedPayload.email || "").trim().toLowerCase();
+      if (!origLower || (payLower && payLower === origLower)) {
+        cachedQuota = {
+          ...cleanedPayload,
+          updatedAt: now
+        };
+        try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
+      }
+      return {
+        ok: true,
+        updatedAt: now,
+        suppressedBySweep: true,
+        autoSwitch: { triggered: false, reason: "quota_sweep_active" }
+      };
+    }
     let bounceRecovery = null;
     if (cleanedPayload.email) {
       notifyHistoryAccount(cleanedPayload.email);
@@ -2819,6 +2887,414 @@ export function initSuiteExtensions({
     };
   }
 
+  function withRaceTimeout(promise, ms, fallbackVal = null) {
+    let t = null;
+    return Promise.race([
+      Promise.resolve(promise).catch(() => fallbackVal),
+      new Promise((resolve) => {
+        t = setTimeout(() => resolve(fallbackVal), Math.max(200, Number(ms) || 2500));
+        if (typeof t.unref === "function") t.unref();
+      })
+    ]).finally(() => {
+      if (t) clearTimeout(t);
+    });
+  }
+
+  async function probeLsQuotaReadOnly(timeoutMs = 3500) {
+    const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || "";
+    const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || "";
+    if (lsAddress && csrfToken) {
+      const baseUrl = /^https?:\/\//i.test(lsAddress) ? lsAddress.replace(/\/+$/, "") : `http://${lsAddress}`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), Math.max(800, Number(timeoutMs) || 3500));
+      if (typeof timer.unref === "function") timer.unref();
+      try {
+        const opts = {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-codeium-csrf-token": csrfToken },
+          body: "{}",
+          signal: ctrl.signal
+        };
+        const [statusRes, summaryRes] = await Promise.allSettled([
+          fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/GetUserStatus`, opts).then((r) => (r.ok ? r.json() : null)),
+          fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary`, opts).then((r) => (r.ok ? r.json() : null))
+        ]);
+        const us = statusRes.status === "fulfilled" && statusRes.value?.userStatus ? statusRes.value.userStatus : null;
+        const summary = summaryRes.status === "fulfilled" ? summaryRes.value : null;
+        if (us || summary) {
+          const payload = normalizeLsQuotaPayload(us, summary);
+          if (payload && (payload.groups.length > 0 || payload.email)) {
+            return {
+              ...payload,
+              groups: filterDeprecatedQuotaGroups(payload.groups)
+            };
+          }
+        }
+      } catch {} finally {
+        clearTimeout(timer);
+      }
+    }
+    if (typeof probeHostLsQuota === "function") {
+      try {
+        const hostPayload = await withRaceTimeout(probeHostLsQuota(), Math.max(1500, (Number(timeoutMs) || 3500) + 1000), null);
+        if (hostPayload && typeof hostPayload === "object" && Array.isArray(hostPayload.groups) && (hostPayload.groups.length > 0 || hostPayload.email)) {
+          return {
+            ...hostPayload,
+            groups: filterDeprecatedQuotaGroups(hostPayload.groups)
+          };
+        }
+      } catch {}
+    }
+    if (typeof triggerHostQuotaRefresh === "function") {
+      try {
+        sweepCapturedPayload = null;
+        await withRaceTimeout(triggerHostQuotaRefresh(), 4500, false);
+        if (sweepCapturedPayload && Array.isArray(sweepCapturedPayload.groups) && (sweepCapturedPayload.groups.length > 0 || sweepCapturedPayload.email)) {
+          return sweepCapturedPayload;
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  function isQuotaSweepActive() {
+    return Boolean(quotaSweepState.active);
+  }
+
+  function getQuotaSweepStatus(now = Date.now()) {
+    const cfg = loadAutoSwitchConfig();
+    const lastAt = Math.max(Number(lastQuotaSweepCompletedAt) || 0, Number(cfg.lastQuotaSweepAt) || 0);
+    const cooldownRemainingSec =
+      SWEEP_COOLDOWN_MS > 0 && lastAt > 0 && now - lastAt < SWEEP_COOLDOWN_MS
+        ? Math.ceil((SWEEP_COOLDOWN_MS - (now - lastAt)) / 1000)
+        : 0;
+    return {
+      ...quotaSweepState,
+      results: Array.isArray(quotaSweepState.results) ? quotaSweepState.results.map((r) => ({ ...r })) : [],
+      cooldownRemainingSec,
+      cooldownSeconds: Math.round(SWEEP_COOLDOWN_MS / 1000)
+    };
+  }
+
+  function cancelQuotaSweep() {
+    if (!quotaSweepState.active) {
+      return { ok: true, cancelled: false, status: getQuotaSweepStatus() };
+    }
+    quotaSweepState.cancelRequested = true;
+    quotaSweepState.message = "正在取消全量巡检并准备切回原账号...";
+    return { ok: true, cancelled: true, status: getQuotaSweepStatus() };
+  }
+
+  async function waitQuotaSweepDone() {
+    if (quotaSweepPromise) {
+      await quotaSweepPromise.catch(() => {});
+    }
+    return getQuotaSweepStatus();
+  }
+
+  async function startQuotaSweep(opts = {}) {
+    if (quotaSweepState.active || quotaSweepPromise) {
+      return { ok: false, inProgress: true, error: "全量额度巡检正在进行中，请稍候", status: getQuotaSweepStatus() };
+    }
+    if (adoptionWaitActive || pendingSwitchGuard) {
+      return { ok: false, error: "当前正在切号同步中，请等待完成后再巡检", status: getQuotaSweepStatus() };
+    }
+    if (!accountVault || typeof accountVault.switchAccount !== "function") {
+      return { ok: false, error: "当前多账号金库未就绪，无法执行全量巡检", status: getQuotaSweepStatus() };
+    }
+    const vault = getVaultSnapshot();
+    const accounts = Array.isArray(vault.accounts) ? vault.accounts : [];
+    if (!vault.available || accounts.length < 2) {
+      return { ok: false, error: "当前金库不足 2 个账号，无需全量巡检，请直接点击「↻ 刷新额度」", status: getQuotaSweepStatus() };
+    }
+    const statusBefore = getQuotaSweepStatus();
+    if (!opts?.bypassCooldown && statusBefore.cooldownRemainingSec > 0) {
+      const remSec = statusBefore.cooldownRemainingSec;
+      const remText = remSec >= 60 ? `${Math.ceil(remSec / 60)} 分钟` : `${remSec} 秒`;
+      return {
+        ok: false,
+        cooldownRemainingSec: remSec,
+        error: `为避免频繁切号触发风控，请在 ${remText}后再使用「↻ 巡检全部额度」`,
+        status: statusBefore
+      };
+    }
+
+    const recentBusy = Boolean(hostAgentBusyState?.busy && Date.now() - (hostAgentBusyState.updatedAt || 0) < 15000);
+    let liveBusy = null;
+    if (typeof queryHostAgentBusy === "function") {
+      liveBusy = await withRaceTimeout(queryHostAgentBusy(), 2500, null);
+    }
+    if (liveBusy === true || (liveBusy === null && recentBusy)) {
+      return {
+        ok: false,
+        busy: true,
+        error: "当前有对话任务正在运行，为避免中断推理已拦截全量巡检，请等回复完成后再试",
+        status: getQuotaSweepStatus()
+      };
+    }
+
+    const hasLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
+    const hasProbeBridge = typeof probeHostLsQuota === "function" || typeof triggerHostQuotaRefresh === "function";
+    if (!hasLsEnv && !hasProbeBridge) {
+      return { ok: false, error: "当前缺少本地语言服务或宿主探测通道，无法进行全量额度巡检", status: getQuotaSweepStatus() };
+    }
+    if (!hasLsEnv && typeof isCdpConnected === "function") {
+      let connected = false;
+      try { connected = Boolean(isCdpConnected()); } catch {}
+      if (!connected) {
+        return { ok: false, error: "当前未检测到 Antigravity 客户端连接，请先打开或重连客户端后再巡检", status: getQuotaSweepStatus() };
+      }
+    }
+
+    const originalEmail = String(vault.currentEmail || cachedQuota?.email || "").trim();
+    const originalLower = originalEmail.toLowerCase();
+    const originalInVault = Boolean(originalEmail && accounts.some((a) => String(a?.email || "").trim().toLowerCase() === originalLower));
+    if (!originalInVault) {
+      return {
+        ok: false,
+        needSaveCurrent: true,
+        error: "当前在线账号尚未保存到金库，请先点击「+ 保存当前账号入库」，确保巡检完成后能 100% 自动切回原账号",
+        status: getQuotaSweepStatus()
+      };
+    }
+    try {
+      const kcEmail = String(accountVault.getCurrentKeychainAccount?.(originalEmail)?.email || "").trim().toLowerCase();
+      if (!kcEmail || kcEmail === originalLower) {
+        accountVault.saveCurrentAccount?.(originalEmail);
+      }
+    } catch {}
+
+    const cfg = loadAutoSwitchConfig();
+    const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
+    const ordered = buildOrderedAccounts(
+      accounts,
+      cfg.accountOrder,
+      makeOrderOpts(originalEmail, cfg, monitoredBucket || cfg.poolKey, Date.now())
+    );
+    const offlineAccounts = ordered.filter((a) => a && a.email && a.email.toLowerCase() !== originalLower);
+    const total = 1 + offlineAccounts.length;
+    const pollDelays = Array.isArray(quotaSweepPollDelaysMs) && quotaSweepPollDelaysMs.length > 0 ? quotaSweepPollDelaysMs : [250, 650, 1000, 1200];
+    const restoreDelays = Array.isArray(quotaSweepRestoreDelaysMs) && quotaSweepRestoreDelaysMs.length > 0 ? quotaSweepRestoreDelaysMs : [250, 600, 900, 1200];
+    const sleep = (ms) => new Promise((resolve) => {
+      const t = setTimeout(resolve, Math.max(0, Number(ms) || 0));
+      if (typeof t.unref === "function") t.unref();
+    });
+
+    quotaSweepState = {
+      active: true,
+      cancelRequested: false,
+      phase: "probing",
+      originalEmail,
+      currentEmail: originalEmail,
+      total,
+      completed: 0,
+      updatedCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      startedAt: Date.now(),
+      finishedAt: 0,
+      restored: true,
+      stoppedReason: "",
+      message: `正在巡检全部 ${total} 个账号额度（0/${total}）...`,
+      results: []
+    };
+
+    quotaSweepPromise = (async () => {
+      let switchedAwayFromOriginal = false;
+      let probedOfflineCount = 0;
+      let latestOriginalPayload = cachedQuota && (!cachedQuota.email || String(cachedQuota.email).trim().toLowerCase() === originalLower) ? cachedQuota : null;
+      let restored = true;
+      let stoppedReason = "";
+
+      try {
+        // 1) 先无切号读取当前在线原账号最新额度
+        quotaSweepState.currentEmail = originalEmail;
+        quotaSweepState.message = `正在读取当前在线账号 ${originalEmail}（0/${total}）...`;
+        const origProbed = await probeLsQuotaReadOnly(3500);
+        if (origProbed && (!origProbed.email || String(origProbed.email).trim().toLowerCase() === originalLower) && Array.isArray(origProbed.groups) && origProbed.groups.length > 0) {
+          const normOrig = { ...origProbed, email: origProbed.email || originalEmail };
+          latestOriginalPayload = normOrig;
+          recordAccountQuotaSnapshot(normOrig, Date.now());
+          quotaSweepState.updatedCount += 1;
+          quotaSweepState.results.push({ email: originalEmail, status: "updated", isOriginal: true, planName: normOrig.planName || "" });
+        } else {
+          quotaSweepState.results.push({ email: originalEmail, status: "cached", isOriginal: true });
+        }
+        quotaSweepState.completed = 1;
+
+        // 2) 依次静默切换备选离线账号并由官方语言服务探测双限额
+        for (const acc of offlineAccounts) {
+          if (quotaSweepState.cancelRequested) {
+            stoppedReason = "cancelled";
+            break;
+          }
+          if (typeof queryHostAgentBusy === "function") {
+            const busyNow = await withRaceTimeout(queryHostAgentBusy(), 1800, null);
+            if (busyNow === true) {
+              stoppedReason = "agent_busy";
+              break;
+            }
+          }
+
+          quotaSweepState.currentEmail = acc.email;
+          quotaSweepState.message = `正在巡检 ${acc.email}（${quotaSweepState.completed}/${total}）...`;
+
+          let ref = null;
+          if (typeof accountVault.refreshAccountBeforeSwitch === "function") {
+            try {
+              ref = await accountVault.refreshAccountBeforeSwitch(acc.email, 8000);
+            } catch {}
+          }
+          if (ref && (ref.invalidGrant || (!ref.fresh && !ref.refreshed && ref.expired))) {
+            quotaSweepState.skippedCount += 1;
+            quotaSweepState.completed += 1;
+            quotaSweepState.results.push({
+              email: acc.email,
+              status: ref.invalidGrant ? "auth_invalid" : "refresh_failed",
+              reason: ref.error || ""
+            });
+            continue;
+          }
+          if (quotaSweepState.cancelRequested) {
+            stoppedReason = "cancelled";
+            break;
+          }
+
+          try {
+            accountVault.switchAccount(acc.email, { silentProbe: true });
+            switchedAwayFromOriginal = true;
+            probedOfflineCount += 1;
+          } catch (err) {
+            quotaSweepState.failedCount += 1;
+            quotaSweepState.completed += 1;
+            quotaSweepState.results.push({
+              email: acc.email,
+              status: "switch_error",
+              reason: err instanceof Error ? err.message : String(err)
+            });
+            continue;
+          }
+
+          let adopted = false;
+          const targetLower = acc.email.toLowerCase();
+          for (const delayMs of pollDelays) {
+            await sleep(delayMs);
+            if (quotaSweepState.cancelRequested) {
+              stoppedReason = "cancelled";
+              break;
+            }
+            try { await triggerLsAuthSync(3500); } catch {}
+            const probed = await probeLsQuotaReadOnly(3500);
+            const probedLower = String(probed?.email || "").trim().toLowerCase();
+            if (probed && probedLower === targetLower && Array.isArray(probed.groups) && probed.groups.length > 0) {
+              recordAccountQuotaSnapshot(probed, Date.now());
+              failedSwitchCandidates.delete(targetLower);
+              adopted = true;
+              quotaSweepState.updatedCount += 1;
+              quotaSweepState.results.push({ email: acc.email, status: "updated", planName: probed.planName || "" });
+              break;
+            }
+          }
+
+          quotaSweepState.completed += 1;
+          if (stoppedReason === "cancelled") {
+            if (!adopted) quotaSweepState.results.push({ email: acc.email, status: "cancelled" });
+            break;
+          }
+          if (!adopted) {
+            quotaSweepState.failedCount += 1;
+            quotaSweepState.results.push({ email: acc.email, status: "timeout" });
+            if (probedOfflineCount === 1) {
+              stoppedReason = "ls_silent_adopt_unsupported";
+              break;
+            }
+          }
+        }
+      } catch (err) {
+        if (!stoppedReason) stoppedReason = "error";
+        quotaSweepState.message = `全量巡检异常中断：${err instanceof Error ? err.message : String(err)}`;
+      } finally {
+        if (switchedAwayFromOriginal) {
+          restored = false;
+          quotaSweepState.phase = "restoring";
+          quotaSweepState.currentEmail = originalEmail;
+          quotaSweepState.message = `巡检完成，正在切回原账号 ${originalEmail}...`;
+          for (let attempt = 0; attempt < 2 && !restored; attempt++) {
+            if (typeof accountVault.refreshAccountBeforeSwitch === "function") {
+              try { await accountVault.refreshAccountBeforeSwitch(originalEmail, 6000); } catch {}
+            }
+            try {
+              accountVault.switchAccount(originalEmail, { silentProbe: true });
+            } catch {}
+            for (const delayMs of restoreDelays) {
+              await sleep(delayMs);
+              try { await triggerLsAuthSync(3500); } catch {}
+              const probed = await probeLsQuotaReadOnly(3500);
+              const probedLower = String(probed?.email || "").trim().toLowerCase();
+              if (probed && probedLower === originalLower) {
+                restored = true;
+                if (Array.isArray(probed.groups) && probed.groups.length > 0) {
+                  latestOriginalPayload = probed;
+                  recordAccountQuotaSnapshot(probed, Date.now());
+                }
+                break;
+              }
+            }
+          }
+        }
+
+        if (latestOriginalPayload) {
+          cachedQuota = {
+            ...latestOriginalPayload,
+            updatedAt: Date.now()
+          };
+          try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
+        }
+
+        const doneAt = Date.now();
+        if (probedOfflineCount > 0 && stoppedReason !== "ls_silent_adopt_unsupported") {
+          lastQuotaSweepCompletedAt = doneAt;
+          try {
+            const latestCfg = loadAutoSwitchConfig();
+            writeJsonSafe(autoSwitchFile, { ...latestCfg, lastQuotaSweepAt: doneAt });
+          } catch {}
+        }
+
+        quotaSweepState.active = false;
+        quotaSweepState.currentEmail = "";
+        quotaSweepState.finishedAt = doneAt;
+        quotaSweepState.restored = restored;
+        quotaSweepState.stoppedReason = stoppedReason;
+
+        if (!restored && switchedAwayFromOriginal) {
+          quotaSweepState.phase = "restore_failed";
+          quotaSweepState.message = `已更新 ${quotaSweepState.updatedCount}/${total} 个账号，但语言服务未及时切回 ${originalEmail}，请点击「切换」或重载一次窗口确认`;
+        } else if (stoppedReason === "ls_silent_adopt_unsupported") {
+          quotaSweepState.phase = "unsupported";
+          quotaSweepState.message = `当前版本语言服务不支持无重载静默切换（已安全切回 ${originalEmail}），请使用「✓ 标记离线已重置」或手动切号同步`;
+        } else if (stoppedReason === "cancelled") {
+          quotaSweepState.phase = "cancelled";
+          quotaSweepState.message = `已取消全量巡检（已刷新 ${quotaSweepState.updatedCount} 个账号，并切回 ${originalEmail}）`;
+        } else if (stoppedReason === "agent_busy") {
+          quotaSweepState.phase = "interrupted_busy";
+          quotaSweepState.message = `检测到正在发起对话，已中止剩余巡检并切回 ${originalEmail}（已刷新 ${quotaSweepState.updatedCount} 个账号）`;
+        } else {
+          quotaSweepState.phase = "completed";
+          const extra = [];
+          if (quotaSweepState.skippedCount > 0) extra.push(`跳过 ${quotaSweepState.skippedCount} 个失效号`);
+          if (quotaSweepState.failedCount > 0) extra.push(`超时 ${quotaSweepState.failedCount} 个`);
+          const extraTxt = extra.length > 0 ? `（${extra.join("，")}）` : "";
+          quotaSweepState.message = `已完成全部额度巡检：${quotaSweepState.updatedCount}/${total} 个账号已同步最新双限额${extraTxt}，已恢复 ${originalEmail}`;
+        }
+
+        quotaSweepPromise = null;
+        try { Promise.resolve(syncHostAccounts?.()).catch(() => {}); } catch {}
+      }
+    })();
+
+    return { ok: true, started: true, status: getQuotaSweepStatus() };
+  }
+
   // 启动后快速预拉取一次实时配额并每 15 秒静默刷新，确保浮窗与面板毫秒级秒开并及时触发自动切号
   const lsInitTimer = setTimeout(() => { fetchQuotaFromLanguageServer(false).catch(() => {}); }, 350);
   if (typeof lsInitTimer.unref === "function") lsInitTimer.unref();
@@ -2835,7 +3311,8 @@ export function initSuiteExtensions({
     }
     const cfg = loadAutoSwitchConfig();
     const vault = getVaultSnapshot();
-    const activeEmail = vault.currentEmail || cachedQuota?.email || "";
+    const sweepLockedOriginal = quotaSweepState.active && quotaSweepState.originalEmail ? quotaSweepState.originalEmail : "";
+    const activeEmail = sweepLockedOriginal || vault.currentEmail || cachedQuota?.email || "";
     const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
     const ordered = buildOrderedAccounts(
       vault.accounts,
@@ -2844,6 +3321,7 @@ export function initSuiteExtensions({
     );
     const orderedEmails = ordered.map((a) => a.email);
     if (
+      !quotaSweepState.active &&
       activeEmail &&
       orderedEmails.length >= 2 &&
       orderedEmails[0].toLowerCase() === activeEmail.toLowerCase() &&
@@ -2910,6 +3388,7 @@ export function initSuiteExtensions({
       currentEmail: activeEmail,
       currentPlanName,
       nextTargetEmail,
+      quotaSweep: getQuotaSweepStatus(now),
       accounts: ordered.map((a, idx) => {
         const acctSnap = findAccountSnapshot(cfg.accountQuotaSnapshots, a.email);
         const rec = failedSwitchCandidates.get(a.email.toLowerCase());
@@ -3680,6 +4159,10 @@ ${relaunchLine}
           now: Number(bodyObj?.now) || undefined,
           agentBusy: typeof bodyObj?.agentBusy === "boolean" ? bodyObj.agentBusy : undefined
         });
+      } else if (urlObj.pathname === "/api/suite-quota/sweep" && req.method === "GET") {
+        result = getQuotaSweepStatus();
+      } else if (urlObj.pathname === "/api/suite-quota/sweep" && req.method === "POST") {
+        result = bodyObj?.action === "cancel" ? cancelQuotaSweep() : await startQuotaSweep(bodyObj);
       } else if (urlObj.pathname === "/api/suite-auto-switch" && req.method === "GET") {
         const bParam = urlObj.searchParams.get("busy");
         result = getAutoSwitchState({
@@ -3854,6 +4337,11 @@ ${relaunchLine}
         agentBusy: typeof b?.agentBusy === "boolean" ? b.agentBusy : undefined
       });
     }, "POST");
+    Oe.api("/api/suite-quota/sweep", () => getQuotaSweepStatus(), "GET");
+    Oe.api("/api/suite-quota/sweep", async (e) => {
+      const b = parseBody(e);
+      return b?.action === "cancel" ? cancelQuotaSweep() : await startQuotaSweep(b);
+    }, "POST");
 
     Oe.api("/api/suite-auto-switch", (e, req) => {
       const u = String(req?.url || "");
@@ -4008,9 +4496,15 @@ ${relaunchLine}
     notifyManualAccountSwitch,
     waitForLsAccountAdoptionAndReload,
     triggerLsAuthSync,
+    startQuotaSweep,
+    cancelQuotaSweep,
+    getQuotaSweepStatus,
+    isQuotaSweepActive,
+    waitQuotaSweepDone,
     registerOnOe,
     closeBridge: () => {
       bridgeClosed = true;
+      quotaSweepState.cancelRequested = true;
       clearTimeout(lsInitTimer);
       clearInterval(lsPollTimer);
       clearGuardVerifyTimers();
