@@ -1,11 +1,10 @@
 {
-  "version": "2.2.23",
-  "publishedAt": "2026-12-07T10:50:00+08:00",
+  "version": "2.2.24",
+  "publishedAt": "2026-12-07T17:55:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复 Windows 端「○ 纯净未挂载」与一键重启卡死：改用 Win32_Process.Create 脱离 Antigravity 进程树重启、支持强制结束驻留进程与标准安装路径兜底",
-    "Windows 热更新（-UpdateOnly）同步修补桌面、开始菜单与任务栏固定快捷方式，确保点击任意入口重启都能自动切入引力主题与汉化模式",
-    "修正跨平台重启横幅与提示文案，并补齐 GitHub Releases 最新发行版包（涵盖 v2.2.19～v2.2.23 全部功能与修复）"
+    "补齐对话底部「分叉对话」菜单与说明气泡汉化（Fork Conversation / Fork in Current Folder / Fork in New Git Worktree 及 Git 工作树说明）",
+    "补齐支线提问标题栏操作按钮提示汉化（Continue as a New Conversation / Delete & Close side question）"
   ]
 }

@@ -894,7 +894,12 @@ test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manua
     "Pull Requests",
     "Pin Project",
     "Pin Entire Project",
-    "Show Less"
+    "Show Less",
+    "Continue as a New Conversation",
+    "Fork Conversation",
+    "Fork in Current Folder",
+    "Fork in New Git Worktree",
+    "Creates a git worktree of this repository, with a working copy of its own."
   ]) {
     assert.ok(typeof i18nDict[key] === "string" && i18nDict[key].length > 0, `missing i18n key ${key}`);
   }
