@@ -699,13 +699,28 @@ test("Account privacy masking persists maskAccounts pref and masks cockpit email
     assert.ok(cssTxt.includes(".nb-btn.ghost.is-active"));
     assert.ok(appJs.includes("maskAccountEmail") && appJs.includes("maskEmailsInText"));
 
-    // 校验脱敏函数风格：song2219463270@gmail.com -> son****270@gmail.com
-    const fnMatch = appJs.match(/function maskAccountLocal[\s\S]*?return "\*";\s*\}/);
+    // 校验脱敏函数风格：从开头到 @ 前全部等长替换为 *（如 song2219463270@gmail.com -> **************@gmail.com）
+    const fnMatch = appJs.match(
+      /function maskAccountLocal[\s\S]*?function maskEmailsInText[\s\S]*?return raw\.replace\([^\n]+\);\s*\}/
+    );
     assert.ok(fnMatch);
-    const maskLocal = new Function("maskAccountsState", `${fnMatch[0]} return maskAccountLocal;`);
-    assert.equal(maskLocal(true)("song2219463270"), "son****270");
-    assert.equal(maskLocal(true)("abcd"), "ab****d");
-    assert.equal(maskLocal(false)("song2219463270"), "song2219463270");
+    const buildMaskers = new Function(
+      "maskAccountsState",
+      `${fnMatch[0]} return { maskAccountLocal, maskAccountEmail, maskEmailsInText };`
+    );
+    const maskOn = buildMaskers(true);
+    const maskOff = buildMaskers(false);
+    assert.equal(maskOn.maskAccountLocal("song2219463270"), "**************");
+    assert.equal(maskOn.maskAccountLocal("abcd"), "****");
+    assert.equal(maskOn.maskAccountLocal("a"), "*");
+    assert.equal(maskOn.maskAccountEmail("song2219463270@gmail.com"), "**************@gmail.com");
+    assert.equal(maskOn.maskAccountEmail("ab@gmail.com"), "**@gmail.com");
+    assert.equal(
+      maskOn.maskEmailsInText("下一顺位：song2219463270@gmail.com → pen1234980@gmail.com"),
+      "下一顺位：**************@gmail.com → **********@gmail.com"
+    );
+    assert.equal(maskOff.maskAccountLocal("song2219463270"), "song2219463270");
+    assert.equal(maskOff.maskAccountEmail("song2219463270@gmail.com"), "song2219463270@gmail.com");
   } finally {
     ext.closeBridge();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

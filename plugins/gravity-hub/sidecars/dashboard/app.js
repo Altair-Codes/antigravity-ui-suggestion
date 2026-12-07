@@ -330,10 +330,7 @@
   function maskAccountLocal(str) {
     const s = String(str || "").trim();
     if (!s || !maskAccountsState) return s;
-    if (s.length >= 7) return `${s.slice(0, 3)}****${s.slice(-3)}`;
-    if (s.length >= 4) return `${s.slice(0, 2)}****${s.slice(-1)}`;
-    if (s.length >= 2) return `${s.slice(0, 1)}***`;
-    return "*";
+    return "*".repeat(Array.from(s).length);
   }
 
   function maskAccountEmail(email) {
