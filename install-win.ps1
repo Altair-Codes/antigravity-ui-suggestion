@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.22 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.23 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
@@ -101,24 +101,7 @@ if (Test-Path $VerFile) {
   Copy-Item -Force $VerFile (Join-Path $GravityUserSeedDst "suite-version.json")
 }
 
-if ($UpdateOnly) {
-  Write-Host "  • 热更新同步完成（已跳过首次安装耗时的快捷方式/CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.22) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
-  exit 0
-}
-
-# 4. 为 app.asar 开启 CDP 调试端口（容错：若安装在 Program Files 无写权限则不阻塞快捷方式注入）
-$prevEap = $ErrorActionPreference
-try {
-  $ErrorActionPreference = "Continue"
-  & $nodeCmd.Source (Join-Path $Here "enable-cdp.mjs")
-} catch {
-  Write-Host "  ⚠️ [CDP] enable-cdp.mjs 执行出现异常（将由快捷方式 --remote-debugging-port=0 兜底）：$($_.Exception.Message)" -ForegroundColor Yellow
-} finally {
-  $ErrorActionPreference = $prevEap
-}
-
-# 5. 同时为桌面、开始菜单、任务栏固定图标与公共目录的 Antigravity 快捷方式加上 --remote-debugging-port=0
+# 4. 为桌面、开始菜单、任务栏固定图标与公共目录的 Antigravity 快捷方式加上 --remote-debugging-port=0（热更新同样同步修补）
 try {
   $WshShell = New-Object -ComObject WScript.Shell
   $lnkRoots = @(
@@ -142,6 +125,23 @@ try {
     }
   }
 } catch {}
+
+if ($UpdateOnly) {
+  Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.23) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  exit 0
+}
+
+# 5. 为 app.asar 开启 CDP 调试端口（容错：若安装在 Program Files 无写权限则不阻塞快捷方式注入）
+$prevEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = "Continue"
+  & $nodeCmd.Source (Join-Path $Here "enable-cdp.mjs")
+} catch {
+  Write-Host "  ⚠️ [CDP] enable-cdp.mjs 执行出现异常（将由快捷方式 --remote-debugging-port=0 兜底）：$($_.Exception.Message)" -ForegroundColor Yellow
+} finally {
+  $ErrorActionPreference = $prevEap
+}
 
 # 6. 如未安装官方 Antigravity CLI (agy)，自动安装（设置 12 秒超时防止网络受限卡死）
 if (-not (Get-Command "agy" -ErrorAction SilentlyContinue)) {
@@ -217,4 +217,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.22) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.23) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green

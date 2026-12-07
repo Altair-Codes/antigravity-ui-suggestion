@@ -2417,7 +2417,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.22", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.23", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
     const fromData = readJsonSafe(versionFile, null);
     if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
@@ -3490,12 +3490,16 @@ export function initSuiteExtensions({
 
   function findWindowsAntigravityProcess() {
     try {
-      const psScript = "$p = Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch '--type=' } | Select-Object -First 1; if ($p) { @{ pid = $p.ProcessId; exePath = $p.ExecutablePath; cmdLine = $p.CommandLine } | ConvertTo-Json -Compress }";
+      const psScript = [
+        "$p = Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -notmatch '--type=' } | Select-Object -First 1;",
+        "if ($p) { @{ pid = $p.ProcessId; exePath = $p.ExecutablePath; cmdLine = $p.CommandLine } | ConvertTo-Json -Compress }",
+        "else { $gp = Get-Process -Name Antigravity -ErrorAction SilentlyContinue | Select-Object -First 1; if ($gp) { @{ pid = $gp.Id; exePath = $gp.Path; cmdLine = '' } | ConvertTo-Json -Compress } }"
+      ].join(" ");
       const encoded = Buffer.from(psScript, "utf16le").toString("base64");
       const out = execFileSync(
         "powershell.exe",
         ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
-        { cwd: getSafeExecCwd(), encoding: "utf8", timeout: 3000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
+        { cwd: getSafeExecCwd(), encoding: "utf8", timeout: 6000, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] }
       ).trim();
       if (!out) return null;
       const parsed = JSON.parse(out);
@@ -3556,17 +3560,35 @@ sleep 0.8
     if (process.platform === "win32") {
       const escPs = (v) => String(v || "").replace(/'/g, "''");
       const winProc = findWindowsAntigravityProcess();
-      const psLines = [
+      // 通过 Win32_Process.Create 在 WMI 服务进程树外执行重启脚本，彻底避免 Antigravity 退出时 Windows Job Object 连带杀掉重启脚本
+      const innerLines = [
         "$ErrorActionPreference = 'SilentlyContinue'",
         "Start-Sleep -Milliseconds 600",
         "$p = (Get-Process -Name Antigravity -ErrorAction SilentlyContinue | Select-Object -First 1).Path",
         `if (-not $p) { $p = '${escPs(winProc?.exePath || "")}' }`,
-        "Stop-Process -Name Antigravity -ErrorAction SilentlyContinue",
+        "if (-not $p) {",
+        "  foreach ($c in @(",
+        "    (Join-Path $env:LOCALAPPDATA 'Programs\\Antigravity\\Antigravity.exe'),",
+        "    (Join-Path $env:LOCALAPPDATA 'Programs\\Google Antigravity\\Antigravity.exe'),",
+        "    (Join-Path $env:ProgramFiles 'Antigravity\\Antigravity.exe'),",
+        "    (Join-Path ${env:ProgramFiles(x86)} 'Antigravity\\Antigravity.exe')",
+        "  )) { if ($c -and (Test-Path -LiteralPath $c)) { $p = $c; break } }",
+        "}",
+        "Stop-Process -Name Antigravity -Force -ErrorAction SilentlyContinue",
         "Wait-Process -Name Antigravity -Timeout 10 -ErrorAction SilentlyContinue",
-        "Start-Sleep -Milliseconds 800",
+        "Start-Sleep -Milliseconds 900",
         "if ($p -and (Test-Path -LiteralPath $p)) { Start-Process -FilePath $p -ArgumentList '--remote-debugging-port=0' }"
       ].join("\n");
-      const encoded = Buffer.from(psLines, "utf16le").toString("base64");
+      const innerEncoded = Buffer.from(innerLines, "utf16le").toString("base64");
+      const outerScript = [
+        "$ErrorActionPreference = 'SilentlyContinue'",
+        `$cmd = 'powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand ${innerEncoded}'`,
+        "$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } -ErrorAction SilentlyContinue",
+        "if (-not $r -or $r.ReturnValue -ne 0) {",
+        `  & powershell.exe -NoProfile -WindowStyle Hidden -EncodedCommand ${innerEncoded}`,
+        "}"
+      ].join("\n");
+      const encoded = Buffer.from(outerScript, "utf16le").toString("base64");
       const child = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded], {
         cwd: getSafeExecCwd(),
         detached: true,
@@ -3574,7 +3596,7 @@ sleep 0.8
         windowsHide: true
       });
       child.unref();
-      return { ok: true, platform: "win32", oldPid: winProc?.pid || "" };
+      return { ok: true, platform: "win32", oldPid: winProc?.pid || "", isolated: true };
     }
     return { ok: false, error: `Unsupported platform: ${process.platform}` };
   }

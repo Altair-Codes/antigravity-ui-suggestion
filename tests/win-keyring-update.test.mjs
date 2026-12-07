@@ -639,7 +639,7 @@ test("Persistent bridgeToken, offline reset button, and two-pass stale candidate
     });
 
     // 第 1 轮健康优先：即使 acct2 快照超过 30 分钟，也应跳过已知周 4% 的 acct2，优先把 acct3 作为下一顺位
-    const stBefore = getAuto({});
+    const stBefore = getAuto({ now: now0 });
     assert.equal(stBefore.nextTargetEmail, "acct3@gmail.com");
 
     // 2. 当 acct3 也曾在 45 分钟前耗尽到 5%（全员快照均 <=10%）时，第 2 轮兜底应挑 >=30m 的 acct2 实测一次
@@ -2263,5 +2263,24 @@ test("quota sweep UI wiring, custom.js mirror, main.mjs bridge, and zero-Cloud-C
   assert.ok(appTxt.includes("/api/suite-quota/sweep"));
   assert.ok(appTxt.includes("nb-btn-sweep-all-quota"));
   assert.ok(appTxt.includes("nb-btn-cancel-sweep"));
+});
+
+test("Windows CDP relaunch isolates via Win32_Process, patches shortcuts before -UpdateOnly exit, and avoids macOS-only banner text", () => {
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  assert.ok(extSrc.includes("Invoke-CimMethod -ClassName Win32_Process -MethodName Create"), "win32 relaunch must detach via Win32_Process.Create to avoid Job Object termination");
+  assert.ok(extSrc.includes("Stop-Process -Name Antigravity -Force"), "win32 relaunch must force stop Antigravity.exe");
+  assert.ok(extSrc.includes("Get-Process -Name Antigravity"), "findWindowsAntigravityProcess must fall back to Get-Process");
+
+  const psBuf = fs.readFileSync(path.resolve("install-win.ps1"));
+  assert.deepEqual([...psBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
+  const psTxt = psBuf.toString("utf8");
+  const idxShortcut = psTxt.indexOf("User Pinned\\TaskBar");
+  const idxUpdateExit = psTxt.indexOf("if ($UpdateOnly)");
+  assert.ok(idxShortcut > 0 && idxUpdateExit > idxShortcut, "install-win.ps1 must patch shortcuts BEFORE returning in -UpdateOnly");
+
+  const htmlTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const bannerIdx = htmlTxt.indexOf('id="nb-banner-cdp"');
+  const bannerSlice = htmlTxt.slice(bannerIdx, bannerIdx + 450);
+  assert.ok(!bannerSlice.includes("macOS"), "#nb-banner-cdp must remain cross-platform");
 });
 

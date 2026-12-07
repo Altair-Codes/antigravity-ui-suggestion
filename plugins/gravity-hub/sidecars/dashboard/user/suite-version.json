@@ -1,10 +1,11 @@
 {
-  "version": "2.2.22",
-  "publishedAt": "2026-12-07T10:05:00+08:00",
+  "version": "2.2.23",
+  "publishedAt": "2026-12-07T10:50:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "账号隐私脱敏升级：开启「🙈 隐藏账号」后，邮箱从开头首字符至 @ 符号前全部按原字符长度等长替换为 *（保留 @域名，如 **************@gmail.com），不再暴露前缀与尾号",
-    "脱敏效果同步覆盖多账号备选金库列表、实时余量摘要、下一步顺位徽标、巡检横幅、切号 Toast 提示及账号算力分布与热力图"
+    "修复 Windows 端「○ 纯净未挂载」与一键重启卡死：改用 Win32_Process.Create 脱离 Antigravity 进程树重启、支持强制结束驻留进程与标准安装路径兜底",
+    "Windows 热更新（-UpdateOnly）同步修补桌面、开始菜单与任务栏固定快捷方式，确保点击任意入口重启都能自动切入引力主题与汉化模式",
+    "修正跨平台重启横幅与提示文案，并补齐 GitHub Releases 最新发行版包（涵盖 v2.2.19～v2.2.23 全部功能与修复）"
   ]
 }

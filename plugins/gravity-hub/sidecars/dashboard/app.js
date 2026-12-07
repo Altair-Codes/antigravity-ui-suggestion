@@ -246,7 +246,7 @@
     try {
       const r = await apiFetch("/api/suite-relaunch-cdp", { method: "POST" });
       const j = await r.json();
-      showToast(j.ok ? "正在通过 Antigravity Gravity 启动器无感重启..." : `重启失败：${j.error || ""}`);
+      showToast(j.ok ? "正在带参重启 Antigravity 切入引力主题模式..." : `重启失败：${j.error || ""}`);
     } catch {
       b.disabled = false;
       b.textContent = "⚡ 主题模式重启";
