@@ -1,15 +1,24 @@
 {
-  "version": "2.2.25",
-  "publishedAt": "2026-12-08T15:00:00+08:00",
+  "version": "2.2.26",
+  "publishedAt": "2026-12-08T15:16:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "引力中枢新增「版本更新公告」中心：顶栏版本徽章升级为可点击入口（v2.2.25 · 公告）并带新版本未读圆点，内置 v2.2.3 至今全历史版本更新卡片与深浅主题适配，支持未重启兜底查看与远端新版直达更新",
-    "修复中央对话流装饰中断并统一四类卡片视觉：修复 custom.js 跨 IIFE 调用 isChineseModeActive 导致仅第 1 张问答卡生效的缺陷，适配 v2.38.0 原生语义节点（用户气泡去双外框与斜杠徽章、全部问答卡与活跃内联卡、计划产物卡/步骤清单/确认条、折叠摘要），并补齐 1 question / Explored files, ran command / Proceeded with / 3/3 steps 残余汉化",
-    "新增「AI 回复分块卡片」独立开关（默认关闭）：在「UI 特效分项开关与流光参数」新增可热开关选项（--nb-fx-reply-cards），开启后以零 DOM 搬移方式按 Markdown 标题自动将导语、各小节（如根因/改动内容/验证结果）与收尾切分为独立圆角主题卡片，关闭时保持原生无框流式排版",
-    "补齐 Antigravity v2.38.0 设置页残余汉化：新增用户账号（Hide name and email 及说明）、应用配置（Keep in menu bar、远程控制扫码与 copy link）与内置浏览器（Open links in）词条映射"
+    "修复「版本更新公告」等弹窗滚轮穿透问题：弹窗开启时锁死底层页面滚动（html/body.nb-modal-open + :has() + overscroll-behavior: contain）并拦截遮罩上下区域及弹窗顶底栏滚轮事件，仅内部公告列表可滚",
+    "修复 AI 回复分块卡片列表擦边与 4px 断缝问题：通过 @layer base 覆盖宿主 Tailwind v4 @layer utilities 的 !ps-4 与 !mb-1，使列表圆点/序号左内边距留足 38px、右内边距 18px、标题与正文 0px 无缝衔接",
+    "统一分块卡片视觉表面与边框：对齐讨论/计划卡底色层次，改用四边统一 1px 主题边框 + 标题内联 3×13px 竖胶囊强调条消除阶梯缺口，并清理 blockquote 原生重复竖条"
   ],
   "releases": [
+    {
+      "version": "2.2.26",
+      "publishedAt": "2026-12-08T15:16:00+08:00",
+      "title": "修复版本公告弹窗滚轮穿透与 AI 回复分块卡片擦边/断缝/底色统一",
+      "highlights": [
+        "修复「版本更新公告」等弹窗滚轮穿透问题：弹窗开启时锁死底层页面滚动（html/body.nb-modal-open + :has() + overscroll-behavior: contain）并拦截遮罩上下区域及弹窗顶底栏滚轮事件，仅内部公告列表可滚",
+        "修复 AI 回复分块卡片列表擦边与 4px 断缝问题：通过 @layer base 覆盖宿主 Tailwind v4 @layer utilities 的 !ps-4 与 !mb-1，使列表圆点/序号左内边距留足 38px、右内边距 18px、标题与正文 0px 无缝衔接",
+        "统一分块卡片视觉表面与边框：对齐讨论/计划卡底色层次，改用四边统一 1px 主题边框 + 标题内联 3×13px 竖胶囊强调条消除阶梯缺口，并清理 blockquote 原生重复竖条"
+      ]
+    },
     {
       "version": "2.2.25",
       "publishedAt": "2026-12-08T15:00:00+08:00",

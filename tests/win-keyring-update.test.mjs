@@ -2453,7 +2453,10 @@ test("AI reply segmented cards switch defaults to off, wires dashboard toggle, a
     'data-nb-reply-segmented="1"',
     '[data-nb-reply-seg="head"]',
     '[data-nb-reply-seg="tail"]',
-    '[data-nb-reply-seg="single"]'
+    '[data-nb-reply-seg="single"]',
+    "@layer base",
+    "padding-inline-start: 38px !important",
+    "blockquote::before"
   ]) {
     assert.ok(sec15.includes(needle), `custom.css Section 15 missing ${needle}`);
   }
@@ -2498,14 +2501,15 @@ test("version.json, suite-version mirrors, header pill changelog modal, and back
   assert.deepEqual(parsedSeed, verObj.releases, "#nb-releases-seed in index.html must match version.json.releases");
 
   const css = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
-  for (const cls of [".nb-ver-btn", ".nb-modal.nb-modal-changelog", ".nb-cl-list", ".nb-cl-item"]) {
+  for (const cls of [".nb-ver-btn", ".nb-modal.nb-modal-changelog", ".nb-cl-list", ".nb-cl-item", "html.nb-modal-open", "overscroll-behavior: contain"]) {
     assert.ok(css.includes(cls), `styles.css missing ${cls}`);
   }
 
   const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
-  for (const sym of ["readSeedReleases", "buildMergedReleases", "renderChangelogModal", "openChangelogModal", "esc(rel.version)", "esc(h)"]) {
+  for (const sym of ["readSeedReleases", "buildMergedReleases", "renderChangelogModal", "openChangelogModal", "syncModalScrollLock", "esc(rel.version)", "esc(h)"]) {
     assert.ok(appJs.includes(sym), `app.js missing ${sym}`);
   }
+  assert.ok(appJs.includes('getElementById("nb-changelog-modal")?.addEventListener("wheel"'), "app.js must block wheel bleed on #nb-changelog-modal");
 
   const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
   assert.ok(extSrc.includes("function mergeReleaseHistory("), "suite-extensions.mjs must define mergeReleaseHistory");

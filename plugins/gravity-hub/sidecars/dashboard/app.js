@@ -4119,11 +4119,21 @@
     }).join("");
   }
 
+  function syncModalScrollLock() {
+    try {
+      const hasOpen = Array.from(document.querySelectorAll(".nb-modal-backdrop"))
+        .some((el) => el && el.style.display !== "none");
+      document.documentElement?.classList.toggle("nb-modal-open", hasOpen);
+      document.body?.classList.toggle("nb-modal-open", hasOpen);
+    } catch {}
+  }
+
   function openChangelogModal() {
     const modal = document.getElementById("nb-changelog-modal");
     if (!modal) return;
     renderChangelogModal(latestUpdateInfo);
     modal.style.display = "flex";
+    syncModalScrollLock();
     const info = latestUpdateInfo || {};
     const targetVer = String((info.hasUpdate ? info.latestVersion : info.currentVersion) || (document.getElementById("nb-ver-pill-text")?.textContent || "")).replace(/^v/i, "").trim();
     if (targetVer) {
@@ -4136,6 +4146,7 @@
   function closeChangelogModal() {
     const modal = document.getElementById("nb-changelog-modal");
     if (modal) modal.style.display = "none";
+    syncModalScrollLock();
   }
 
   document.getElementById("nb-ver-pill")?.addEventListener("click", openChangelogModal);
@@ -4145,6 +4156,12 @@
   document.getElementById("nb-changelog-modal")?.addEventListener("click", (e) => {
     if (e.target && e.target.id === "nb-changelog-modal") closeChangelogModal();
   });
+  document.getElementById("nb-changelog-modal")?.addEventListener("wheel", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t || !t.closest("#nb-changelog-list")) {
+      e.preventDefault();
+    }
+  }, { passive: false });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       const m = document.getElementById("nb-changelog-modal");
