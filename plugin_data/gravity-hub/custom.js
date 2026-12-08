@@ -159,6 +159,9 @@ try {
         "data-nb-sb-current-project",
         "data-nb-sb-ico",
         "data-nb-chat-role",
+        "data-nb-reply-segmented",
+        "data-nb-reply-seg",
+        "data-nb-reply-first",
         "data-nb-popover",
         "data-nb-menu-surface",
         "data-nb-pos-rel",
@@ -170,6 +173,7 @@ try {
         rootEl.removeAttribute("data-nb-fx-composer");
         rootEl.removeAttribute("data-nb-fx-popovers");
         rootEl.removeAttribute("data-nb-fx-chat");
+        rootEl.removeAttribute("data-nb-fx-reply-cards");
         rootEl.removeAttribute("data-nb-fx-brand");
         rootEl.removeAttribute("data-nb-fx-idle");
         rootEl.removeAttribute("data-nb-fx-perf-mode");
@@ -2838,6 +2842,7 @@ try {
         root.removeAttribute("data-nb-fx-composer");
         root.removeAttribute("data-nb-fx-popovers");
         root.removeAttribute("data-nb-fx-chat");
+        root.removeAttribute("data-nb-fx-reply-cards");
         root.removeAttribute("data-nb-fx-brand");
         root.removeAttribute("data-nb-fx-perf-mode");
         ensureComposerGlowRing();
@@ -2851,6 +2856,7 @@ try {
       const compFx = rawComp === "off" || (!rawComp && glowPlay === "paused") ? "off" : "on";
       const popFx = st.getPropertyValue("--nb-fx-popovers").trim() === "off" ? "off" : "on";
       const chatFx = st.getPropertyValue("--nb-fx-chat").trim() === "off" ? "off" : "on";
+      const replyCardsFx = st.getPropertyValue("--nb-fx-reply-cards").trim() === "on" ? "on" : "off";
       const brandFx = st.getPropertyValue("--nb-fx-brand").trim() === "off" ? "off" : "on";
       const rawPerf = st.getPropertyValue("--nb-fx-perf-mode").trim();
       const perfMode = rawPerf === "flow" || rawPerf === "static" ? rawPerf : "smart";
@@ -2859,13 +2865,23 @@ try {
       if (root.getAttribute("data-nb-fx-composer") !== compFx) root.setAttribute("data-nb-fx-composer", compFx);
       if (root.getAttribute("data-nb-fx-popovers") !== popFx) root.setAttribute("data-nb-fx-popovers", popFx);
       if (root.getAttribute("data-nb-fx-chat") !== chatFx) root.setAttribute("data-nb-fx-chat", chatFx);
+      const prevReplyCards = root.getAttribute("data-nb-fx-reply-cards");
+      if (prevReplyCards !== replyCardsFx) {
+        root.setAttribute("data-nb-fx-reply-cards", replyCardsFx);
+        if (replyCardsFx === "off") {
+          clearAiReplySegments(document);
+        } else {
+          ensureChatStreamObserver();
+          scheduleDecorateChatStream();
+        }
+      }
       if (root.getAttribute("data-nb-fx-brand") !== brandFx) root.setAttribute("data-nb-fx-brand", brandFx);
       const prevPerf = root.getAttribute("data-nb-fx-perf-mode");
       if (prevPerf !== perfMode) {
         root.setAttribute("data-nb-fx-perf-mode", perfMode);
         window.__ag_fx_governor_sync?.();
       }
-      if (chatFx === "off") {
+      if (chatFx === "off" && replyCardsFx === "off") {
         clearChatStreamDecorations();
       }
       ensureComposerGlowRing();
@@ -3188,16 +3204,149 @@ try {
     return isSuiteActive() && document.documentElement?.getAttribute("data-nb-fx-chat") !== "off";
   }
 
+  function isReplyCardsActive() {
+    return isSuiteActive() && document.documentElement?.getAttribute("data-nb-fx-reply-cards") === "on";
+  }
+
+  function isChatDecoratorNeeded() {
+    return isChatImmersiveActive() || isReplyCardsActive();
+  }
+
+  function isChineseModeActive() {
+    const html = document.documentElement;
+    if (html && html.getAttribute("data-aura-active") === "false") return false;
+    const ctx = window.__AG_LAST_PATCH_CTX__ || window.__AG_PATCH_CTX__;
+    if (ctx && ctx.config) {
+      if (ctx.config.enabled === false) return false;
+      if (ctx.config.language && ctx.config.language !== "zh-CN") return false;
+    }
+    return true;
+  }
+
+  function clearAiReplySegments(rootEl) {
+    try {
+      const scope = rootEl || document;
+      if (rootEl && rootEl.nodeType === 1 && rootEl.hasAttribute?.("data-nb-reply-segmented")) {
+        rootEl.removeAttribute("data-nb-reply-segmented");
+      }
+      scope.querySelectorAll?.("[data-nb-reply-segmented]").forEach((el) => {
+        el.removeAttribute("data-nb-reply-segmented");
+      });
+      scope.querySelectorAll?.("[data-nb-reply-seg]").forEach((el) => {
+        el.removeAttribute("data-nb-reply-seg");
+      });
+      scope.querySelectorAll?.("[data-nb-reply-first]").forEach((el) => {
+        el.removeAttribute("data-nb-reply-first");
+      });
+    } catch {}
+  }
+
+  // 零 DOM 搬移逻辑分段：仅在 React 原有直接子节点上打标，防止 removeChild 协调崩溃
+  function segmentAiReplyDom(replyEl) {
+    if (!replyEl) return false;
+    try {
+      const md = replyEl.matches?.(".md-divider-spacing, .prose, .markdown")
+        ? replyEl
+        : (replyEl.querySelector?.(":scope > .md-divider-spacing, :scope > .prose, :scope > .markdown, .md-divider-spacing, .prose, .markdown") || replyEl.firstElementChild);
+      if (!md || !md.children) {
+        clearAiReplySegments(replyEl);
+        return false;
+      }
+      const items = Array.from(md.children).filter(
+        (ch) => ch && !/^(?:STYLE|SCRIPT|LINK|TEMPLATE)$/i.test(ch.tagName || "")
+      );
+      const isHeading = (el) => /^H[1-4]$/i.test(el.tagName || "");
+      const isHr = (el) => /^HR$/i.test(el.tagName || "");
+      if (!items.some((el) => isHeading(el) || isHr(el))) {
+        clearAiReplySegments(replyEl);
+        return false;
+      }
+
+      const isStructBlock = (el) => Boolean(el && /^(?:UL|OL|PRE|TABLE|DIV)$/i.test(el.tagName || ""));
+      const groups = [];
+      let cur = null;
+      const flushCur = () => {
+        if (cur && cur.nodes.length > 0) groups.push(cur);
+        cur = null;
+      };
+      const isOutroNode = (el, prevEl, idx, total) => {
+        if (idx !== total - 1 || !cur || cur.kind !== "section" || cur.nodes.length < 2) return false;
+        if (!isStructBlock(prevEl)) return false;
+        if (/^BLOCKQUOTE$/i.test(el.tagName || "")) return true;
+        if (/^P$/i.test(el.tagName || "")) {
+          const txt = (el.textContent || "").trim();
+          return /[？?]$/.test(txt);
+        }
+        return false;
+      };
+
+      for (let i = 0; i < items.length; i++) {
+        const el = items[i];
+        el.removeAttribute("data-nb-reply-first");
+        if (isHr(el)) {
+          flushCur();
+          el.setAttribute("data-nb-reply-seg", "divider");
+          continue;
+        }
+        if (isHeading(el)) {
+          flushCur();
+          cur = { kind: "section", nodes: [el] };
+          continue;
+        }
+        const prevEl = i > 0 ? items[i - 1] : null;
+        if (isOutroNode(el, prevEl, i, items.length)) {
+          flushCur();
+          cur = { kind: "outro", nodes: [el] };
+          flushCur();
+          continue;
+        }
+        if (!cur) cur = { kind: "lead", nodes: [] };
+        cur.nodes.push(el);
+      }
+      flushCur();
+
+      replyEl.setAttribute("data-nb-reply-segmented", "1");
+      let firstGroupMarked = false;
+      for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+        const g = groups[gIdx];
+        const len = g.nodes.length;
+        if (!len) continue;
+        if (!firstGroupMarked) {
+          g.nodes[0].setAttribute("data-nb-reply-first", "1");
+          firstGroupMarked = true;
+        }
+        if (len === 1) {
+          g.nodes[0].setAttribute("data-nb-reply-seg", g.kind === "section" ? "head-single" : "single");
+          continue;
+        }
+        g.nodes[0].setAttribute("data-nb-reply-seg", g.kind === "section" ? "head" : "start");
+        for (let k = 1; k < len - 1; k++) {
+          g.nodes[k].setAttribute("data-nb-reply-seg", "mid");
+        }
+        g.nodes[len - 1].setAttribute("data-nb-reply-seg", "tail");
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function clearChatStreamDecorations() {
     try {
       if (window.__ag_chat_observer) {
         try { window.__ag_chat_observer.disconnect(); } catch {}
         window.__ag_chat_observer = null;
       }
+      if (window.__ag_chat_click_target && window.__ag_chat_click_fn) {
+        try { window.__ag_chat_click_target.removeEventListener("click", window.__ag_chat_click_fn, true); } catch {}
+      }
+      window.__ag_chat_click_target = null;
+      window.__ag_chat_click_fn = null;
       window.__ag_chat_obs_target = null;
       document.querySelectorAll("[data-nb-chat-role]").forEach((el) => {
         el.removeAttribute("data-nb-chat-role");
       });
+      clearAiReplySegments(document);
     } catch {}
   }
 
@@ -3217,26 +3366,93 @@ try {
     return `${n} 秒前`;
   }
 
+  function translateStepPlanMeta(rest) {
+    if (!rest) return "";
+    return rest
+      .split(/\s*·\s*/)
+      .map((part) => {
+        const s = part.trim();
+        let mm = s.match(/^(\d+)\s+skipped$/i);
+        if (mm) return `跳过 ${mm[1]} 步`;
+        mm = s.match(/^(\d+)\s+failed$/i);
+        if (mm) return `失败 ${mm[1]} 步`;
+        return s;
+      })
+      .filter(Boolean)
+      .join(" · ");
+  }
+
+  function translateToolGroupSummary(raw) {
+    const t = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!t || t.length > 96) return "";
+    const parts = t.split(/\s*,\s*/).filter(Boolean);
+    if (!parts.length) return "";
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (/^Explored$/i.test(p)) {
+        out.push("已浏览");
+      } else if (/^Explored\s+files?$/i.test(p)) {
+        out.push("已浏览文件");
+      } else {
+        let m = p.match(/^Explored\s+(\d+)\s+files?$/i);
+        if (m) {
+          out.push(`已浏览 ${m[1]} 个文件`);
+          continue;
+        }
+        if (/^ran\s+commands?$/i.test(p)) {
+          out.push("执行命令");
+          continue;
+        }
+        if (/^edited\s+files?$/i.test(p)) {
+          out.push("修改文件");
+          continue;
+        }
+        m = p.match(/^edited\s+(\d+)\s+files?$/i);
+        if (m) {
+          out.push(`修改 ${m[1]} 个文件`);
+          continue;
+        }
+        return "";
+      }
+    }
+    return out.length ? out.join("，") : "";
+  }
+
   function translateChatChromeNode(rootEl) {
     if (!rootEl || !isChineseModeActive() || typeof document.createTreeWalker !== "function") return;
     try {
+      const excludeSel = '.prose, .markdown, .md-divider-spacing, [data-testid="user-message-content"], pre, code, textarea, input, [contenteditable="true"]';
       const tw = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
       let tn;
       while ((tn = tw.nextNode())) {
         const parent = tn.parentElement;
-        if (!parent || parent.closest?.('.prose, .markdown, pre, code, textarea, input, [contenteditable="true"]')) continue;
+        if (!parent || parent.closest?.(excludeSel)) continue;
         const raw = tn.nodeValue || "";
         const trimmed = raw.trim();
-        if (!trimmed || trimmed.length > 48) continue;
+        if (!trimmed || trimmed.length > 96) continue;
         let zh = "";
         const qm = trimmed.match(/^(\d+)\s+questions?$/i);
         if (qm) zh = `${qm[1]} 个问题`;
         else {
-          const sm = trimmed.match(/^(\d+)\s*\/\s*(\d+)\s+steps?$/i);
-          if (sm) zh = `${sm[1]}/${sm[2]} 步`;
-          else {
-            const am = translateRelativeAgoUnit(trimmed);
-            if (am) zh = am;
+          const sm = trimmed.match(/^(\d+\s*\/\s*\d+)\s+steps?(?:\s*·\s*(.+))?$/i);
+          if (sm) {
+            const extra = translateStepPlanMeta(sm[2]);
+            zh = extra ? `${sm[1].replace(/\s+/g, "")} 步 · ${extra}` : `${sm[1].replace(/\s+/g, "")} 步`;
+          } else if (/^Proceeded\s+with$/i.test(trimmed)) {
+            zh = "已确认执行";
+          } else if (/^Auto-proceeded\s+with$/i.test(trimmed)) {
+            zh = "已自动确认执行";
+          } else {
+            const inToolGroup = Boolean(parent.closest?.('[data-testid="tool-group-collapsible"]'));
+            const tg = (inToolGroup || /^(?:Explored|Ran\s+command|Edited\s+file)/i.test(trimmed))
+              ? translateToolGroupSummary(trimmed)
+              : "";
+            if (tg) zh = tg;
+            else {
+              const am = translateRelativeAgoUnit(trimmed);
+              if (am) zh = am;
+            }
           }
         }
         if (zh && zh !== trimmed) {
@@ -3244,61 +3460,107 @@ try {
           if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
         }
       }
-      // 兼容被 React 拆成数字与单位多个 span 的 "1" + " question" / "3/3" + " steps"
+      // 兼容 React 将 "1" + " question" + "s" 或 "3/3" + " steps" 拆成多个相邻 TextNode 或子 span
       const containers = rootEl.querySelectorAll("button, span, div");
       for (let i = 0; i < containers.length; i++) {
         const c = containers[i];
-        if (!c || c.children.length === 0 || c.children.length > 5) continue;
-        if (c.closest?.('.prose, .markdown, pre, code')) continue;
+        if (!c || c.children.length > 5) continue;
+        if (c.children.length === 0 && c.childNodes.length < 2) continue;
+        if (c.closest?.(excludeSel)) continue;
         const combined = (c.textContent || "").replace(/\s+/g, " ").trim();
         if (!/^(?:\d+\s+questions?|\d+\s*\/\s*\d+\s+steps?)$/i.test(combined)) continue;
         const subTw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
         let stn;
+        let replacedUnit = false;
         while ((stn = subTw.nextNode())) {
           const sv = stn.nodeValue || "";
-          if (/^\s*questions?\s*$/i.test(sv)) stn.nodeValue = " 个问题";
-          else if (/^\s*steps?\s*$/i.test(sv)) stn.nodeValue = " 步";
+          if (/^\s*questions?\s*$/i.test(sv)) {
+            stn.nodeValue = " 个问题";
+            replacedUnit = true;
+          } else if (/^\s*steps?\s*$/i.test(sv)) {
+            stn.nodeValue = " 步";
+            replacedUnit = true;
+          } else if (replacedUnit && /^\s*s\s*$/i.test(sv)) {
+            stn.nodeValue = "";
+          }
         }
       }
     } catch {}
   }
 
   function decorateChatStreamDom() {
-    if (!isChatImmersiveActive() || !document.body) return;
+    if (!isChatDecoratorNeeded() || !document.body) return;
+    const vpSet = new Set();
     try {
-      const viewports = document.querySelectorAll('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"]');
-      if (!viewports.length) return;
+      document.querySelectorAll('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"], [data-testid="autoscroll-viewport"]').forEach((el) => {
+        if (
+          el.closest?.('[data-testid="conversation-view"]') ||
+          el.querySelector?.('[data-testid="agent-response"], [data-testid="user-message"], [data-testid="user-input-step"]')
+        ) {
+          vpSet.add(el);
+        }
+      });
+    } catch {}
+    if (!vpSet.size) return;
 
-      const setChatRole = (el, role) => {
-        if (!el || el.nodeType !== 1) return;
-        if (el.getAttribute("data-nb-chat-role") !== role) el.setAttribute("data-nb-chat-role", role);
-      };
+    const setChatRole = (el, role) => {
+      if (!el || el.nodeType !== 1) return;
+      if (el.getAttribute("data-nb-chat-role") !== role) el.setAttribute("data-nb-chat-role", role);
+    };
 
-      const isBorderedChatCard = (el) => {
-        if (!el || el.nodeType !== 1) return false;
-        if (el.matches?.('pre, code, table, button, img, svg, [data-nb-injected="1"]')) return false;
-        if (el.closest?.('pre, code, table, #antigravity\\.agentSidePanelInputBox, aside, [data-mention-menu]')) return false;
-        const cs = getComputedStyle(el);
-        const bw = parseFloat(cs.borderTopWidth) || 0;
-        const hasBorder = bw > 0 && cs.borderTopColor !== "rgba(0, 0, 0, 0)" && cs.borderTopColor !== "transparent";
-        const hasBg = cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent";
-        const br = parseFloat(cs.borderTopLeftRadius) || 0;
-        return (hasBorder || hasBg) && br >= 6;
-      };
+    const isBorderedChatCard = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.matches?.('pre, code, table, button, img, svg, [data-nb-injected="1"]')) return false;
+      if (el.closest?.('pre, code, table, #antigravity\\.agentSidePanelInputBox, aside, [data-mention-menu]')) return false;
+      const cs = getComputedStyle(el);
+      const bw = parseFloat(cs.borderTopWidth) || 0;
+      const hasBorder = bw > 0 && cs.borderTopColor !== "rgba(0, 0, 0, 0)" && cs.borderTopColor !== "transparent";
+      const hasBg = cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent";
+      const br = parseFloat(cs.borderTopLeftRadius) || 0;
+      return (hasBorder || hasBg) && br >= 6;
+    };
 
-      const isFeedbackLabel = (s) => /\b(?:good|bad|thumb|like|dislike|up|down)\b|赞|踩/i.test(s || "");
-      const timeHintRe = /(?:(?:\d+\s*(?:s|sec|m|min|h|hr|d|w|mo)\s*ago)|(?:\d+\s*(?:秒|分钟|小时|天|周|个月)前)|just\s+now|刚刚)/i;
+    const isFeedbackLabel = (s) => /\b(?:good|bad|thumb|like|dislike|up|down)\b|赞|踩/i.test(s || "");
+    const timeHintRe = /(?:(?:\d+\s*(?:s|sec|m|min|h|hr|d|w|mo)\s*ago)|(?:\d+\s*(?:秒|分钟|小时|天|周|个月)前)|just\s+now|刚刚)/i;
 
-      for (let v = 0; v < viewports.length; v++) {
-        const vp = viewports[v];
-        const vpRect = vp.getBoundingClientRect();
-        if (vpRect.width <= 0 || vpRect.height <= 0) continue;
+    vpSet.forEach((vp) => {
+      const vpRect = vp.getBoundingClientRect();
+      if (vpRect.width <= 0 || vpRect.height <= 0) return;
 
-        // 1) 问答历史卡 (qa-card / qa-header / qa-question / qa-answer)
+      // 1) 讨论 / 问答历史卡 & 活跃内联卡 (qa-card / qa-header / qa-question / qa-answer / inline-card)
+      try {
+        vp.querySelectorAll('[data-testid="ask-question-entry-readonly"]').forEach((entry) => {
+          let card = null;
+          let cur = entry.parentElement;
+          for (let step = 0; step < 3 && cur && cur !== vp; step++) {
+            const hasHdrSibling = cur.children.length >= 2 && !cur.children[0].contains(entry);
+            if (cur.classList?.contains("rounded-xl") || hasHdrSibling || isBorderedChatCard(cur)) {
+              card = cur;
+              if (hasHdrSibling) break;
+            }
+            cur = cur.parentElement;
+          }
+          if (card && card !== vp) {
+            setChatRole(card, "qa-card");
+            if (card.children.length >= 2 && !card.children[0].contains(entry)) {
+              setChatRole(card.children[0], "qa-header");
+              translateChatChromeNode(card.children[0]);
+            }
+          }
+          const parts = Array.from(entry.children).filter((ch) => (ch.textContent || "").trim());
+          if (parts.length >= 1) setChatRole(parts[0], "qa-question");
+          for (let b = 1; b < parts.length; b++) setChatRole(parts[b], "qa-answer");
+        });
+
+        vp.querySelectorAll('[data-testid="inline-card"]').forEach((ic) => {
+          setChatRole(ic, "inline-card");
+        });
+
+        // 旧版无 ask-question-entry-readonly 时的文本回退识别
         const allLeafLike = vp.querySelectorAll("div, span, p, button");
         for (let i = 0; i < allLeafLike.length; i++) {
           const el = allLeafLike[i];
-          if (el.closest?.('.prose, .markdown, pre, code, [data-nb-injected="1"]')) continue;
+          if (el.closest?.('.prose, .markdown, .md-divider-spacing, pre, code, [data-nb-chat-role="qa-card"], [data-nb-injected="1"]')) continue;
           const r = el.getBoundingClientRect();
           if (r.height <= 0 || r.height > 44 || r.width <= 0) continue;
           const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
@@ -3307,10 +3569,10 @@ try {
           let card = el.parentElement;
           for (let step = 0; step < 4 && card && card !== vp; step++) {
             const cr = card.getBoundingClientRect();
-            if (cr.width >= 220 && cr.height >= 56 && isBorderedChatCard(card)) break;
+            if (cr.width >= 220 && cr.height >= 56 && (card.classList?.contains("rounded-xl") || isBorderedChatCard(card))) break;
             card = card.parentElement;
           }
-          if (!card || card === vp || !isBorderedChatCard(card)) continue;
+          if (!card || card === vp || !(card.classList?.contains("rounded-xl") || isBorderedChatCard(card))) continue;
           setChatRole(card, "qa-card");
           let headerRow = el;
           while (headerRow.parentElement && headerRow.parentElement !== card && headerRow.parentElement.getBoundingClientRect().height <= 46) {
@@ -3327,39 +3589,51 @@ try {
           for (let k = 0; k < children.length; k++) {
             const ch = children[k];
             if (ch === headerRow || ch.contains(headerRow)) continue;
-            const ct = (ch.textContent || "").trim();
-            if (!ct) continue;
+            if (!(ch.textContent || "").trim()) continue;
             candBlocks.push(ch);
           }
           if (candBlocks.length === 1 && candBlocks[0].children.length >= 2) {
             const sub = Array.from(candBlocks[0].children).filter((c) => (c.textContent || "").trim());
-            if (sub.length >= 2) {
-              candBlocks.splice(0, 1, ...sub);
-            }
+            if (sub.length >= 2) candBlocks.splice(0, 1, ...sub);
           }
           if (candBlocks.length >= 2) {
             setChatRole(candBlocks[0], "qa-question");
-            for (let b = 1; b < candBlocks.length; b++) {
-              setChatRole(candBlocks[b], "qa-answer");
-            }
+            for (let b = 1; b < candBlocks.length; b++) setChatRole(candBlocks[b], "qa-answer");
           } else if (candBlocks.length === 1) {
             const txtOne = (candBlocks[0].textContent || "").trim();
             setChatRole(candBlocks[0], /^(?:\(Recommended\)|（推荐）)/.test(txtOne) ? "qa-answer" : "qa-question");
           }
         }
+      } catch {}
 
-        // 2) 文件变更审阅条 (diff-bar / diff-review-btn)
+      // 2) 计划模式卡片 (plan-card / plan-card-header / step-plan / step-plan-chip)
+      try {
+        vp.querySelectorAll('[data-testid="artifact-card"]').forEach((card) => {
+          setChatRole(card, "plan-card");
+          const hdr = card.querySelector('[data-testid="artifact-card-header"]');
+          if (hdr) setChatRole(hdr, "plan-card-header");
+        });
+        vp.querySelectorAll('[data-testid="step-plan"]').forEach((sp) => {
+          setChatRole(sp, "step-plan");
+        });
+        vp.querySelectorAll('[data-testid="step-plan-chip"]').forEach((chip) => {
+          setChatRole(chip, "step-plan-chip");
+          translateChatChromeNode(chip);
+        });
+      } catch {}
+
+      // 3) 文件变更审阅条 (diff-bar / diff-review-btn)
+      try {
         const boxEls = vp.querySelectorAll("div");
         for (let i = 0; i < boxEls.length; i++) {
           const box = boxEls[i];
-          if (box.closest?.('.prose, .markdown, pre, code, [data-nb-chat-role="qa-card"], [data-nb-injected="1"]')) continue;
+          if (box.closest?.('.prose, .markdown, .md-divider-spacing, pre, code, [data-nb-chat-role="qa-card"], [data-nb-chat-role="plan-card"], [data-nb-chat-role="step-plan"], [data-nb-injected="1"]')) continue;
           const br = box.getBoundingClientRect();
           if (br.height < 28 || br.height > 82 || br.width < 180) continue;
           const bt = (box.textContent || "").replace(/\s+/g, " ").trim();
           if (!/(?:\d+\s*files?\s+changed|\d+\s*个文件变更)/i.test(bt)) continue;
           if (!isBorderedChatCard(box)) continue;
-          const existingInner = box.querySelector('[data-nb-chat-role="diff-bar"]');
-          if (existingInner) continue;
+          if (box.querySelector('[data-nb-chat-role="diff-bar"]')) continue;
           let p = box.parentElement;
           while (p && p !== vp) {
             if (p.getAttribute("data-nb-chat-role") === "diff-bar") p.removeAttribute("data-nb-chat-role");
@@ -3374,17 +3648,30 @@ try {
             }
           }
         }
+      } catch {}
 
-        // 3) 已工作 / 已思考 过程折叠条
+      // 4) 已工作 / 已思考 / 工具组过程折叠条
+      try {
         vp.querySelectorAll('[data-testid="worked-for-collapsible"]').forEach((wk) => {
-          const hdr = wk.querySelector('button, [role="button"]') || wk.firstElementChild;
-          if (hdr && hdr.getBoundingClientRect().height <= 48) {
-            setChatRole(hdr, "worked-trigger");
-            translateChatChromeNode(hdr);
+          const hdr = wk.matches('button, [role="button"]') ? wk : (wk.querySelector('button, [role="button"]') || wk.firstElementChild);
+          if (hdr) {
+            const hr = hdr.getBoundingClientRect();
+            if (hr.height <= 56) {
+              setChatRole(hdr, "worked-trigger");
+              translateChatChromeNode(hdr);
+            }
           }
         });
+        vp.querySelectorAll('[data-testid="thinking-collapsible-trigger"]').forEach((btn) => {
+          setChatRole(btn, "thought-trigger");
+        });
+        vp.querySelectorAll('[data-testid="tool-group-collapsible"]').forEach((tg) => {
+          setChatRole(tg, "tool-group-trigger");
+          translateChatChromeNode(tg);
+        });
         vp.querySelectorAll('button, [role="button"]').forEach((btn) => {
-          if (btn.closest?.('.prose, .markdown, pre, [data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"], [data-nb-injected="1"]')) return;
+          if (btn.getAttribute("data-nb-chat-role")) return;
+          if (btn.closest?.('.prose, .markdown, .md-divider-spacing, pre, [data-nb-chat-role="qa-card"], [data-nb-chat-role="plan-card"], [data-nb-chat-role="step-plan"], [data-nb-chat-role="diff-bar"], [data-nb-injected="1"]')) return;
           const r = btn.getBoundingClientRect();
           if (r.height <= 0 || r.height > 46) return;
           const bt = (btn.textContent || "").replace(/\s+/g, " ").trim();
@@ -3392,13 +3679,103 @@ try {
             setChatRole(btn, "thought-trigger");
           }
         });
+      } catch {}
 
-        // 4) 用户消息气泡与 AI 底栏 / 操作条
+      // 5) 我发送的消息气泡、斜杠指令徽章、附件与计划确认条 (Proceeded with)
+      try {
+        vp.querySelectorAll('[data-testid="user-input-step"]').forEach((step) => {
+          const bubble = step.querySelector('[data-testid="user-message-bubble"]');
+          const media = step.querySelector('[data-testid="user-message-media-scroll"]');
+          const actions = step.querySelector('[data-testid="user-message-actions"]');
+          const frame = step.querySelector(".agy-user-bubble-frame");
+
+          if (bubble || media || step.classList.contains("items-end")) {
+            setChatRole(step, "user-turn");
+          }
+          if (frame) setChatRole(frame, "user-bubble-frame");
+
+          if (bubble) {
+            setChatRole(bubble, "user-bubble");
+            const bRect = bubble.getBoundingClientRect();
+            bubble.querySelectorAll('[data-uri^="slashCommand:"]').forEach((ch) => {
+              setChatRole(ch, "slash-chip");
+            });
+            const chips = bubble.querySelectorAll("span, div, a, button");
+            for (let c = 0; c < chips.length; c++) {
+              const ch = chips[c];
+              if (ch.getAttribute("data-nb-chat-role") === "slash-chip" || !ch.querySelector("svg")) continue;
+              const cr = ch.getBoundingClientRect();
+              if (cr.height < 16 || cr.height > 30 || cr.width < 28 || cr.width > 160) continue;
+              const ct = (ch.textContent || "").replace(/\s+/g, " ").trim();
+              if (/^[/@]?(?:plan|grill-me|boost|goal|compact|schedule|browser|teamwork|learn|swarm|plugin|plugins)$/i.test(ct)) {
+                setChatRole(ch, "slash-chip");
+              }
+            }
+            const innerDivs = bubble.querySelectorAll("div, span");
+            for (let d = 0; d < innerDivs.length; d++) {
+              const el = innerDivs[d];
+              const cs = getComputedStyle(el);
+              if (cs.position !== "absolute") continue;
+              const dr = el.getBoundingClientRect();
+              if (dr.height > 0 && dr.height <= 96 && dr.width >= Math.max(40, bRect.width * 0.45) && dr.bottom >= bRect.bottom - 10) {
+                if ((cs.backgroundImage && cs.backgroundImage.includes("gradient")) || cs.pointerEvents === "none") {
+                  setChatRole(el, "user-bubble-fade");
+                }
+              }
+            }
+          } else {
+            const proceedBox = step.querySelector(".agy-user-bubble");
+            if (proceedBox) {
+              setChatRole(proceedBox, "plan-proceed");
+              translateChatChromeNode(proceedBox);
+            }
+          }
+
+          if (media) setChatRole(media, "user-attachments");
+          if (actions) {
+            setChatRole(actions, "user-footer");
+            translateChatChromeNode(actions);
+          }
+        });
+      } catch {}
+
+      // 6) AI 回复卡片、工具栏与旧版结构底栏回退
+      try {
+        vp.querySelectorAll('[data-testid="cascade-system-message-toolbar"]').forEach((tb) => {
+          setChatRole(tb, "ai-footer");
+          translateChatChromeNode(tb);
+        });
+        vp.querySelectorAll('[data-testid="agent-response"]').forEach((resp) => {
+          setChatRole(resp, "ai-turn");
+          const bodyContainer = Array.from(resp.children).find(
+            (c) => c.tagName === "DIV" && c.getAttribute("data-testid") !== "turn-cards-container"
+          );
+          if (bodyContainer) {
+            const chs = bodyContainer.children;
+            for (let i = 0; i < chs.length; i++) {
+              const block = chs[i];
+              if (block.tagName !== "DIV") continue;
+              if (block.getAttribute("data-testid") === "planner-response-text") continue;
+              if (block.querySelector('[data-testid="thinking-collapsible-trigger"], [data-testid="worked-for-collapsible"], [data-testid="tool-group-collapsible"], [data-testid="step-plan"]')) continue;
+              if (block.matches('.prose, .markdown, .md-divider-spacing') || block.querySelector('.md-divider-spacing, .prose, .markdown, [data-testid="agent-message-bubble"]')) {
+                setChatRole(block, "ai-reply");
+                if (isReplyCardsActive()) {
+                  segmentAiReplyDom(block);
+                } else {
+                  clearAiReplySegments(block);
+                }
+              }
+            }
+          }
+        });
+
+        // 旧版无 user-input-step / cascade-system-message-toolbar 时的紧凑底栏回退
         const footerCands = [];
         const rows = vp.querySelectorAll("div, footer");
         for (let i = 0; i < rows.length; i++) {
           const row = rows[i];
-          if (row.closest?.('.prose, .markdown, pre, code, table, [data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"], [data-nb-injected="1"]')) continue;
+          if (row.getAttribute("data-nb-chat-role")) continue;
+          if (row.closest?.('.prose, .markdown, .md-divider-spacing, pre, code, table, [data-testid="user-input-step"], [data-testid="cascade-system-message-toolbar"], [data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"], [data-nb-chat-role="plan-card"], [data-nb-injected="1"]')) continue;
           const rr = row.getBoundingClientRect();
           if (rr.height < 16 || rr.height > 46 || rr.width < 60) continue;
           const btns = Array.from(row.querySelectorAll('button, [role="button"]')).filter((b) => {
@@ -3414,17 +3791,14 @@ try {
           footerCands.push({ row, rr, btns, hasFeedback });
         }
 
-        // 去重外层包装，只保留最贴近操作按钮的紧凑底栏
         const leafFooters = footerCands.filter(
           (a) => !footerCands.some((b) => a.row !== b.row && a.row.contains(b.row))
         );
-
         for (let i = 0; i < leafFooters.length; i++) {
           const { row: footer, rr: fr, btns, hasFeedback } = leafFooters[i];
           translateChatChromeNode(footer);
           const isRightAligned = fr.left > vpRect.left + vpRect.width * 0.42 || fr.right >= vpRect.right - 64;
           const isAi = hasFeedback || btns.length >= 4 || (!isRightAligned && !footer.closest('[data-testid*="user" i]'));
-
           if (isAi) {
             setChatRole(footer, "ai-footer");
             let turn = footer.parentElement;
@@ -3436,87 +3810,20 @@ try {
               }
               turn = turn.parentElement;
             }
-            continue;
-          }
-
-          setChatRole(footer, "user-footer");
-          let turn = footer.parentElement;
-          let bubble = null;
-          for (let step = 0; step < 3 && turn && turn !== vp; step++) {
-            if (turn.querySelector('.prose, .markdown, [data-nb-chat-role="ai-footer"], [data-nb-chat-role="qa-card"]')) {
-              break;
-            }
-            const boxes = Array.from(turn.querySelectorAll("div")).filter((d) => {
-              if (d === footer || d.contains(footer) || footer.contains(d)) return false;
-              if (d.closest('[data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"]')) return false;
-              const dr = d.getBoundingClientRect();
-              return dr.width >= 60 && dr.height >= 32 && dr.bottom <= fr.top + 8 && isBorderedChatCard(d);
-            });
-            const outerBoxes = boxes.filter((a) => !boxes.some((b) => b !== a && b.contains(a)));
-            if (outerBoxes.length > 0) {
-              bubble = outerBoxes[outerBoxes.length - 1];
-              break;
-            }
-            turn = turn.parentElement;
-          }
-
-          if (bubble && turn && turn !== vp) {
-            setChatRole(turn, "user-turn");
-            setChatRole(bubble, "user-bubble");
-            const bRect = bubble.getBoundingClientRect();
-
-            // 附件缩略图行（位于 user-turn 内且在 bubble 上方）
-            const imgs = turn.querySelectorAll("img");
-            for (let m = 0; m < imgs.length; m++) {
-              const im = imgs[m];
-              if (bubble.contains(im)) continue;
-              let attRow = im.parentElement;
-              while (attRow && attRow.parentElement !== turn && attRow.parentElement.getBoundingClientRect().bottom <= bRect.top + 8) {
-                attRow = attRow.parentElement;
-              }
-              if (attRow && attRow !== turn && attRow.getBoundingClientRect().height <= 140) {
-                setChatRole(attRow, "user-attachments");
-              }
-            }
-
-            // 长文折叠渐变遮罩
-            const innerDivs = bubble.querySelectorAll("div, span");
-            for (let d = 0; d < innerDivs.length; d++) {
-              const el = innerDivs[d];
-              const cs = getComputedStyle(el);
-              if (cs.position !== "absolute") continue;
-              const dr = el.getBoundingClientRect();
-              if (dr.height > 0 && dr.height <= 96 && dr.width >= bRect.width * 0.45 && dr.bottom >= bRect.bottom - 10) {
-                if ((cs.backgroundImage && cs.backgroundImage.includes("gradient")) || cs.pointerEvents === "none") {
-                  setChatRole(el, "user-bubble-fade");
-                }
-              }
-            }
-
-            // 斜杠指令徽章 (plan / grill-me 等)
-            const chips = bubble.querySelectorAll("span, div, a, button");
-            for (let c = 0; c < chips.length; c++) {
-              const ch = chips[c];
-              if (!ch.querySelector("svg")) continue;
-              const cr = ch.getBoundingClientRect();
-              if (cr.height < 16 || cr.height > 30 || cr.width < 28 || cr.width > 160) continue;
-              const ct = (ch.textContent || "").replace(/\s+/g, " ").trim();
-              if (/^[/@]?(?:plan|grill-me|boost|goal|compact|schedule|browser|teamwork|learn|swarm|plugin|plugins)$/i.test(ct)) {
-                setChatRole(ch, "slash-chip");
-              }
-            }
+          } else {
+            setChatRole(footer, "user-footer");
           }
         }
+      } catch {}
 
-        // 5) 补充翻译视口中可能游离在卡片外的 "1 question" / "3/3 steps" / "10m ago"
-        translateChatChromeNode(vp);
-      }
-    } catch {}
+      // 7) 补充翻译视口中可能游离在卡片外的残余 UI 文案
+      translateChatChromeNode(vp);
+    });
   }
 
   let chatStreamRafPending = false;
   function scheduleDecorateChatStream() {
-    if (chatStreamRafPending || !isChatImmersiveActive()) return;
+    if (chatStreamRafPending || !isChatDecoratorNeeded()) return;
     chatStreamRafPending = true;
     requestAnimationFrame(() => {
       chatStreamRafPending = false;
@@ -3525,11 +3832,12 @@ try {
   }
 
   function ensureChatStreamObserver() {
-    if (!isChatImmersiveActive() || !document.body || typeof MutationObserver !== "function") {
-      if (!isChatImmersiveActive()) clearChatStreamDecorations();
+    if (!isChatDecoratorNeeded() || !document.body || typeof MutationObserver !== "function") {
+      if (!isChatDecoratorNeeded()) clearChatStreamDecorations();
       return;
     }
-    const vp = document.querySelector('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"]');
+    const vp = document.querySelector('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"]')
+      || document.querySelector('[data-testid="autoscroll-viewport"]');
     if (!vp) return;
     if (window.__ag_chat_observer && window.__ag_chat_obs_target === vp) {
       return;
@@ -3538,8 +3846,11 @@ try {
       try { window.__ag_chat_observer.disconnect(); } catch {}
       window.__ag_chat_observer = null;
     }
+    if (window.__ag_chat_click_target && window.__ag_chat_click_fn) {
+      try { window.__ag_chat_click_target.removeEventListener("click", window.__ag_chat_click_fn, true); } catch {}
+    }
     const chatObs = new MutationObserver((mutations) => {
-      if (!isChatImmersiveActive() || document.hidden) return;
+      if (!isChatDecoratorNeeded() || document.hidden) return;
       for (let i = 0; i < mutations.length; i++) {
         if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
           scheduleDecorateChatStream();
@@ -3548,8 +3859,16 @@ try {
       }
     });
     chatObs.observe(vp, { childList: true, subtree: true });
+    const onVpClick = () => {
+      if (!isChatDecoratorNeeded() || document.hidden) return;
+      scheduleDecorateChatStream();
+      setTimeout(() => scheduleDecorateChatStream(), 120);
+    };
+    vp.addEventListener("click", onVpClick, { capture: true, passive: true });
     window.__ag_chat_observer = chatObs;
     window.__ag_chat_obs_target = vp;
+    window.__ag_chat_click_target = vp;
+    window.__ag_chat_click_fn = onVpClick;
     scheduleDecorateChatStream();
   }
 

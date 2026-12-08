@@ -16,7 +16,12 @@
           <div>
             <div class="nb-title-wrap">
               <h1 class="nb-title">引力中枢</h1>
-              <span class="nb-ver-pill" id="nb-ver-pill">v2.2.24</span>
+              <button type="button" class="nb-ver-pill nb-ver-btn" id="nb-ver-pill" title="点击查看全部版本更新公告">
+                <span id="nb-ver-pill-text">v2.2.25</span>
+                <span class="nb-ver-pill-sep">·</span>
+                <span class="nb-ver-pill-tag">公告</span>
+                <span class="nb-ver-dot" id="nb-ver-unread-dot" style="display:none;" aria-hidden="true"></span>
+              </button>
               <span class="nb-cdp-pill" id="nb-cdp-pill">● 检测中</span>
             </div>
             <p class="nb-subtitle">Gravity Hub · Google Gemini 流光视觉、模型额度自动轮换与算力遥测驾驶舱</p>
@@ -655,6 +660,17 @@
 
           <div class="nb-form-row">
             <div>
+              <div class="nb-row-title">AI 回复分块卡片 <span class="nb-badge">默认关闭</span></div>
+              <div class="nb-muted">将 AI 最终回复封装为主题卡片，并按标题（如「根因」「改动内容」「验证结果」）自动切割为独立小节分块；关闭时保持原生无框流式排版（零常驻动效）</div>
+            </div>
+            <label class="nb-switch-label">
+              <input type="checkbox" id="nb-fx-reply-cards-enabled" />
+              <span>启用回复分块卡片</span>
+            </label>
+          </div>
+
+          <div class="nb-form-row">
+            <div>
               <div class="nb-row-title">其他品牌特效 <span class="nb-badge ok">默认开启</span></div>
               <div class="nb-muted">控制引力中枢品牌头部旋转环与光影、激活标签渐变光晕、主按钮流光渐变及顶栏套件发光徽章</div>
             </div>
@@ -1146,8 +1162,34 @@
     </div>
   </div>
 
+  <!-- 版本更新公告弹窗 -->
+  <div id="nb-changelog-modal" class="nb-modal-backdrop" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="nb-changelog-title">
+    <div class="nb-modal nb-modal-changelog">
+      <div class="nb-modal-head">
+        <div class="nb-cl-head-left">
+          <h3 class="nb-modal-title" id="nb-changelog-title">📢 版本更新公告</h3>
+          <span class="nb-ver-pill" id="nb-cl-cur-ver">v--</span>
+          <span class="nb-badge" id="nb-cl-count">共 -- 版</span>
+        </div>
+        <button type="button" class="nb-modal-close" id="nb-btn-close-changelog" aria-label="关闭">×</button>
+      </div>
+      <div class="nb-modal-body">
+        <div id="nb-cl-update-strip" class="nb-cl-update-strip" style="display:none;">
+          <span class="nb-cl-update-text" id="nb-cl-update-text">发现新版本</span>
+          <button type="button" class="nb-btn primary nb-btn-sm" id="nb-btn-cl-update">立即一键更新</button>
+        </div>
+        <div id="nb-changelog-list" class="nb-cl-list"></div>
+      </div>
+      <div class="nb-modal-actions nb-cl-foot">
+        <span class="nb-muted">每次发版均会自动记录核心升级与修复明细 · Altair-Codes/antigravity-ui-suggestion</span>
+        <button type="button" class="nb-btn primary nb-btn-sm" id="nb-btn-cl-ok">知道了</button>
+      </div>
+    </div>
+  </div>
+
   <div id="nb-popover-tooltip" class="nb-popover-host" style="display:none;"></div>
   <div id="nb-toast" class="nb-toast"></div>
+  <script type="application/json" id="nb-releases-seed">[{"version":"2.2.25","publishedAt":"2026-12-08T15:00:00+08:00","title":"中央对话流统一主题视觉、AI 回复分块卡片独立开关、版本更新公告与 v2.38.0 设置页汉化","highlights":["引力中枢新增「版本更新公告」中心：顶栏版本徽章升级为可点击入口（v2.2.25 · 公告）并带新版本未读圆点，内置 v2.2.3 至今全历史版本更新卡片与深浅主题适配，支持未重启兜底查看与远端新版直达更新","修复中央对话流装饰中断并统一四类卡片视觉：修复 custom.js 跨 IIFE 调用 isChineseModeActive 导致仅第 1 张问答卡生效的缺陷，适配 v2.38.0 原生语义节点（用户气泡去双外框与斜杠徽章、全部问答卡与活跃内联卡、计划产物卡/步骤清单/确认条、折叠摘要），并补齐 1 question / Explored files, ran command / Proceeded with / 3/3 steps 残余汉化","新增「AI 回复分块卡片」独立开关（默认关闭）：在「UI 特效分项开关与流光参数」新增可热开关选项（--nb-fx-reply-cards），开启后以零 DOM 搬移方式按 Markdown 标题自动将导语、各小节（如根因/改动内容/验证结果）与收尾切分为独立圆角主题卡片，关闭时保持原生无框流式排版","补齐 Antigravity v2.38.0 设置页残余汉化：新增用户账号（Hide name and email 及说明）、应用配置（Keep in menu bar、远程控制扫码与 copy link）与内置浏览器（Open links in）词条映射"]},{"version":"2.2.24","publishedAt":"2026-12-07T17:55:00+08:00","title":"补齐分叉对话菜单、Git 工作树说明与支线提问汉化","highlights":["补齐对话底部「分叉对话」菜单与说明气泡汉化（Fork Conversation / Fork in Current Folder / Fork in New Git Worktree 及 Git 工作树说明）","补齐支线提问标题栏操作按钮提示汉化（Continue as a New Conversation / Delete & Close side question）"]},{"version":"2.2.23","publishedAt":"2026-12-07T10:50:00+08:00","title":"修复 Windows 端 CDP 脱离进程树重启与热更新快捷方式修补","highlights":["修复 Windows 端「○ 纯净未挂载」与一键重启卡死：改用 Win32_Process.Create 脱离 Antigravity 进程树重启、支持强制结束驻留进程与标准安装路径兜底","Windows 热更新（-UpdateOnly）同步修补桌面、开始菜单与任务栏固定快捷方式，确保点击任意入口重启都能自动切入引力主题与汉化模式","修正跨平台重启横幅与提示文案，并补齐 GitHub Releases 最新发行版包（涵盖 v2.2.19～v2.2.23 全部功能与修复）"]},{"version":"2.2.22","publishedAt":"2026-12-07T10:05:00+08:00","title":"账号隐藏脱敏从首字母至 @ 全量等长遮罩","highlights":["账号隐私脱敏升级：开启「🙈 隐藏账号」后，邮箱从开头首字符至 @ 符号前全部按原字符长度等长替换为 *（保留 @域名，如 **************@gmail.com），不再暴露前缀与尾号","脱敏效果同步覆盖多账号备选金库列表、实时余量摘要、下一步顺位徽标、巡检横幅、切号 Toast 提示及账号算力分布与热力图"]},{"version":"2.2.21","publishedAt":"2026-12-06T14:20:00+08:00","title":"新增本机官方通道「巡检全部额度」静默探测与全链路隔离护栏","highlights":["新增手动「↻ 巡检全部额度」功能：100% 走本机官方 language_server 静默顺序探测金库内全部账号的真实每周 + 5 小时双限额与订阅档位，不重载前端窗口、零 Cloud Code 私有接口直连","内置完整防风控与状态隔离护栏：对话任务空闲保护、5 分钟防高频切号冷却、原号入库强制校验、invalid_grant 失效号自动跳过不写钥匙串、不支持无重载热切时首号快速失败，以及 finally 两轮核验强保障切回原账号","控制台新增实时巡检进度横幅、账号「巡检中...」高亮、一键取消巡检与冲突操作互锁，全程兼容账号邮箱隐私脱敏"]},{"version":"2.2.20","publishedAt":"2026-12-05T22:10:00+08:00","title":"中央对话流主题沉浸布局、OAuth 账号入库与按钮统一及残余汉化","highlights":["中央对话流主题沉浸分层升级：用户消息右置微玻璃气泡（自动协同 20 套日夜预设）、结构化问答历史卡、思考/工作过程胶囊、正文行内代码/引用卡/代码块/审阅条精雕，零常驻动画护栏并提供独立「对话流主题分层」开关（--nb-fx-chat）","新增官方 Google OAuth（PKCE）与 Refresh Token 一键添加备选账号入库（纯本地存储、零反代/零退出当前会话），并统一「+ 添加账号」按钮为与其他操作按钮一致的素净 ghost 风格","补齐对话流残余英文汉化：1 question → 1 个问题、3/3 steps → 3/3 步、10m ago / 53m ago / 2h ago → 10 分钟前 / 53 分钟前 / 2 小时前、Just now → 刚刚"]},{"version":"2.2.19","publishedAt":"2026-12-05T20:30:00+08:00","title":"根治切号回弹与重复提示、补齐问答卡片汉化并适配侧边栏扩展插件","highlights":["根治切号回弹与重复纠偏提示：切号后主动触发 language_server 外部凭据同步（HasAuthToken / GetAuthStatus），完善窗口重载后 5 秒防误判宽限期并消除重复气泡文案","加固 Windows 凭据管理器目标优先级与文件回退凭据（jetski-standalone-oauth-token）原子同步，避免误锁无关 OAuth 凭据与回弹","补齐问答卡片 (Recommended) 前后缀动态汉化为（推荐）及 Skip / Other (write your answer) 等交互词条","完成侧边栏「扩展插件」顶部主导航统一视觉适配：补齐双色渐变微图标、统一行高间距与深浅主题配色"]},{"version":"2.2.18","publishedAt":"2026-12-04T17:55:00+08:00","title":"账号订阅档位展示与侧边栏切号防卡死修复","highlights":["多账号备选金库与自动切号列表新增订阅档位徽章展示（Ultra / Pro / Team / Free），并自动持久化各账号档位快照","修复侧边栏手动切号遇到凭据失效或刷新失败时因回调对象误用导致无限卡转圈的问题，补齐明确错误回显与 15 秒前端超时防卡死保护","放宽代理环境下 OAuth 凭据刷新超时窗口（curl 6s / 手动切号 8s），并区分凭据失效（invalid_grant）与网络超时提示"]},{"version":"2.2.17","publishedAt":"2026-12-04T15:15:00+08:00","title":"账号合并视图、OAuth 切号加固、Argon 清理与全量汉化","highlights":["账号 Token 用量分布新增默认合并展示模式，支持一键切换「分账号额度消耗」展开/收起各账号明细与热力图","自动切号全面加固：切号前强制异步刷新并校验 OAuth 凭据（精准识别 invalid_grant 并自动跳过失效账号），严禁写入过期凭据触发谷歌重新登录","修复当前在线账号外部重登录后未置顶 #1、账号数文案误标、侧边栏「G 用户账号」丢失头像/Pro/认证标签、回退快照 5h 口径不统一以及已下架 Argon 额度池残留","跨平台自愈与全量汉化：启动自动检测并切入 CDP（macOS & Windows）、补齐 Windows 任务栏快捷方式修补，补齐新版设置项、placeholder 与侧边栏筛选/分组/排序菜单汉化"]},{"version":"2.2.16","publishedAt":"2026-12-03T12:55:00+08:00","title":"Sidecar 卡转圈自愈、自动切号防自切与全盘安全加固","highlights":["修复 Sidecar 扩展面板重启/热更新后卡死转圈：新增卡顿检测、自动关建自愈与启动恢复看门狗","修复自动切号在 Keychain 与语言服务错位时出现 A→A 自切与顺位污染，热更新改为保留用户 config.json","全盘安全加固：OAuth 刷新改走 stdin 防命令行泄露、补齐远程更新弹窗 XSS 转义、封堵引力目录路径越界与 Windows cmd 命令注入，并排除套件按钮免被跨语种误译为「刷新」"]},{"version":"2.2.15","publishedAt":"2026-12-03T09:34:00+08:00","title":"统一多账号金库卡片排版与在线/顺位双色语义高亮","highlights":["统一多账号备选金库卡片布局：配额池徽章改为纵向单池一行并固定池名列宽与等宽数字对齐，在线与离线账号统一展示周重置时间，右侧 ↑/↓ 操作列垂直对齐","双色语义高亮区分账号状态：「当前在线」卡片配绿色主高亮与绿色序号标，「下一顺位」卡片保留蓝色待命高亮，暗色与浅色主题同步适配"]},{"version":"2.2.14","publishedAt":"2026-12-02T11:06:00+08:00","title":"修复10%自动切号与切号不到位，跟进客户端v2.37.0汉化","highlights":["修复 10% 阈值不自动切号：消除前端上报并发竞态与后端 45s agentBusy 假死锁，新增 CDP 实时忙碌探测、2.8s 忙碌排空自动重试、0% 耗尽桶识别与跨账号连续多跳换号冷却豁免","修复切号不到位与顺位残留：OAuth 刷新接入系统代理，切号改为轮询等待 language_server 采纳新凭据后再重载窗口，手动切号同步将旧号沉至队尾并挂载 90s 防回弹守护","跟进 Antigravity v2.37.0 全量汉化：补齐 CitC/Cog/ABFS 工作区、SSH 主机连接、Worktree 分支胶囊及 AI Ultra 方案升级栏与悬浮提示词条"]},{"version":"2.2.13","publishedAt":"2026-12-01T17:48:00+08:00","title":"自动切号后低额度旧号自动沉至队尾轮转","highlights":["自动切号队列真·队尾轮转：自动切号触发后将新切入账号置为 #1、被替换的低额度旧号自动沉至队尾 #N 并持久化顺位，不再排在 #2 干扰顺位直观预期","默认排序低额沉底：未手动固定顺序时自动把上次被换下或已知额度不足的离线账号下沉至队尾，优先把健康账号排至 #2 作为下一顺位"]},{"version":"2.2.12","publishedAt":"2026-12-01T17:30:00+08:00","title":"新增一键账号隐私脱敏、修复模型档位间距并补齐编排器强度汉化","highlights":["新增一键账号隐私脱敏（「🙈 隐藏账号 / 👁 显示账号」）：支持将驾驶舱及多账号备选金库中的账号统一脱敏为 son****270@gmail.com 形式并持久化偏好，方便安全截图分享","修复模型选择器底部胶囊中模型名与思考强度（高 / 中 / 低）紧贴问题：保留行内前导单空格并增加视觉间距","补齐编排器及单模型思考强度后缀（High / Medium / Low / XHigh / Max / Minimal）与菜单底部 Upgrade to AI Ultra 词条汉化"]},{"version":"2.2.11","publishedAt":"2026-12-01T16:25:00+08:00","title":"根治热更新 Failed to fetch 断连并新增离线重置标记与两轮顺位候选兜底","highlights":["彻底根治一键热更新报 Failed to fetch：改用两阶段脱离式更新（先同步热文件并立即返回 HTTP 200，再由独立后台进程延迟同步插件目录避免请求途中被宿主 SIGTERM 终止）","桥接服务跨重启自愈：持久化 suite-bridge-secret.json 密钥并优先绑定固定端口段 51989..51993，前端断连时自动探测存活端口透明重发","多账号额度体验升级：新增「✓ 标记离线已重置」按钮，升级两轮顺位候选兜底算法（健康优先 + 超过 30 分钟旧快照防死循环实测），并在离线卡片直接标出下次周重置时间"]},{"version":"2.2.10","publishedAt":"2026-12-01T15:00:00+08:00","title":"补齐手动刷新额度入口并修复实时拉取与一键热更新链路","highlights":["修复手动刷新额度实拉失效根因：兼容 SidecarApp 查询参数并接入宿主窗口 CDP 实时配额兜底，在多账号金库卡片与宿主实时额度浮窗均补齐手动「↻ 刷新额度」按钮与实测反馈","彻底修复一键热更新：动态读取最新桥接地址与 Token 解决旧弹窗点击无反应问题，新增更新断连 4 轮自愈重连","macOS 热更升级：install-mac.sh 新增 --update-only 原子热更通道与 GRAVITY_NODE_BIN 优先识别，后端新增代理规范化与 codeload.github.com 压缩包拉取兜底"]},{"version":"2.2.9","publishedAt":"2026-12-01T12:45:00+08:00","title":"账号切号防回弹与令牌预刷新、模型提示汉化及侧边栏右键中文菜单","highlights":["修复 4 账号登录未完整进入备选金库问题：兼容新版无 id_token_email 的 Keychain OAuth 载荷格式，自动补齐全量 4 账号入库与顺位切换","强化切号防回弹与令牌预刷新：切号写入前轮换随机 writer_id 并自动预刷新过期或临期 access_token；切号后 90s 内监测若被客户端弹回旧号将自动纠偏，同时支持手动切号清空回弹哨兵避免误弹回","新增模型选择列表 (i) 提示气泡英文短语汉化，并接管侧边栏文件夹右键菜单为主体一致的中文浮层菜单"]},{"version":"2.2.8","publishedAt":"2026-11-30T17:05:00+08:00","title":"修复切换窗口与中文输入法下 / 斜杠菜单漏译（持久 Portal 监听与多拍补扫","highlights":["修复切换窗口、切换对话或中文输入法状态下输入 `/` 斜杠菜单偶尔失去汉化的问题：新增持久 Portal 宿主容器轻量监听（portalHostObsMap），解决复用旧 body > div 容器挂载菜单时漏检的问题","升级多拍防抖探测（probeSlashMenuSoon：16ms / 70ms / 180ms / 380ms），同步覆盖 keydown（兼容输入法 Process 与 Slash 键码）、input、compositionend 以及切回窗口的 focus / visibilitychange 事件"]},{"version":"2.2.7","publishedAt":"2026-11-30T16:30:00+08:00","title":"补全文件夹三点菜单与 Windows 跨平台全量汉化及 Project/Workspace 双生自动扩展","highlights":["补全文件夹/工作区/项目「...」三点菜单全部漏翻词条：新增 Copy Workspace Name、Copy Project Name、Delete Workspace、Archive/Unarchive/Rename/Remove Workspace & Project 等 29 条工作区与项目操作映射","Windows 平台全量汉化齐平：显式补充 Reveal/Open in File Explorer、Move to Recycle Bin、Cancel (Ctrl+D)、Keep In System Tray、Exit Antigravity 与 Windows Terminal/PowerShell 词条","运行时跨平台双生自动扩展：expandCaseInsensitiveI18nDict 自动将全部 Project/项目、Cmd+、Finder、Menu Bar、System Preferences、Quit 词条衍生为 Workspace/工作区、Ctrl+、File Explorer/Explorer、System Tray、System Settings 与 Exit 变体及句首大小写双语映射"]},{"version":"2.2.6","publishedAt":"2026-11-30T15:35:00+08:00","title":"支持 Windows 凭据管理器多账号金库与自动入库，修复 Windows 热更新超时卡顿及新增降级更新提示","highlights":["Windows 多账号金库与自动入库支持：新增 win-keyring.mjs 通过 Win32 CredReadW/CredWriteW/CredEnumerateW 原生读写 Windows 凭据管理器（支持 UTF-8 / UTF-16LE 自动识别与回写），并在登录/切号及配额上报时自动捕获保存账号","Windows 极速热更新与原子版本落盘：install-win.ps1 新增 -UpdateOnly 热更新快路径（跳过耗时的快捷方式/CLI 拉取/试启动）并将 suite-version.json 写入后移至核心扩展与 sidecar.json 校验完成之后，避免半途超时造成“假已最新”","热更新弹窗与横幅进度可视化升级：新增实时秒表进度条（.ag-ut-status）、连接瞬断自动复查本地版本及精确错误展示，并统一附带「如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新」降级引导"]},{"version":"2.2.5","publishedAt":"2026-11-30T12:30:00+08:00","title":"深度降低特效 CPU/GPU 占用——无遮罩 128px 微纹理合成环、10 FPS 锁相降帧、三档流光节能策略与核心引擎降载","highlights":["GPU 零遮罩微纹理流光环：以 128×128px 预烘焙 OKLab 微纹理顶点缩放 + 实心内盖板替代 mask-composite 离屏合成，并移除不透明胶囊/浮窗的无效 backdrop-filter 与整屏模糊，大幅降低 GPU 与 WindowServer 负载","新增三档「流光节能策略」（智能动态 / 低耗常动 / 静态全彩）：统一锁相 10 FPS 步进降帧，默认智能动态在聚焦、输入、悬停与回复期间顺滑流动，静置 8 秒或切后台自动定格为 0% GPU","宿主主线程与 Sidecar 核心深度降载：侧边栏/Portal/斜杠菜单 MutationObserver 作用域精准隔离，activitySummary 改为增量防抖，遥测轮询默认 4000ms 并支持空闲自适应退避，同时关闭高耗能文本过渡实验项","本机实测收益（M3 Pro）：Antigravity Renderer CPU 由 64%–103% 降至 5%–8%，平均 GPU 耗时占比由 61% 降至 3.9%"]},{"version":"2.2.4","publishedAt":"2026-11-30T11:30:00+08:00","title":"全量汉化补齐、/ 与 @ 菜单极速响应优化、1 年热力图修复及中文进度护栏规则","highlights":["全量汉化补齐：自动生成 639+ 句式大小写双语变体，补全设置页、Thinking Effort 思考深度浮框、GPT-OSS 型号徽标、侧栏会话相对时间与 @ 上下文引用菜单的标题及描述翻译","「/」与「@」弹出菜单极速响应优化：拦截主循环对 150+ 行菜单项的全量重复扫描、移除高开销 backdrop-filter 与重掩膜渲染，并启用分批异步渲染避免阻塞输入法与光标","近 1 年配额热力图 52 列 minmax(0, 1fr) 自适应等比网格修复，彻底消除最右侧日期列被遮挡裁剪问题","引力防幻觉工程护栏三档模板（Strict / Standard / Lite）新增「中文进度输出」规则，统一约束步骤清单、实时状态与命令摘要使用简体中文"]},{"version":"2.2.3","publishedAt":"2026-11-27T17:30:00+08:00","title":"统一浮窗与菜单 Gemini 五色流光及 20 套预设配色、新增浮窗流光开关并修复子菜单回退","highlights":["新增「浮窗与菜单流光特效」独立开关（4 档 UI 特效控制），将左侧栏、模型/用量/斜杠/@ 菜单与遥测额度浮窗流光统一为与输入框同源的 Gemini 五色 51 节点 OKLab 无缝循环光带","菜单表面接入 0ms 首帧直出与全 20 套深浅预设配色同步，修复点开模型菜单延迟、悬停展开「思考深度」等子菜单时背景色回退原生暖灰，以及 Radix 菜单关闭残留问题","移除模型下拉菜单顶部及行内滞后额度条，保留悬停查额度浮窗与「查看用量」子菜单独立主题视觉及中文时间翻译","左侧导航统一配色与账号底栏透明化，引力中枢「📚 历史目录」按天折叠紧凑卡片与双向跳转同步","Node 22+ node:sqlite 真增量检索、防幻读四级证据校验、前缀缓存雷达与 4 档节俭护栏"]}]</script>
   <script src="/app.js"></script>
 </body>
 </html>

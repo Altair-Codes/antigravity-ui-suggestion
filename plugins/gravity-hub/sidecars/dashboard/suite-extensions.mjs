@@ -2416,13 +2416,48 @@ export function initSuiteExtensions({
     }
   }
 
+  function mergeReleaseHistory(...sources) {
+    const byVer = new Map();
+    const ingestItem = (raw) => {
+      if (!raw || typeof raw !== "object") return;
+      const ver = String(raw.version || "").replace(/^v/i, "").trim();
+      if (!ver) return;
+      const hl = Array.isArray(raw.highlights)
+        ? raw.highlights.map((h) => String(h || "").trim()).filter(Boolean)
+        : [];
+      const title = String(raw.title || "").trim();
+      const publishedAt = String(raw.publishedAt || "").trim();
+      const prev = byVer.get(ver);
+      if (!prev) {
+        byVer.set(ver, { version: ver, publishedAt, title, highlights: hl });
+        return;
+      }
+      const nextHl = hl.length > prev.highlights.length ? hl : prev.highlights;
+      const nextTitle = prev.title || title;
+      const nextPub = prev.publishedAt || publishedAt;
+      byVer.set(ver, { version: ver, publishedAt: nextPub, title: nextTitle, highlights: nextHl });
+    };
+    for (const src of sources) {
+      if (!src || typeof src !== "object") continue;
+      if (Array.isArray(src.releases)) {
+        for (const item of src.releases) ingestItem(item);
+      }
+      if (src.version && Array.isArray(src.highlights) && src.highlights.length > 0) {
+        ingestItem(src);
+      }
+    }
+    return Array.from(byVer.values()).sort((a, b) => compareSemver(b.version, a.version));
+  }
+
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.24", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [] };
+    const fallback = { version: "2.2.25", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
-    if (fromData && fromData.version) return { ...fallback, ...fromData };
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
-    if (fromSeed && fromSeed.version) return { ...fallback, ...fromSeed };
-    return fallback;
+    const base = fromData && fromData.version
+      ? { ...fallback, ...fromData }
+      : (fromSeed && fromSeed.version ? { ...fallback, ...fromSeed } : fallback);
+    base.releases = mergeReleaseHistory(fromData, fromSeed);
+    return base;
   }
 
   async function checkSuiteUpdate({ force = false } = {}) {
@@ -2463,6 +2498,7 @@ export function initSuiteExtensions({
       shouldNotify: hasUpdate && dismissedVersion !== latestVersion,
       dismissedVersion,
       highlights: Array.isArray(remote?.highlights) ? remote.highlights : local.highlights || [],
+      releases: mergeReleaseHistory(remote, local),
       publishedAt: remote?.publishedAt || local.publishedAt || "",
       repoUrl: remote?.repoUrl || local.repoUrl || REPO_URL,
       lastCheckedAt: lastRemoteCheckAt || state.lastCheckedAt || 0,

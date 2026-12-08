@@ -91,6 +91,7 @@
     "--nb-fx-brand": "on",
     "--nb-fx-popovers": "on",
     "--nb-fx-chat": "on",
+    "--nb-fx-reply-cards": "off",
     "--nb-fx-perf-mode": "smart"
   },
   "selectors": {

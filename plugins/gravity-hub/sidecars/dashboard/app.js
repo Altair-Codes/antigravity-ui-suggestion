@@ -3333,6 +3333,7 @@
           : tv["--nb-glow-play-state"] !== "paused";
         const popoversFxOn = tv["--nb-fx-popovers"] !== "off";
         const chatFxOn = tv["--nb-fx-chat"] !== "off";
+        const replyCardsFxOn = tv["--nb-fx-reply-cards"] === "on";
         const brandFxOn = tv["--nb-fx-brand"] !== "off";
 
         document.documentElement.dataset.nbFxBrand = brandFxOn ? "on" : "off";
@@ -3341,12 +3342,14 @@
         const compFxEl = document.getElementById("nb-fx-composer-enabled");
         const popFxEl = document.getElementById("nb-fx-popovers-enabled");
         const chatFxEl = document.getElementById("nb-fx-chat-enabled");
+        const replyCardsFxEl = document.getElementById("nb-fx-reply-cards-enabled");
         const brandFxEl = document.getElementById("nb-fx-brand-enabled");
         const compParamsEl = document.getElementById("nb-composer-fx-params");
         if (sbFxEl) sbFxEl.checked = sidebarFxOn;
         if (compFxEl) compFxEl.checked = composerFxOn;
         if (popFxEl) popFxEl.checked = popoversFxOn;
         if (chatFxEl) chatFxEl.checked = chatFxOn;
+        if (replyCardsFxEl) replyCardsFxEl.checked = replyCardsFxOn;
         if (brandFxEl) brandFxEl.checked = brandFxOn;
         if (compParamsEl) compParamsEl.classList.toggle("is-dimmed", !composerFxOn);
 
@@ -3694,6 +3697,14 @@
     );
   });
 
+  document.getElementById("nb-fx-reply-cards-enabled")?.addEventListener("change", (e) => {
+    const on = Boolean(e.currentTarget.checked);
+    patchConfig(
+      { themeVars: { "--nb-fx-reply-cards": on ? "on" : "off" } },
+      on ? "已开启 AI 回复分块卡片（按标题自动切分独立小节）" : "已关闭 AI 回复分块卡片（还原原生流式回复排版）"
+    );
+  });
+
   document.getElementById("nb-fx-brand-enabled")?.addEventListener("change", (e) => {
     const on = Boolean(e.currentTarget.checked);
     document.documentElement.dataset.nbFxBrand = on ? "on" : "off";
@@ -3967,14 +3978,196 @@
     }
   });
 
+  const SEEN_RELEASE_STORAGE_KEY = "nb_seen_release_ver";
+  let latestUpdateInfo = null;
+
+  function compareClientSemver(a, b) {
+    const pa = String(a || "0.0.0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || "0.0.0").replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      const da = pa[i] || 0;
+      const db = pb[i] || 0;
+      if (da > db) return 1;
+      if (da < db) return -1;
+    }
+    return 0;
+  }
+
+  function readSeedReleases() {
+    try {
+      const el = document.getElementById("nb-releases-seed");
+      if (!el) return [];
+      const arr = JSON.parse(el.textContent || "[]");
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function buildMergedReleases(info) {
+    const byVer = new Map();
+    const ingest = (raw) => {
+      if (!raw || typeof raw !== "object") return;
+      const ver = String(raw.version || "").replace(/^v/i, "").trim();
+      if (!ver) return;
+      const hl = Array.isArray(raw.highlights)
+        ? raw.highlights.map((h) => String(h || "").trim()).filter(Boolean)
+        : [];
+      const title = String(raw.title || "").trim();
+      const publishedAt = String(raw.publishedAt || "").trim();
+      const prev = byVer.get(ver);
+      if (!prev) {
+        byVer.set(ver, { version: ver, publishedAt, title, highlights: hl });
+        return;
+      }
+      byVer.set(ver, {
+        version: ver,
+        publishedAt: prev.publishedAt || publishedAt,
+        title: prev.title || title,
+        highlights: hl.length > prev.highlights.length ? hl : prev.highlights
+      });
+    };
+
+    if (Array.isArray(info?.releases)) {
+      for (const item of info.releases) ingest(item);
+    }
+    if (info?.latestVersion && Array.isArray(info?.highlights) && info.highlights.length > 0) {
+      ingest({
+        version: info.latestVersion,
+        publishedAt: info.publishedAt || "",
+        title: info.hasUpdate ? "远端可更新版本" : "",
+        highlights: info.highlights
+      });
+    }
+    for (const item of readSeedReleases()) ingest(item);
+    return Array.from(byVer.values()).sort((a, b) => compareClientSemver(b.version, a.version));
+  }
+
+  function syncChangelogUnreadDot(info) {
+    const dot = document.getElementById("nb-ver-unread-dot");
+    if (!dot || !info) return;
+    const targetVer = String((info.hasUpdate ? info.latestVersion : info.currentVersion) || "").replace(/^v/i, "").trim();
+    if (!targetVer) {
+      dot.style.display = "none";
+      return;
+    }
+    let seen = "";
+    try {
+      seen = String(localStorage.getItem(SEEN_RELEASE_STORAGE_KEY) || "").replace(/^v/i, "").trim();
+    } catch {}
+    dot.style.display = seen !== targetVer ? "inline-block" : "none";
+  }
+
+  function formatReleaseDate(iso) {
+    const s = String(iso || "").trim();
+    if (!s) return "";
+    const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : s.slice(0, 10);
+  }
+
+  function renderChangelogModal(info) {
+    const data = info || latestUpdateInfo || { currentVersion: (document.getElementById("nb-ver-pill-text")?.textContent || "").replace(/^v/i, "") };
+    const listEl = document.getElementById("nb-changelog-list");
+    const curVerEl = document.getElementById("nb-cl-cur-ver");
+    const countEl = document.getElementById("nb-cl-count");
+    const updStrip = document.getElementById("nb-cl-update-strip");
+    const updText = document.getElementById("nb-cl-update-text");
+    const curVer = String(data.currentVersion || "").replace(/^v/i, "").trim();
+    const latestVer = String(data.latestVersion || curVer).replace(/^v/i, "").trim();
+    const releases = buildMergedReleases(data);
+
+    if (curVerEl) curVerEl.textContent = curVer ? `当前 v${curVer}` : "当前版本";
+    if (countEl) countEl.textContent = `共 ${releases.length} 版`;
+    if (updStrip) {
+      if (data.hasUpdate && latestVer) {
+        updStrip.style.display = "flex";
+        if (updText) updText.textContent = `✨ 发现可升级新版本：v${curVer} → v${latestVer}`;
+      } else {
+        updStrip.style.display = "none";
+      }
+    }
+    if (!listEl) return;
+    if (!releases.length) {
+      listEl.innerHTML = `<div class="nb-cl-empty">暂无版本更新公告记录。</div>`;
+      return;
+    }
+    listEl.innerHTML = releases.map((rel) => {
+      const isCurrent = curVer && rel.version === curVer;
+      const isRemoteNew = Boolean(data.hasUpdate && latestVer && rel.version === latestVer && compareClientSemver(rel.version, curVer) > 0);
+      const cls = ["nb-cl-item", isCurrent ? "is-current" : "", isRemoteNew ? "is-remote-new" : ""].filter(Boolean).join(" ");
+      const tags = [];
+      if (isRemoteNew) tags.push(`<span class="nb-cl-tag is-new">✨ 最新可更新</span>`);
+      if (isCurrent) tags.push(`<span class="nb-cl-tag">当前版本</span>`);
+      const dateStr = formatReleaseDate(rel.publishedAt);
+      const titleHtml = rel.title ? `<div class="nb-cl-title">${esc(rel.title)}</div>` : "";
+      const bulletsHtml = rel.highlights.length
+        ? `<ul class="nb-cl-bullets">${rel.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`
+        : `<div class="nb-muted" style="margin-top:6px;">暂无详细变更条目。</div>`;
+      return `
+        <article class="${cls}">
+          <div class="nb-cl-item-head">
+            <div class="nb-cl-ver-group">
+              <span class="nb-cl-ver">v${esc(rel.version)}</span>
+              ${tags.join("")}
+            </div>
+            ${dateStr ? `<span class="nb-cl-date">${esc(dateStr)}</span>` : ""}
+          </div>
+          ${titleHtml}
+          ${bulletsHtml}
+        </article>
+      `;
+    }).join("");
+  }
+
+  function openChangelogModal() {
+    const modal = document.getElementById("nb-changelog-modal");
+    if (!modal) return;
+    renderChangelogModal(latestUpdateInfo);
+    modal.style.display = "flex";
+    const info = latestUpdateInfo || {};
+    const targetVer = String((info.hasUpdate ? info.latestVersion : info.currentVersion) || (document.getElementById("nb-ver-pill-text")?.textContent || "")).replace(/^v/i, "").trim();
+    if (targetVer) {
+      try { localStorage.setItem(SEEN_RELEASE_STORAGE_KEY, targetVer); } catch {}
+    }
+    const dot = document.getElementById("nb-ver-unread-dot");
+    if (dot) dot.style.display = "none";
+  }
+
+  function closeChangelogModal() {
+    const modal = document.getElementById("nb-changelog-modal");
+    if (modal) modal.style.display = "none";
+  }
+
+  document.getElementById("nb-ver-pill")?.addEventListener("click", openChangelogModal);
+  document.getElementById("nb-btn-close-changelog")?.addEventListener("click", closeChangelogModal);
+  document.getElementById("nb-btn-cl-ok")?.addEventListener("click", closeChangelogModal);
+  document.getElementById("nb-btn-cl-update")?.addEventListener("click", (e) => performOneClickUpdate(e.currentTarget));
+  document.getElementById("nb-changelog-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "nb-changelog-modal") closeChangelogModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      const m = document.getElementById("nb-changelog-modal");
+      if (m && m.style.display !== "none") closeChangelogModal();
+    }
+  });
+
   function applyUpdateState(info) {
     if (!info || !info.ok) return;
+    latestUpdateInfo = info;
     const verPill = document.getElementById("nb-ver-pill");
+    const verPillText = document.getElementById("nb-ver-pill-text");
     const sysDesc = document.getElementById("nb-sys-update-desc");
     const sysUpdBtn = document.getElementById("nb-btn-sys-update");
     const banner = document.getElementById("nb-banner-update");
 
-    if (verPill) verPill.textContent = `v${info.currentVersion}`;
+    if (verPillText) verPillText.textContent = `v${info.currentVersion}`;
+    else if (verPill) verPill.textContent = `v${info.currentVersion}`;
+    syncChangelogUnreadDot(info);
+    const clModal = document.getElementById("nb-changelog-modal");
+    if (clModal && clModal.style.display !== "none") {
+      renderChangelogModal(info);
+    }
     if (sysDesc) {
       sysDesc.textContent = info.hasUpdate
         ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），可一键同步更新（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`

@@ -899,7 +899,12 @@ test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manua
     "Fork Conversation",
     "Fork in Current Folder",
     "Fork in New Git Worktree",
-    "Creates a git worktree of this repository, with a working copy of its own."
+    "Creates a git worktree of this repository, with a working copy of its own.",
+    "Hide name and email",
+    "Keep in menu bar",
+    "Scan the code to open this device in Remote Control, or",
+    "copy link",
+    "Open links in"
   ]) {
     assert.ok(typeof i18nDict[key] === "string" && i18nDict[key].length > 0, `missing i18n key ${key}`);
   }
@@ -2287,5 +2292,223 @@ test("Windows CDP relaunch isolates via Win32_Process, patches shortcuts before 
   const bannerIdx = htmlTxt.indexOf('id="nb-banner-cdp"');
   const bannerSlice = htmlTxt.slice(bannerIdx, bannerIdx + 450);
   assert.ok(!bannerSlice.includes("macOS"), "#nb-banner-cdp must remain cross-platform");
+});
+
+test("custom.js has no cross-IIFE undefined calls and decorates all four unified chat stream roles cleanly", () => {
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const splitIdx = customJs.indexOf("(function initSlashAndSkillLocalization()");
+  assert.ok(splitIdx > 0, "custom.js must contain initSlashAndSkillLocalization IIFE");
+  const iife1 = customJs.slice(0, splitIdx);
+  const iife2 = customJs.slice(splitIdx);
+
+  const fnDecls1 = new Set([...iife1.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]));
+  const fnDecls2 = new Set([...iife2.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]));
+  assert.ok(fnDecls1.has("isChineseModeActive"), "isChineseModeActive must be defined inside first IIFE");
+  for (const fn of fnDecls2) {
+    if (!fnDecls1.has(fn)) {
+      assert.equal(
+        new RegExp(`\\b${fn}\\s*\\(`).test(iife1),
+        false,
+        `first IIFE must not call second-IIFE function ${fn}() without local definition`
+      );
+    }
+  }
+
+  for (const sym of [
+    "ask-question-entry-readonly",
+    "user-message-bubble",
+    "artifact-card",
+    "step-plan",
+    "ai-reply",
+    "plan-card",
+    "plan-proceed",
+    "slashCommand:",
+    "translateToolGroupSummary",
+    "已确认执行",
+    "已浏览文件"
+  ]) {
+    assert.ok(customJs.includes(sym), `custom.js missing chat stream symbol/phrase: ${sym}`);
+  }
+
+  const customCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const sec15Idx = customCss.indexOf("15. 中央对话流主题沉浸分层布局");
+  assert.ok(sec15Idx > 0, "custom.css must contain section 15");
+  const sec15 = customCss.slice(sec15Idx);
+  for (const sel of [
+    '[data-nb-chat-role="user-bubble-frame"]',
+    '[data-nb-chat-role="plan-card"]',
+    '[data-nb-chat-role="step-plan"]',
+    '[data-nb-chat-role="plan-proceed"]',
+    '[data-nb-chat-role="ai-reply"]',
+    ".md-divider-spacing"
+  ]) {
+    assert.ok(sec15.includes(sel), `Section 15 missing unified selector ${sel}`);
+  }
+  assert.equal(/@keyframes|\banimation\s*:/i.test(sec15), false, "Section 15 must remain free of @keyframes/animation:");
+});
+
+test("AI reply segmented cards switch defaults to off, wires dashboard toggle, and segments heading sections without moving DOM nodes", () => {
+  const rootCfg = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/config.json"), "utf8"));
+  const mirrorCfg = JSON.parse(fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/config.json"), "utf8"));
+  assert.equal(rootCfg.themeVars?.["--nb-fx-reply-cards"], "off", "root config must default --nb-fx-reply-cards to off");
+  assert.equal(mirrorCfg.themeVars?.["--nb-fx-reply-cards"], "off", "mirror config must default --nb-fx-reply-cards to off");
+
+  const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const idxRow = html.indexOf('id="nb-fx-reply-cards-enabled"');
+  assert.ok(idxRow > 0, "index.html must expose #nb-fx-reply-cards-enabled");
+  const rowSlice = html.slice(Math.max(0, idxRow - 420), idxRow + 120);
+  assert.ok(rowSlice.includes("默认关闭"), "AI reply cards toggle must clearly indicate 默认关闭");
+
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appJs.includes('tv["--nb-fx-reply-cards"] === "on"'), "app.js must only enable reply cards when explicitly on");
+  assert.ok(appJs.includes('nb-fx-reply-cards-enabled') && appJs.includes('"--nb-fx-reply-cards": on ? "on" : "off"'));
+
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const fnStart = customJs.indexOf("function clearAiReplySegments(");
+  const fnEnd = customJs.indexOf("function clearChatStreamDecorations(");
+  assert.ok(fnStart > 0 && fnEnd > fnStart, "custom.js must define clearAiReplySegments and segmentAiReplyDom");
+  const segSrc = customJs.slice(fnStart, fnEnd);
+
+  const makeEl = (tagName, { className = "", textContent = "", children = [] } = {}) => {
+    const attrs = new Map();
+    const el = {
+      nodeType: 1,
+      tagName: tagName.toUpperCase(),
+      className,
+      textContent,
+      children,
+      firstElementChild: children[0] || null,
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      matches(sel) {
+        return sel.split(",").some((s) => {
+          const t = s.trim();
+          if (t.startsWith(".")) return className.split(/\s+/).includes(t.slice(1));
+          return false;
+        });
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children || []) {
+            if (sel === "[data-nb-reply-segmented]" && c.hasAttribute("data-nb-reply-segmented")) out.push(c);
+            else if (sel === "[data-nb-reply-seg]" && c.hasAttribute("data-nb-reply-seg")) out.push(c);
+            else if (sel === "[data-nb-reply-first]" && c.hasAttribute("data-nb-reply-first")) out.push(c);
+            walk(c);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector(sel) {
+        if (sel.includes(".md-divider-spacing")) {
+          return children.find((c) => c.matches?.(".md-divider-spacing")) || null;
+        }
+        return null;
+      }
+    };
+    return el;
+  };
+
+  const sandbox = { document: { querySelectorAll: () => [] } };
+  vm.runInNewContext(`${segSrc}; globalThis.__fns = { clearAiReplySegments, segmentAiReplyDom };`, sandbox);
+  const { clearAiReplySegments, segmentAiReplyDom } = sandbox.__fns;
+
+  const pLead = makeEl("P", { textContent: "已定位并修复问题。" });
+  const hRoot = makeEl("H3", { textContent: "根因" });
+  const olRoot = makeEl("OL", { textContent: "1. 跨 IIFE 调用异常" });
+  const hChange = makeEl("H3", { textContent: "改动内容" });
+  const ulChange = makeEl("UL", { textContent: "- custom.js 修复" });
+  const hVerify = makeEl("H3", { textContent: "验证结果" });
+  const ulVerify = makeEl("UL", { textContent: "- 63/63 通过" });
+  const pOutro = makeEl("P", { textContent: "是否需要发布到 GitHub？" });
+  const origChildren = [pLead, hRoot, olRoot, hChange, ulChange, hVerify, ulVerify, pOutro];
+  const md = makeEl("DIV", { className: "md-divider-spacing", children: [...origChildren] });
+  const replyEl = makeEl("DIV", { children: [md] });
+
+  assert.equal(segmentAiReplyDom(replyEl), true);
+  assert.equal(replyEl.getAttribute("data-nb-reply-segmented"), "1");
+  assert.deepEqual(md.children, origChildren, "segmentAiReplyDom must never wrap, move, or recreate React children");
+  assert.equal(pLead.getAttribute("data-nb-reply-seg"), "single");
+  assert.equal(pLead.getAttribute("data-nb-reply-first"), "1");
+  assert.equal(hRoot.getAttribute("data-nb-reply-seg"), "head");
+  assert.equal(olRoot.getAttribute("data-nb-reply-seg"), "tail");
+  assert.equal(hChange.getAttribute("data-nb-reply-seg"), "head");
+  assert.equal(ulChange.getAttribute("data-nb-reply-seg"), "tail");
+  assert.equal(hVerify.getAttribute("data-nb-reply-seg"), "head");
+  assert.equal(ulVerify.getAttribute("data-nb-reply-seg"), "tail");
+  assert.equal(pOutro.getAttribute("data-nb-reply-seg"), "single");
+
+  clearAiReplySegments(replyEl);
+  assert.equal(replyEl.getAttribute("data-nb-reply-segmented"), null);
+  assert.equal(hRoot.getAttribute("data-nb-reply-seg"), null);
+  assert.equal(pLead.getAttribute("data-nb-reply-first"), null);
+
+  const customCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const sec15 = customCss.slice(customCss.indexOf("15. 中央对话流主题沉浸分层布局"));
+  for (const needle of [
+    'data-nb-fx-reply-cards="on"',
+    'data-nb-reply-segmented="1"',
+    '[data-nb-reply-seg="head"]',
+    '[data-nb-reply-seg="tail"]',
+    '[data-nb-reply-seg="single"]'
+  ]) {
+    assert.ok(sec15.includes(needle), `custom.css Section 15 missing ${needle}`);
+  }
+  assert.equal(/@keyframes|\banimation\s*:/i.test(sec15), false, "Section 15 must remain free of @keyframes/animation:");
+});
+
+test("version.json, suite-version mirrors, header pill changelog modal, and backend mergeReleaseHistory stay synced and strictly ordered", () => {
+  const rootBuf = fs.readFileSync(path.resolve("version.json"));
+  const dataVerBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/suite-version.json"));
+  const seedVerBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/suite-version.json"));
+  assert.equal(Buffer.compare(rootBuf, dataVerBuf), 0, "plugin_data suite-version.json must stay byte-identical to version.json");
+  assert.equal(Buffer.compare(rootBuf, seedVerBuf), 0, "user seed suite-version.json must stay byte-identical to version.json");
+
+  const verObj = JSON.parse(rootBuf.toString("utf8"));
+  assert.ok(Array.isArray(verObj.releases) && verObj.releases.length >= 22, "version.json must list >= 22 releases");
+  assert.equal(verObj.releases[0].version, verObj.version, "releases[0].version must match top-level version.json version");
+
+  const cmpVer = (a, b) => {
+    const pa = String(a).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    const pb = String(b).replace(/^v/i, "").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    }
+    return 0;
+  };
+  for (let i = 0; i < verObj.releases.length; i++) {
+    const r = verObj.releases[i];
+    assert.match(String(r.version || ""), /^\d+\.\d+\.\d+$/, `release[${i}] must have valid semver`);
+    assert.ok(Array.isArray(r.highlights) && r.highlights.length > 0, `release ${r.version} must have non-empty highlights`);
+    if (i > 0) {
+      assert.ok(cmpVer(verObj.releases[i - 1].version, r.version) > 0, `releases must stay strictly descending (${verObj.releases[i - 1].version} > ${r.version})`);
+    }
+  }
+
+  const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  for (const idAttr of ['id="nb-ver-pill"', 'id="nb-changelog-modal"', 'id="nb-changelog-list"', 'id="nb-releases-seed"']) {
+    assert.ok(html.includes(idAttr), `index.html missing ${idAttr}`);
+  }
+  const seedMatch = html.match(/<script type="application\/json" id="nb-releases-seed">([\s\S]*?)<\/script>/);
+  assert.ok(seedMatch, "index.html must embed #nb-releases-seed JSON");
+  const parsedSeed = JSON.parse(seedMatch[1]);
+  assert.deepEqual(parsedSeed, verObj.releases, "#nb-releases-seed in index.html must match version.json.releases");
+
+  const css = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  for (const cls of [".nb-ver-btn", ".nb-modal.nb-modal-changelog", ".nb-cl-list", ".nb-cl-item"]) {
+    assert.ok(css.includes(cls), `styles.css missing ${cls}`);
+  }
+
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  for (const sym of ["readSeedReleases", "buildMergedReleases", "renderChangelogModal", "openChangelogModal", "esc(rel.version)", "esc(h)"]) {
+    assert.ok(appJs.includes(sym), `app.js missing ${sym}`);
+  }
+
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  assert.ok(extSrc.includes("function mergeReleaseHistory("), "suite-extensions.mjs must define mergeReleaseHistory");
+  assert.ok(extSrc.includes("releases: mergeReleaseHistory(remote, local)"), "checkSuiteUpdate must return merged releases");
 });
 
