@@ -32,6 +32,7 @@
 
   function fmtNum(n) {
     const v = Number(n) || 0;
+    if (v >= 1e12) return (v / 1e12).toFixed(2) + "T";
     if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
     if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
     if (v >= 1e3) return (v / 1e3).toFixed(1) + "k";
@@ -40,9 +41,30 @@
 
   function fmtCompactInt(n) {
     const v = Number(n) || 0;
+    if (v >= 1e12) return (v / 1e12).toFixed(2) + "T";
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
     if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
     if (v >= 1e3) return Math.round(v / 1e3) + "k";
     return String(Math.round(v));
+  }
+
+  function fmtTokenZh(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e12) return `${(v / 1e12).toFixed(2)} 万亿`;
+    if (v >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`;
+    if (v >= 1e4) return `${(v / 1e4).toFixed(1)} 万`;
+    return fmtInt(v);
+  }
+
+  function fmtHeroTokenApprox(n) {
+    const v = Number(n) || 0;
+    if (v >= 1e12) return `≈ ${(v / 1e12).toFixed(2)} 万亿（${(v / 1e12).toFixed(2)}T）`;
+    if (v >= 1e9) return `≈ ${(v / 1e8).toFixed(2)} 亿（${(v / 1e9).toFixed(2)}B）`;
+    if (v >= 1e8) return `≈ ${(v / 1e8).toFixed(2)} 亿（${(v / 1e6).toFixed(1)}M）`;
+    if (v >= 1e6) return `≈ ${(v / 1e6).toFixed(1)}M（${(v / 1e4).toFixed(0)} 万）`;
+    if (v >= 1e4) return `≈ ${(v / 1e4).toFixed(1)} 万（${(v / 1e3).toFixed(1)}K）`;
+    if (v >= 1e3) return `≈ ${(v / 1e3).toFixed(1)}K`;
+    return "";
   }
 
   function formatResetTime(iso) {
@@ -2051,19 +2073,28 @@
     latestRenderedSpec = spec || latestRenderedSpec;
     const t = agg?.totalTokens || { input: 0, output: 0, cacheRead: 0, thinking: 0, total: 0 };
     const total = Number(t.total) || 0;
-    const approx = total >= 1e6 ? `~${(total / 1e6).toFixed(1)}M` : total >= 1e3 ? `~${(total / 1e3).toFixed(1)}k` : "";
+    const approx = fmtHeroTokenApprox(total);
 
     document.getElementById("nb-hero-total").textContent = fmtInt(total);
-    document.getElementById("nb-hero-approx").textContent = approx;
+    const approxEl = document.getElementById("nb-hero-approx");
+    approxEl.textContent = approx;
+    approxEl.title = total > 0 ? `1B = 10 亿 = 1,000M · 精确值: ${fmtInt(total)} Token` : "";
 
     const pctOf = (v) => (total > 0 ? `(${((v / total) * 100).toFixed(1)}%)` : "(0.0%)");
-    document.getElementById("nb-hb-in").textContent = fmtInt(t.input);
+    const setBreakdownEl = (id, val) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const num = Number(val) || 0;
+      el.textContent = fmtTokenZh(num);
+      el.title = `${fmtInt(num)} Token（${fmtNum(num)}）`;
+    };
+    setBreakdownEl("nb-hb-in", t.input);
     document.getElementById("nb-hb-in-pct").textContent = pctOf(t.input);
-    document.getElementById("nb-hb-cache").textContent = fmtInt(t.cacheRead);
+    setBreakdownEl("nb-hb-cache", t.cacheRead);
     document.getElementById("nb-hb-cache-pct").textContent = pctOf(t.cacheRead);
-    document.getElementById("nb-hb-think").textContent = fmtInt(t.thinking);
+    setBreakdownEl("nb-hb-think", t.thinking);
     document.getElementById("nb-hb-think-pct").textContent = pctOf(t.thinking);
-    document.getElementById("nb-hb-out").textContent = fmtInt(t.output);
+    setBreakdownEl("nb-hb-out", t.output);
     document.getElementById("nb-hb-out-pct").textContent = pctOf(t.output);
 
     const bar = document.getElementById("nb-hero-bar");
@@ -2078,7 +2109,7 @@
       bar.innerHTML = segs
         .map((s) => {
           const w = Math.max(0.4, (s.val / denom) * 100);
-          return `<span class="nb-hero-seg" style="width:${w.toFixed(2)}%;background:${s.color}" title="${s.name}: ${fmtInt(s.val)}"></span>`;
+          return `<span class="nb-hero-seg" style="width:${w.toFixed(2)}%;background:${s.color}" title="${s.name}: ${fmtInt(s.val)}（${fmtTokenZh(s.val)} · ${fmtNum(s.val)}）"></span>`;
         })
         .join("");
     }
@@ -2093,7 +2124,9 @@
     const tokPerTurn = turns > 0 ? Math.round(total / turns) : 0;
     document.getElementById("nb-kpi-reqs").textContent = fmtInt(reqs);
     document.getElementById("nb-kpi-turns").textContent = `${fmtInt(turns)} 轮`;
-    document.getElementById("nb-kpi-tok-per-turn").textContent = tokPerTurn > 0 ? fmtInt(tokPerTurn) : "--";
+    const tokPerTurnEl = document.getElementById("nb-kpi-tok-per-turn");
+    tokPerTurnEl.textContent = tokPerTurn > 0 ? fmtTokenZh(tokPerTurn) : "--";
+    tokPerTurnEl.title = tokPerTurn > 0 ? `${fmtInt(tokPerTurn)} Token（${fmtNum(tokPerTurn)}）` : "";
 
     document.getElementById("nb-kpi-cache").textContent = agg ? `${agg.cacheEfficiency.toFixed(1)}%` : "--";
     document.getElementById("nb-kpi-ttft").textContent = agg && agg.avgTtft > 0 ? agg.avgTtft.toFixed(2) : "--";

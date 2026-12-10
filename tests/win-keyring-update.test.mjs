@@ -2516,3 +2516,75 @@ test("version.json, suite-version mirrors, header pill changelog modal, and back
   assert.ok(extSrc.includes("releases: mergeReleaseHistory(remote, local)"), "checkSuiteUpdate must return merged releases");
 });
 
+test("Chat stream instant route/host transition hooks and native first-frame CSS selectors stay intact", () => {
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const customCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+
+  for (const sym of [
+    "function runChatDecorateImmediate(",
+    "function syncChatHostObserver(",
+    "function triggerChatRouteTransition(",
+    "function ensureChatRouteHooks(",
+    "__ag_chat_host_observer",
+    "__ag_chat_route_hooks_v1",
+    "__ag_chat_route_change_fn",
+    "overview-panel-host"
+  ]) {
+    assert.ok(customJs.includes(sym), `custom.js missing ${sym}`);
+  }
+  assert.match(
+    customJs,
+    /hostObs\.observe\(targets\[i\],\s*\{\s*childList:\s*true,\s*subtree:\s*false\s*\}\)/,
+    "hostObs must observe container childList with subtree: false"
+  );
+
+  const clearStart = customJs.indexOf("function clearChatStreamDecorations()");
+  const clearEnd = customJs.indexOf("function translateRelativeAgoUnit(");
+  assert.ok(clearStart > 0 && clearEnd > clearStart, "clearChatStreamDecorations bounds must be valid");
+  const clearBody = customJs.slice(clearStart, clearEnd);
+  for (const cleaned of ["__ag_chat_host_observer", "__ag_chat_switch_timers", "__ag_chat_route_change_fn", "__ag_chat_sidebar_click_fn"]) {
+    assert.ok(clearBody.includes(cleaned), `clearChatStreamDecorations must clean up ${cleaned}`);
+  }
+
+  const sec15Start = customCss.indexOf("/* 15.1");
+  const sec15 = customCss.slice(sec15Start);
+  for (const sel of [
+    '[data-testid="user-message-bubble"]',
+    '[data-testid="artifact-card"]',
+    '[data-testid="step-plan"]',
+    '[data-testid="inline-card"]'
+  ]) {
+    assert.ok(sec15.includes(sel), `custom.css Section 15 missing first-frame selector ${sel}`);
+  }
+  assert.ok(!/@keyframes|animation\s*:/i.test(sec15), "custom.css Section 15 must remain animation-free");
+});
+
+test("Large token unit helpers convert cleanly to 亿 / B / 万 / T across Dashboard and host tooltip", () => {
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+
+  const fnStart = appJs.indexOf("function fmtInt(n)");
+  const fnEnd = appJs.indexOf("function formatResetTime(iso)");
+  assert.ok(fnStart > 0 && fnEnd > fnStart, "app.js token formatter block must exist");
+  const fmtSrc = appJs.slice(fnStart, fnEnd);
+
+  const fns = vm.runInNewContext(`${fmtSrc}\n({ fmtInt, fmtNum, fmtCompactInt, fmtTokenZh, fmtHeroTokenApprox });`, {});
+  assert.equal(fns.fmtHeroTokenApprox(1_454_363_700), "≈ 14.54 亿（1.45B）");
+  assert.equal(fns.fmtTokenZh(1_454_363_700), "14.54 亿");
+  assert.equal(fns.fmtCompactInt(1_454_363_700), "1.45B");
+  assert.equal(fns.fmtHeroTokenApprox(203_685_523), "≈ 2.04 亿（203.7M）");
+  assert.equal(fns.fmtTokenZh(203_685_523), "2.04 亿");
+  assert.equal(fns.fmtTokenZh(1_241_334_656), "12.41 亿");
+  assert.equal(fns.fmtTokenZh(3_586_437), "358.6 万");
+  assert.equal(fns.fmtTokenZh(500), "500");
+  assert.equal(fns.fmtHeroTokenApprox(500), "");
+
+  const cStart = customJs.indexOf("function formatCompactTok(n)");
+  const cEnd = customJs.indexOf("function syncCacheHitTooltipRow()");
+  assert.ok(cStart > 0 && cEnd > cStart, "custom.js formatCompactTok must exist");
+  const cFn = vm.runInNewContext(`${customJs.slice(cStart, cEnd)}\nformatCompactTok;`, {});
+  assert.equal(cFn(1_454_363_700), "1.45B");
+  assert.equal(cFn(203_685_523), "203.7M");
+});
+
+

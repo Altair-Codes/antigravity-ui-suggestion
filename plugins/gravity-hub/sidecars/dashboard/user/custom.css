@@ -3486,13 +3486,15 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
   flex-direction: column !important;
   align-items: flex-end !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-frame"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-frame"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"] .agy-user-bubble-frame {
   background: transparent !important;
   padding: 0 !important;
   box-shadow: none !important;
   border: none !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-media-scroll"] {
   display: flex !important;
   flex-wrap: wrap !important;
   justify-content: flex-end !important;
@@ -3500,27 +3502,32 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
   margin-bottom: 6px !important;
   max-width: min(84%, 760px) !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] button {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] button,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-media-scroll"] button {
   border-radius: 12px !important;
   border: 1px solid var(--nb-chat-card-border) !important;
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] button:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] button:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-media-scroll"] button:hover {
   transform: translateY(-2px) !important;
   border-color: var(--nb-chat-user-border-hover) !important;
   box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.45) !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-media-scroll"] img {
   border-radius: 10px !important;
   border: 1px solid var(--nb-chat-card-border) !important;
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-attachments"] img:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-media-scroll"] img:hover {
   transform: translateY(-2px) !important;
   border-color: var(--nb-chat-user-border-hover) !important;
   box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.45) !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-bubble"] {
   max-width: min(84%, 760px) !important;
   width: fit-content !important;
   align-self: flex-end !important;
@@ -3531,10 +3538,12 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
   box-shadow: var(--nb-chat-user-shadow) !important;
   transition: border-color 140ms ease, box-shadow 140ms ease !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-frame"] > [data-nb-chat-role="user-bubble"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-frame"] > [data-nb-chat-role="user-bubble"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] .agy-user-bubble-frame > [data-testid="user-message-bubble"] {
   max-width: 100% !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"]:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-message-bubble"]:hover {
   border-color: var(--nb-chat-user-border-hover) !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="user-bubble-fade"] {
@@ -3558,7 +3567,8 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="use
 
 /* 15.2 讨论 / 结构化问答卡片（全量卡片统一外观 · 主题强调竖条） */
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-card"],
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="inline-card"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="inline-card"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="inline-card"] {
   border-radius: 14px !important;
   background: var(--nb-chat-card-bg) !important;
   border: 1px solid var(--nb-chat-card-border) !important;
@@ -3566,7 +3576,8 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
   transition: border-color 140ms ease, background 140ms ease !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-card"]:hover,
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="inline-card"]:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="inline-card"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="inline-card"]:hover {
   border-color: var(--nb-chat-card-border-hover) !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="qa-header"] {
@@ -3595,7 +3606,10 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
 /* 15.2b 计划模式卡片（计划产物卡 · 实施步骤卡 · 计划确认条 · 步骤胶囊） */
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-card"],
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"],
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="artifact-card"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"]:not(:has([data-testid="user-message-bubble"])) .agy-user-bubble {
   border-radius: 14px !important;
   background: var(--nb-chat-card-bg) !important;
   border: 1px solid var(--nb-chat-card-border) !important;
@@ -3604,35 +3618,48 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-card"]:hover,
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"]:hover,
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"]:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="artifact-card"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"]:not(:has([data-testid="user-message-bubble"])) .agy-user-bubble:hover {
   border-color: var(--nb-chat-card-border-hover) !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-card"],
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="artifact-card"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"]:not(:has([data-testid="user-message-bubble"])) .agy-user-bubble {
   border-left: 3px solid var(--nb-chat-plan-accent) !important;
   padding: 10px 14px !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-card"] [data-nb-chat-role="plan-card-header"] svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="artifact-card"] [data-testid="artifact-card-header"] svg,
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"] > div > svg,
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"] [data-uri] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="plan-proceed"] [data-uri],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"]:not(:has([data-testid="user-message-bubble"])) .agy-user-bubble > div > svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="user-input-step"]:not(:has([data-testid="user-message-bubble"])) .agy-user-bubble [data-uri] {
   color: var(--primary, #8ab4f8) !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan"] {
   padding: 10px 14px !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"] {
   color: var(--primary, #8ab4f8) !important;
   font-weight: 550 !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"] svg {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"] svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan"] [data-testid="step-plan-item"][data-status="in_progress"] svg {
   color: var(--primary, #8ab4f8) !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan-chip"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan-chip"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan-chip"] {
   border-radius: 9px !important;
   border: 1px solid transparent !important;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease !important;
 }
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan-chip"]:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="step-plan-chip"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="step-plan-chip"]:hover {
   background: var(--nb-chat-pill-hover) !important;
   border-color: var(--nb-chat-card-border) !important;
 }
@@ -3640,7 +3667,9 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
 /* 15.3 思考、工作与工具组折叠胶囊条 */
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"],
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"],
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"] {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="thinking-collapsible-trigger"],
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="tool-group-collapsible"] {
   border-radius: 9px !important;
   border: 1px solid transparent !important;
   padding: 4px 10px !important;
@@ -3648,13 +3677,17 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-rol
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"]:hover,
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"]:hover,
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"]:hover {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="thinking-collapsible-trigger"]:hover,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="tool-group-collapsible"]:hover {
   background: var(--nb-chat-pill-hover) !important;
   border-color: var(--nb-chat-card-border) !important;
 }
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="worked-trigger"] svg,
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="thought-trigger"] svg,
-html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"] svg {
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-nb-chat-role="tool-group-trigger"] svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="thinking-collapsible-trigger"] svg,
+html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] [data-testid="tool-group-collapsible"] svg {
   color: color-mix(in srgb, var(--primary, #8ab4f8) 80%, var(--foreground, #e3e3e3)) !important;
 }
 

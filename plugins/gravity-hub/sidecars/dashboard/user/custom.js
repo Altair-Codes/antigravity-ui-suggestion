@@ -189,6 +189,20 @@ try {
         window.__ag_chat_observer = null;
       }
       window.__ag_chat_obs_target = null;
+      if (window.__ag_chat_host_observer) {
+        try { window.__ag_chat_host_observer.disconnect(); } catch {}
+        window.__ag_chat_host_observer = null;
+      }
+      window.__ag_chat_host_obs_targets = null;
+      if (Array.isArray(window.__ag_chat_switch_timers)) {
+        for (const tid of window.__ag_chat_switch_timers) clearTimeout(tid);
+        window.__ag_chat_switch_timers = [];
+      }
+      window.__ag_chat_route_change_fn = null;
+      if (window.__ag_chat_sidebar_click_fn) {
+        try { document.removeEventListener("click", window.__ag_chat_sidebar_click_fn, true); } catch {}
+        window.__ag_chat_sidebar_click_fn = null;
+      }
       if (window.__ag_portal_body_observer) {
         try { window.__ag_portal_body_observer.disconnect(); } catch {}
         window.__ag_portal_body_observer = null;
@@ -3337,6 +3351,20 @@ try {
         try { window.__ag_chat_observer.disconnect(); } catch {}
         window.__ag_chat_observer = null;
       }
+      if (window.__ag_chat_host_observer) {
+        try { window.__ag_chat_host_observer.disconnect(); } catch {}
+        window.__ag_chat_host_observer = null;
+      }
+      window.__ag_chat_host_obs_targets = null;
+      if (Array.isArray(window.__ag_chat_switch_timers)) {
+        for (const tid of window.__ag_chat_switch_timers) clearTimeout(tid);
+        window.__ag_chat_switch_timers = [];
+      }
+      window.__ag_chat_route_change_fn = null;
+      if (window.__ag_chat_sidebar_click_fn) {
+        try { document.removeEventListener("click", window.__ag_chat_sidebar_click_fn, true); } catch {}
+        window.__ag_chat_sidebar_click_fn = null;
+      }
       if (window.__ag_chat_click_target && window.__ag_chat_click_fn) {
         try { window.__ag_chat_click_target.removeEventListener("click", window.__ag_chat_click_fn, true); } catch {}
       }
@@ -3822,6 +3850,9 @@ try {
   }
 
   let chatStreamRafPending = false;
+  let chatDecoratingSync = false;
+  let lastChatSyncAt = 0;
+
   function scheduleDecorateChatStream() {
     if (chatStreamRafPending || !isChatDecoratorNeeded()) return;
     chatStreamRafPending = true;
@@ -3831,15 +3862,81 @@ try {
     });
   }
 
-  function ensureChatStreamObserver() {
+  function runChatDecorateImmediate() {
+    if (!isChatDecoratorNeeded() || document.hidden || chatDecoratingSync) return;
+    const now = Date.now();
+    if (now - lastChatSyncAt < 16) {
+      scheduleDecorateChatStream();
+      return;
+    }
+    chatDecoratingSync = true;
+    lastChatSyncAt = now;
+    try {
+      decorateChatStreamDom();
+    } finally {
+      chatDecoratingSync = false;
+    }
+  }
+
+  function syncChatHostObserver(vp) {
+    if (!isChatDecoratorNeeded() || !document.body || typeof MutationObserver !== "function") return;
+    const targetSet = new Set();
+    const overviewHost = document.querySelector('[data-testid="overview-panel-host"]');
+    if (overviewHost) targetSet.add(overviewHost);
+    const cv = document.querySelector('[data-testid="conversation-view"]');
+    if (cv) {
+      targetSet.add(cv);
+      if (cv.parentElement) targetSet.add(cv.parentElement);
+    }
+    if (vp?.parentElement) {
+      targetSet.add(vp.parentElement);
+      if (vp.parentElement.parentElement) targetSet.add(vp.parentElement.parentElement);
+    }
+    const targets = Array.from(targetSet);
+    if (!targets.length) {
+      if (window.__ag_chat_host_observer) {
+        try { window.__ag_chat_host_observer.disconnect(); } catch {}
+        window.__ag_chat_host_observer = null;
+      }
+      window.__ag_chat_host_obs_targets = null;
+      return;
+    }
+    const prevTargets = window.__ag_chat_host_obs_targets;
+    if (
+      window.__ag_chat_host_observer &&
+      Array.isArray(prevTargets) &&
+      prevTargets.length === targets.length &&
+      prevTargets.every((el, idx) => el === targets[idx])
+    ) {
+      return;
+    }
+    if (window.__ag_chat_host_observer) {
+      try { window.__ag_chat_host_observer.disconnect(); } catch {}
+      window.__ag_chat_host_observer = null;
+    }
+    const hostObs = new MutationObserver(() => {
+      if (!isChatDecoratorNeeded() || document.hidden) return;
+      window.__ag_chat_switch_at = Date.now();
+      ensureChatStreamObserver({ immediate: true });
+    });
+    for (let i = 0; i < targets.length; i++) {
+      hostObs.observe(targets[i], { childList: true, subtree: false });
+    }
+    window.__ag_chat_host_observer = hostObs;
+    window.__ag_chat_host_obs_targets = targets;
+  }
+
+  function ensureChatStreamObserver(opts) {
     if (!isChatDecoratorNeeded() || !document.body || typeof MutationObserver !== "function") {
       if (!isChatDecoratorNeeded()) clearChatStreamDecorations();
       return;
     }
     const vp = document.querySelector('[data-testid="conversation-view"] [data-testid="autoscroll-viewport"]')
       || document.querySelector('[data-testid="autoscroll-viewport"]');
+    syncChatHostObserver(vp);
     if (!vp) return;
     if (window.__ag_chat_observer && window.__ag_chat_obs_target === vp) {
+      if (opts && opts.immediate) runChatDecorateImmediate();
       return;
     }
     if (window.__ag_chat_observer) {
@@ -3853,6 +3950,9 @@ try {
       if (!isChatDecoratorNeeded() || document.hidden) return;
       for (let i = 0; i < mutations.length; i++) {
         if (mutations[i].addedNodes && mutations[i].addedNodes.length > 0) {
+          if (Date.now() - (window.__ag_chat_switch_at || 0) <= 1800) {
+            runChatDecorateImmediate();
+          }
           scheduleDecorateChatStream();
           return;
         }
@@ -3869,7 +3969,69 @@ try {
     window.__ag_chat_obs_target = vp;
     window.__ag_chat_click_target = vp;
     window.__ag_chat_click_fn = onVpClick;
+    runChatDecorateImmediate();
     scheduleDecorateChatStream();
+  }
+
+  function triggerChatRouteTransition() {
+    if (!isChatDecoratorNeeded() || document.hidden) return;
+    window.__ag_chat_switch_at = Date.now();
+    if (Array.isArray(window.__ag_chat_switch_timers)) {
+      for (const tid of window.__ag_chat_switch_timers) clearTimeout(tid);
+    }
+    window.__ag_chat_switch_timers = [];
+    ensureChatStreamObserver({ immediate: true });
+    requestAnimationFrame(() => ensureChatStreamObserver({ immediate: true }));
+    for (const delayMs of [40, 140, 320]) {
+      window.__ag_chat_switch_timers.push(setTimeout(() => ensureChatStreamObserver({ immediate: true }), delayMs));
+    }
+  }
+
+  function ensureChatRouteHooks() {
+    if (!isChatDecoratorNeeded() || !document.body) return;
+    window.__ag_chat_route_change_fn = triggerChatRouteTransition;
+    if (!window.__ag_chat_route_hooks_v1) {
+      window.__ag_chat_route_hooks_v1 = true;
+      try {
+        const origPush = history.pushState;
+        const origReplace = history.replaceState;
+        let lastRoute = `${location.pathname || "/"}${location.search || ""}`;
+        const notifyIfRouteChanged = () => {
+          const nextRoute = `${location.pathname || "/"}${location.search || ""}`;
+          if (nextRoute !== lastRoute) {
+            lastRoute = nextRoute;
+            window.__ag_chat_route_change_fn?.();
+          }
+        };
+        if (typeof origPush === "function") {
+          history.pushState = function (...args) {
+            const ret = origPush.apply(this, args);
+            notifyIfRouteChanged();
+            return ret;
+          };
+        }
+        if (typeof origReplace === "function") {
+          history.replaceState = function (...args) {
+            const ret = origReplace.apply(this, args);
+            notifyIfRouteChanged();
+            return ret;
+          };
+        }
+      } catch {}
+      window.addEventListener("popstate", () => window.__ag_chat_route_change_fn?.(), { passive: true });
+    }
+    if (window.__ag_chat_sidebar_click_fn) {
+      try { document.removeEventListener("click", window.__ag_chat_sidebar_click_fn, true); } catch {}
+    }
+    const onSidebarClick = (e) => {
+      if (!isChatDecoratorNeeded() || document.hidden) return;
+      const target = e.target;
+      if (target && target.closest?.('aside a, aside button, aside [role="button"], aside [data-nb-sb-role]')) {
+        window.__ag_chat_route_change_fn?.();
+      }
+    };
+    document.addEventListener("click", onSidebarClick, true);
+    window.__ag_chat_sidebar_click_fn = onSidebarClick;
   }
 
   const POPOVER_PHRASE_MAP = {
@@ -4740,6 +4902,7 @@ try {
     ensureComposerResponsiveObserver();
     ensureSidebarObserver();
     ensureChatStreamObserver();
+    ensureChatRouteHooks();
     if (!document.querySelector("[data-mention-menu]")) {
       const now = Date.now();
       const needsSidebar =
@@ -4771,6 +4934,7 @@ try {
   decorateHostPopoversAndI18n();
   ensureSidebarObserver();
   ensureChatStreamObserver();
+  ensureChatRouteHooks();
   initFxPowerGovernor();
 
   if (!window.__ag_suite_host_timers_v1) {
@@ -5028,6 +5192,8 @@ try {
 
   function formatCompactTok(n) {
     const v = Number(n) || 0;
+    if (v >= 1e12) return (v / 1e12).toFixed(2) + "T";
+    if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
     if (v >= 1e6) return (v / 1e6).toFixed(1) + "M";
     if (v >= 1e3) return Math.round(v / 1e3) + "k";
     return String(Math.round(v));
