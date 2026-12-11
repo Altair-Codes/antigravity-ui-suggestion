@@ -176,7 +176,7 @@
     } catch {}
   }
 
-  // 0. 面板亮暗外观 & 20 套模式预设联动（跟随系统 / 深空暗夜 / 极光浅色）
+  // 0. 面板亮暗外观 & 22 套模式预设联动（跟随系统 / 深空暗夜 / 极光浅色）
   const sysLightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
   let panelThemePref = lsGet("nb.panel.theme", "auto");
   let activeDarkPreset = lsGet("nb.panel.darkPreset", "default");

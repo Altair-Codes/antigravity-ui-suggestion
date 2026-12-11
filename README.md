@@ -1,6 +1,6 @@
 <div align="center">
 
-# Antigravity 引力套件 (Gravity Suite v2.2.27)
+# Antigravity 引力套件 (Gravity Suite v2.2.28)
 
 **Google Antigravity 2.x 下一代 AI 智能体工作台 × 纯 Node.js 22+ 原生全中文三扩展增强套件**
 
@@ -51,8 +51,8 @@
 
 ![引力中枢额度池与算力统计](./assets/screenshots/02-gravity-hub-quota.png)
 
-### 4. 引力中枢 (`gravity-hub`)：20 款明暗精选主题 · 流光微调 · 6 项防幻觉工程护栏
-> 支持暗夜/日间 20 款精选主题、`themeVars` 零重启实时调节流光周期与描边粗细、一键写入 `rules/AGENTS.md` 工程纪律护栏、`>_ agy CLI` 自动注代理启动及 GitHub 套件同步。
+### 4. 引力中枢 (`gravity-hub`)：22 款明暗精选主题 · 流光微调 · 6 项防幻觉工程护栏
+> 支持暗夜/日间 22 款精选主题、`themeVars` 零重启实时调节流光周期与描边粗细、一键写入 `rules/AGENTS.md` 工程纪律护栏、`>_ agy CLI` 自动注代理启动及 GitHub 套件同步。
 
 ![视觉流光工坊与工程护栏系统中枢](./assets/screenshots/03-gravity-hub-visual-system.png)
 

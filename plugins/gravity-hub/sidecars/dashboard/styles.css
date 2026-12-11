@@ -3141,7 +3141,7 @@ html[data-nb-fx-brand="off"] .nb-btn.primary:hover:not(:disabled) {
 }
 
 /* ============================================================================
- * 20 套模式预设联动色板（引力中枢面板与宿主侧栏 / 中央对话区完全一致）
+ * 22 套模式预设联动色板（引力中枢面板与宿主侧栏 / 中央对话区完全一致）
  * ============================================================================ */
 html[data-theme="dark"][data-preset="default"] {
   --nb-bg: #131314; --nb-card: #1e1f20; --nb-card-alt: #1a1b1e; --nb-fg: #e3e3e3; --nb-fg-strong: #ffffff;
@@ -3183,6 +3183,11 @@ html[data-theme="dark"][data-preset="gruvbox-dark"] {
   --nb-bg: #282828; --nb-card: #32302f; --nb-card-alt: #1d2021; --nb-fg: #ebdbb2; --nb-fg-strong: #fbf1c7;
   --nb-muted: #a89984; --nb-border: rgba(235, 219, 178, 0.16); --nb-blue: #fabd2f; --nb-purple: #d3869b;
 }
+html[data-theme="dark"][data-preset="codex-dark"] {
+  --nb-bg: #181818; --nb-card: #1f1f1f; --nb-card-alt: #111111; --nb-fg: #f2f2f2; --nb-fg-strong: #ffffff;
+  --nb-muted: #9b9b9b; --nb-border: rgba(255, 255, 255, 0.12); --nb-blue: #3a83f7; --nb-purple: #ad7bf9;
+  --nb-green: #40c977; --nb-red: #fa423e;
+}
 
 html[data-theme="light"][data-preset="default"] {
   --nb-bg: #f4f6fa; --nb-card: #ffffff; --nb-card-alt: #e9edf5; --nb-fg: #3c4043; --nb-fg-strong: #1f1f1f;
@@ -3223,6 +3228,11 @@ html[data-theme="light"][data-preset="nord-snow"] {
 html[data-theme="light"][data-preset="everforest-light"] {
   --nb-bg: #fdf6e3; --nb-card: #fffbef; --nb-card-alt: #f4f0d9; --nb-fg: #5c6a72; --nb-fg-strong: #3c474d;
   --nb-muted: #829181; --nb-border: rgba(92, 106, 114, 0.18); --nb-blue: #8da101; --nb-purple: #3a94c5;
+}
+html[data-theme="light"][data-preset="codex-light"] {
+  --nb-bg: #f7f7f7; --nb-card: #ffffff; --nb-card-alt: #f0f1f3; --nb-fg: #1a1c1f; --nb-fg-strong: #0d0d0d;
+  --nb-muted: #696d75; --nb-border: rgba(26, 28, 31, 0.11); --nb-blue: #3a83f7; --nb-purple: #924ff7;
+  --nb-green: #00a240; --nb-red: #ba2623;
 }
 html[data-theme="light"][data-preset] .nb-brand-row {
   background: linear-gradient(135deg, var(--nb-card) 0%, color-mix(in srgb, var(--nb-card) 92%, var(--nb-blue)) 100%);

@@ -1,14 +1,24 @@
 {
-  "version": "2.2.27",
-  "publishedAt": "2026-12-10T17:35:00+08:00",
+  "version": "2.2.28",
+  "publishedAt": "2026-12-11T11:08:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复切换对话时中央对话流 2–4 秒装饰延迟：新增容器浅层结构监听（overview-panel-host / conversation-view，subtree: false 零流式开销）、热更安全的 SPA 路由与侧栏点击瞬时重绑钩子，并为 Section 15 确定性原生节点补齐首帧直出 CSS 选择器",
-    "优化大额 Token 单位换算（1B = 10 亿）：全局洞察总览区大数旁由 ~1454.4M 升级为「≈ 14.68 亿（1.47B）」双单位对照，四项明细与单轮均值自动换算为亿/万（悬停保留精确整数），同时补齐仪表盘与宿主浮窗的 B / T 进位档位",
-    "优化「全局会话智能洞察」顶部总览卡布局：将约等换算文案纵向排布在总用量主数字正下方，让输入 / 缓存读取 / 思考过程 / 输出四项明细在常规侧栏宽度（> 480px）稳居右侧并垂直居中对齐"
+    "暗夜外观新增「⌘ Codex Dark」预设（codex-dark）：还原 GPT Codex 暗夜视觉（#181818 主画布、#111111 深黑侧栏、#FFFFFF 纯白前景、#3A83F7 强调蓝、#AD7BF9 Skill 副强调紫及 #40C977 / #FA423E 语义色），同步联动宿主窗口与引力中枢面板",
+    "白日外观新增「⌘ Codex Light」预设（codex-light）：还原 GPT Codex 白日视觉（#FFFFFF 纯白画布、#F7F7F7 中性浅灰侧栏、#1A1C1F 深墨前景、#3A83F7 强调蓝、#924FF7 Skill 副强调紫及 #00A240 / #BA2623 语义色），显式绑定浅色侧栏与壳层防色差回退",
+    "同步更新外观预设选择网格（暗夜 11 款 / 日间 11 款，合计 22 款）、双端 custom.css 镜像与自动化回归校验"
   ],
   "releases": [
+    {
+      "version": "2.2.28",
+      "publishedAt": "2026-12-11T11:08:00+08:00",
+      "title": "新增 GPT Codex 暗夜与白日两套外观预设（共 22 款精选主题）",
+      "highlights": [
+        "暗夜外观新增「⌘ Codex Dark」预设（codex-dark）：还原 GPT Codex 暗夜视觉（#181818 主画布、#111111 深黑侧栏、#FFFFFF 纯白前景、#3A83F7 强调蓝、#AD7BF9 Skill 副强调紫及 #40C977 / #FA423E 语义色），同步联动宿主窗口与引力中枢面板",
+        "白日外观新增「⌘ Codex Light」预设（codex-light）：还原 GPT Codex 白日视觉（#FFFFFF 纯白画布、#F7F7F7 中性浅灰侧栏、#1A1C1F 深墨前景、#3A83F7 强调蓝、#924FF7 Skill 副强调紫及 #00A240 / #BA2623 语义色），显式绑定浅色侧栏与壳层防色差回退",
+        "同步更新外观预设选择网格（暗夜 11 款 / 日间 11 款，合计 22 款）、双端 custom.css 镜像与自动化回归校验"
+      ]
+    },
     {
       "version": "2.2.27",
       "publishedAt": "2026-12-10T17:35:00+08:00",

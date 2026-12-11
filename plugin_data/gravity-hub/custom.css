@@ -50,7 +50,7 @@
   --ai-gradient-flow-diag: linear-gradient(135deg, var(--ai-stops-loop));
   --ai-gradient-conic: conic-gradient(from 0deg, var(--ai-stops-loop));
 
-  /* 统一左侧栏 & 中枢共享 Token 体系（背景单一连续，主题色动态跟随当前 20 套预设） */
+  /* 统一左侧栏 & 中枢共享 Token 体系（背景单一连续，主题色动态跟随当前 22 套预设） */
   --nb-sb-radius-shell: 16px;
   --nb-sb-radius-item: 12px;
   --nb-sb-radius-btn: 10px;
@@ -2042,7 +2042,7 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
 }
 
 /* ============================================================================
- * 12. 10 款主流暗夜预设 & 10 款主流日间预设主题色板（含副强调色 --nb-sb-accent-2）
+ * 12. 11 款主流暗夜预设 & 11 款主流日间预设主题色板（含副强调色 --nb-sb-accent-2）
  * ============================================================================ */
 
 /* --- 暗夜预设 1：✦ 引力深空 (default) --- */
@@ -2273,6 +2273,37 @@ html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] body {
   --nb-composer-bg: #32302f;
 }
 
+/* --- 暗夜预设 11：⌘ Codex Dark --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
+  --ag-theme-sidebar: #111111 !important;
+  --background: #181818 !important;
+  --content: #181818 !important;
+  --shell: #111111 !important;
+  --foreground: #ffffff !important;
+  --sidebar: #111111 !important;
+  --sidebar-secondary: #222222 !important;
+  --sidebar-muted: #1b1b1b !important;
+  --sidebar-border: rgba(255, 255, 255, 0.10) !important;
+  --border: rgba(255, 255, 255, 0.12) !important;
+  --vscode-sideBar-background: #111111 !important;
+  --card: #1f1f1f !important;
+  --card-border: rgba(255, 255, 255, 0.12) !important;
+  --secondary: rgba(58, 131, 247, 0.13) !important;
+  --secondary-foreground: #d9d9d9 !important;
+  --muted: rgba(255, 255, 255, 0.06) !important;
+  --muted-foreground: #9b9b9b !important;
+  --primary: #3a83f7 !important;
+  --primary-foreground: #ffffff !important;
+  --link: #3a83f7 !important;
+  --code-foreground: #6aa6ff !important;
+  --success: #40c977 !important;
+  --syntax-inserted: #40c977 !important;
+  --error: #fa423e !important;
+  --syntax-deleted: #fa423e !important;
+  --nb-composer-bg: #202020;
+}
+
 /* 暗夜新预设侧边栏通用背景绑定 */
 html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] .bg-sidebar,
 html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] aside,
@@ -2287,7 +2318,9 @@ html[data-ag-color-scheme="dark"][data-ag-preset="nord"] aside,
 html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] .bg-sidebar,
 html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] aside,
 html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] aside {
+html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] aside,
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] .bg-sidebar,
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] aside {
   background-color: var(--ag-theme-sidebar) !important;
 }
 
@@ -2551,6 +2584,39 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] body 
   --nb-composer-bg-light: #fffbef;
 }
 
+/* --- 日间预设 11：⌘ Codex Light --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] body {
+  --ag-theme-sidebar: #f7f7f7 !important;
+  --background: #ffffff !important;
+  --content: #ffffff !important;
+  --shell: #f7f7f7 !important;
+  --foreground: #1a1c1f !important;
+  --sidebar: #f7f7f7 !important;
+  --sidebar-secondary: #ececec !important;
+  --sidebar-muted: #f2f2f2 !important;
+  --sidebar-border: rgba(26, 28, 31, 0.09) !important;
+  --border: rgba(26, 28, 31, 0.11) !important;
+  --vscode-sideBar-background: #f7f7f7 !important;
+  --card: #ffffff !important;
+  --card-border: rgba(26, 28, 31, 0.10) !important;
+  --secondary: rgba(58, 131, 247, 0.09) !important;
+  --secondary-foreground: #45484f !important;
+  --muted: rgba(26, 28, 31, 0.05) !important;
+  --muted-foreground: #696d75 !important;
+  --primary: #3a83f7 !important;
+  --primary-foreground: #ffffff !important;
+  --link: #3a83f7 !important;
+  --code-foreground: #0169cc !important;
+  --success: #00a240 !important;
+  --syntax-inserted: #00a240 !important;
+  --error: #ba2623 !important;
+  --syntax-deleted: #ba2623 !important;
+  --nb-composer-bg-light: #ffffff;
+  background-color: #ffffff !important;
+  color: #1a1c1f !important;
+}
+
 /* 日间新预设侧边栏与背景统一绑定 */
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] .bg-sidebar,
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] aside,
@@ -2565,11 +2631,24 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] aside,
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] .bg-sidebar,
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] aside,
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] aside {
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] aside,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .bg-sidebar,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] aside {
   background-color: var(--ag-theme-sidebar) !important;
 }
 
-/* 20 套预设副强调色精确协同（消除纯蓝紫硬编码导致的色系冲突） */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .bg-sidebar,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] aside,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .agy-shell,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .agy-inset-shell,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .contents:has(>.bg-sidebar) {
+  --color-sidebar: var(--ag-theme-sidebar) !important;
+  --shell-canvas: var(--ag-theme-sidebar) !important;
+  --sidebar: var(--ag-theme-sidebar) !important;
+  background-color: var(--ag-theme-sidebar) !important;
+}
+
+/* 22 套预设副强调色精确协同（消除纯蓝紫硬编码导致的色系冲突） */
 html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] { --nb-sb-accent-2: #bb9af7 !important; }
 html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] { --nb-sb-accent-2: #89b4fa !important; }
 html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] { --nb-sb-accent-2: #ff79c6 !important; }
@@ -2577,6 +2656,7 @@ html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] { --nb-sb-accen
 html[data-ag-color-scheme="dark"][data-ag-preset="nord"] { --nb-sb-accent-2: #81a1c1 !important; }
 html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] { --nb-sb-accent-2: #a371f7 !important; }
 html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] { --nb-sb-accent-2: #d3869b !important; }
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] { --nb-sb-accent-2: #ad7bf9 !important; }
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="high-contrast"] { --primary: #8a5a2b !important; --nb-sb-accent-2: #6e4526 !important; }
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="claude-desktop-purewhite"] { --primary: #1a73e8 !important; --nb-sb-accent-2: #6e40c9 !important; }
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] { --nb-sb-accent-2: #8839ef !important; }
@@ -2586,9 +2666,10 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] { --nb-sb-ac
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] { --nb-sb-accent-2: #907aa9 !important; }
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] { --nb-sb-accent-2: #81a1c1 !important; }
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] { --nb-sb-accent-2: #3a94c5 !important; }
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] { --nb-sb-accent-2: #924ff7 !important; }
 
 /* ============================================================================
- * 13. 左侧导航系统重构（与引力中枢统一 Token 体系 + 20 套预设自适应 + 三级特效开关）
+ * 13. 左侧导航系统重构（与引力中枢统一 Token 体系 + 22 套预设自适应 + 三级特效开关）
  *     - 消除上下两截背景色与右边缘裁切，侧栏 / 中央 / 右侧中枢三栏浑然一体
  * ============================================================================ */
 html:not([data-ag-color-scheme="dark"]) {
@@ -2976,7 +3057,7 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
   opacity: 0.92 !important;
 }
 
-/* 13.5 宿主提示气泡 & 悬停详情卡片统一跟随 20 套模式预设配色（覆盖侧栏悬停卡与对话时间轴悬停卡） */
+/* 13.5 宿主提示气泡 & 悬停详情卡片统一跟随 22 套模式预设配色（覆盖侧栏悬停卡与对话时间轴悬停卡） */
 html body [data-nb-popover="tooltip"][data-nb-popover],
 html body [data-nb-popover="hover-card"][data-nb-popover] {
   --card: color-mix(in srgb, var(--nb-sb-bg) 88%, var(--primary, #8ab4f8) 12%) !important;
@@ -3201,7 +3282,7 @@ html[data-nb-fx-brand="off"] #ag-suite-update-toast {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45) !important;
 }
 
-/* 14.4 模型/用量/子菜单统一 20 套预设主题基底 & Gemini 五色流光开关 (--nb-fx-popovers，默认开启)
+/* 14.4 模型/用量/子菜单统一 22 套预设主题基底 & Gemini 五色流光开关 (--nb-fx-popovers，默认开启)
  * 注意：
  * 1) 使用高权重重复属性选择器覆盖原生 [role="menu"] / [data-radix-menu-content] / [data-mention-menu]，悬停展开任何二级子菜单都不会回退到原生暖灰；
  * 2) 仅对 [data-radix-popper-content-wrapper] 子节点或 JS 确认 static 后标记 [data-nb-pos-rel="1"] 的节点设 relative，绝不覆盖通用 [role="menu"] 原生 fixed/absolute 定位；
@@ -3424,7 +3505,7 @@ html[data-nb-fx-perf-mode="static"] body [data-nb-popover="hover-card"][data-nb-
 }
 
 /* ============================================================================
- * 15. 中央对话流主题沉浸分层布局（跟随 20 套日夜预设主副强调色 · 零常驻动效护栏）
+ * 15. 中央对话流主题沉浸分层布局（跟随 22 套日夜预设主副强调色 · 零常驻动效护栏）
  * ============================================================================ */
 html:is([data-nb-fx-chat="on"], [data-nb-fx-reply-cards="on"]) {
   --nb-chat-user-bg-solid: color-mix(in srgb, var(--primary, #8ab4f8) 11%, var(--nb-composer-bg, #1b1c1f));

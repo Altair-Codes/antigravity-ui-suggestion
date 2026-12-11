@@ -581,9 +581,19 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.ok(cJs.includes("工作区"), "custom.js must match 工作区 header");
     assert.ok(cJs.includes("isNested"), "custom.js must dedup nested sidebars");
     assert.ok(appJs.includes("dataset.preset"), "app.js must sync dataset.preset");
-    for (const p of ["default", "claude-dark", "vintage-dark", "tokyo-night", "catppuccin-mocha", "dracula", "one-dark-pro", "nord", "github-dark", "gruvbox-dark", "high-contrast", "claude-desktop-purewhite", "catppuccin-latte", "github-light", "solarized-light", "tokyo-day", "rose-pine-dawn", "nord-snow", "everforest-light"]) {
+    for (const p of ["default", "claude-dark", "vintage-dark", "tokyo-night", "catppuccin-mocha", "dracula", "one-dark-pro", "nord", "github-dark", "gruvbox-dark", "codex-dark", "high-contrast", "claude-desktop-purewhite", "catppuccin-latte", "github-light", "solarized-light", "tokyo-day", "rose-pine-dawn", "nord-snow", "everforest-light", "codex-light"]) {
       assert.ok(cssSrc.includes(`data-preset="${p}"`), `styles.css missing preset ${p}`);
     }
+    for (const p of ["codex-dark", "codex-light"]) {
+      assert.ok(htmlSrc.includes(`data-preset="${p}"`), `index.html missing preset ${p}`);
+      assert.ok(cCss.includes(`data-ag-preset="${p}"`), `custom.css missing preset ${p}`);
+    }
+    for (const hex of ["#181818", "#3a83f7", "#ad7bf9", "#40c977", "#fa423e", "#1a1c1f", "#924ff7", "#00a240", "#ba2623"]) {
+      assert.ok(cssSrc.includes(hex), `styles.css missing Codex color ${hex}`);
+      assert.ok(cCss.includes(hex), `custom.css missing Codex color ${hex}`);
+    }
+    const userCssMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8");
+    assert.equal(cCss, userCssMirror, "plugin_data/gravity-hub/custom.css must match user/custom.css");
     assert.match(cCss, /html\[data-nb-fx-sidebar="on"\]/);
     assert.match(cCss, /html\[data-nb-fx-composer="off"\]/);
     assert.match(cCss, /html\[data-nb-fx-brand="off"\]/);
