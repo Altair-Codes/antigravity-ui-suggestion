@@ -1,14 +1,24 @@
 {
-  "version": "2.2.28",
-  "publishedAt": "2026-12-11T11:08:00+08:00",
+  "version": "2.2.29",
+  "publishedAt": "2026-12-11T11:18:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "暗夜外观新增「⌘ Codex Dark」预设（codex-dark）：还原 GPT Codex 暗夜视觉（#181818 主画布、#111111 深黑侧栏、#FFFFFF 纯白前景、#3A83F7 强调蓝、#AD7BF9 Skill 副强调紫及 #40C977 / #FA423E 语义色），同步联动宿主窗口与引力中枢面板",
-    "白日外观新增「⌘ Codex Light」预设（codex-light）：还原 GPT Codex 白日视觉（#FFFFFF 纯白画布、#F7F7F7 中性浅灰侧栏、#1A1C1F 深墨前景、#3A83F7 强调蓝、#924FF7 Skill 副强调紫及 #00A240 / #BA2623 语义色），显式绑定浅色侧栏与壳层防色差回退",
-    "同步更新外观预设选择网格（暗夜 11 款 / 日间 11 款，合计 22 款）、双端 custom.css 镜像与自动化回归校验"
+    "统一「⌘ Codex Dark」左/顶/中/右三栏主表面为 #181818，卡片、输入框与右侧面板卡片对齐为中性 #1C1C1C，消除此前左侧偏黑、右侧偏亮灰的色阶断层",
+    "去除 Codex 预设中由高饱和 #3A83F7 混色导致的顶部品牌卡与中央回复卡片偏蓝灰问题，保持纯净中性单色层次",
+    "统一「⌘ Codex Light」左/顶/右外底为 #FAFAFA、中央画布与右侧卡片为 #FFFFFF，并将右侧子控件底色统一为中性 #F7F7F7 / #F2F2F2"
   ],
   "releases": [
+    {
+      "version": "2.2.29",
+      "publishedAt": "2026-12-11T11:18:00+08:00",
+      "title": "统一 GPT Codex 暗夜与白日预设左中右三栏色阶与中性卡片表面",
+      "highlights": [
+        "统一「⌘ Codex Dark」左/顶/中/右三栏主表面为 #181818，卡片、输入框与右侧面板卡片对齐为中性 #1C1C1C，消除此前左侧偏黑、右侧偏亮灰的色阶断层",
+        "去除 Codex 预设中由高饱和 #3A83F7 混色导致的顶部品牌卡与中央回复卡片偏蓝灰问题，保持纯净中性单色层次",
+        "统一「⌘ Codex Light」左/顶/右外底为 #FAFAFA、中央画布与右侧卡片为 #FFFFFF，并将右侧子控件底色统一为中性 #F7F7F7 / #F2F2F2"
+      ]
+    },
     {
       "version": "2.2.28",
       "publishedAt": "2026-12-11T11:08:00+08:00",

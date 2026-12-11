@@ -2276,18 +2276,18 @@ html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] body {
 /* --- 暗夜预设 11：⌘ Codex Dark --- */
 html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"],
 html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
-  --ag-theme-sidebar: #111111 !important;
+  --ag-theme-sidebar: #181818 !important;
   --background: #181818 !important;
   --content: #181818 !important;
-  --shell: #111111 !important;
+  --shell: #181818 !important;
   --foreground: #ffffff !important;
-  --sidebar: #111111 !important;
+  --sidebar: #181818 !important;
   --sidebar-secondary: #222222 !important;
-  --sidebar-muted: #1b1b1b !important;
+  --sidebar-muted: #1c1c1c !important;
   --sidebar-border: rgba(255, 255, 255, 0.10) !important;
   --border: rgba(255, 255, 255, 0.12) !important;
-  --vscode-sideBar-background: #111111 !important;
-  --card: #1f1f1f !important;
+  --vscode-sideBar-background: #181818 !important;
+  --card: #1c1c1c !important;
   --card-border: rgba(255, 255, 255, 0.12) !important;
   --secondary: rgba(58, 131, 247, 0.13) !important;
   --secondary-foreground: #d9d9d9 !important;
@@ -2301,7 +2301,7 @@ html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
   --syntax-inserted: #40c977 !important;
   --error: #fa423e !important;
   --syntax-deleted: #fa423e !important;
-  --nb-composer-bg: #202020;
+  --nb-composer-bg: #1c1c1c;
 }
 
 /* 暗夜新预设侧边栏通用背景绑定 */
@@ -2587,17 +2587,17 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] body 
 /* --- 日间预设 11：⌘ Codex Light --- */
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"],
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] body {
-  --ag-theme-sidebar: #f7f7f7 !important;
+  --ag-theme-sidebar: #fafafa !important;
   --background: #ffffff !important;
   --content: #ffffff !important;
-  --shell: #f7f7f7 !important;
+  --shell: #fafafa !important;
   --foreground: #1a1c1f !important;
-  --sidebar: #f7f7f7 !important;
-  --sidebar-secondary: #ececec !important;
-  --sidebar-muted: #f2f2f2 !important;
+  --sidebar: #fafafa !important;
+  --sidebar-secondary: #efefef !important;
+  --sidebar-muted: #f4f4f4 !important;
   --sidebar-border: rgba(26, 28, 31, 0.09) !important;
   --border: rgba(26, 28, 31, 0.11) !important;
-  --vscode-sideBar-background: #f7f7f7 !important;
+  --vscode-sideBar-background: #fafafa !important;
   --card: #ffffff !important;
   --card-border: rgba(26, 28, 31, 0.10) !important;
   --secondary: rgba(58, 131, 247, 0.09) !important;
@@ -3532,6 +3532,13 @@ html:is([data-nb-fx-chat="on"], [data-nb-fx-reply-cards="on"]) {
   --nb-chat-pill-hover: color-mix(in srgb, var(--primary, #8ab4f8) 11%, rgba(255, 255, 255, 0.03));
   --nb-chat-chip-bg: linear-gradient(135deg, color-mix(in srgb, var(--primary, #8ab4f8) 18%, transparent), color-mix(in srgb, var(--nb-sb-accent-2, #c58af9) 14%, transparent));
   --nb-chat-chip-border: color-mix(in srgb, var(--primary, #8ab4f8) 32%, transparent);
+}
+
+html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"]:is([data-nb-fx-chat="on"], [data-nb-fx-reply-cards="on"]) {
+  --nb-chat-card-bg: #1c1c1c;
+  --nb-chat-reply-bg: #1c1c1c;
+  --nb-chat-reply-head-bg: #202020;
+  --nb-chat-pre-bg: #141414;
 }
 
 html:not([data-ag-color-scheme="dark"]):is([data-nb-fx-chat="on"], [data-nb-fx-reply-cards="on"]) {

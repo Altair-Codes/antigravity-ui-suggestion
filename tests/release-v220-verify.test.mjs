@@ -594,6 +594,13 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     }
     const userCssMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8");
     assert.equal(cCss, userCssMirror, "plugin_data/gravity-hub/custom.css must match user/custom.css");
+    assert.match(cCss, /data-ag-preset="codex-dark"[\s\S]*--ag-theme-sidebar:\s*#181818/);
+    assert.match(cCss, /data-ag-preset="codex-light"[\s\S]*--ag-theme-sidebar:\s*#fafafa/);
+    assert.match(cCss, /data-ag-preset="codex-dark"\]:is\(\[data-nb-fx-chat="on"\],\s*\[data-nb-fx-reply-cards="on"\]\)/);
+    assert.match(cssSrc, /data-preset="codex-dark"[\s\S]*--nb-card:\s*#1c1c1c/);
+    assert.match(cssSrc, /data-preset="codex-light"[\s\S]*--nb-bg:\s*#fafafa/);
+    assert.ok(cssSrc.includes('html[data-theme="dark"][data-preset="codex-dark"] .nb-brand-row'), "styles.css missing neutral codex-dark brand-row");
+    assert.ok(cssSrc.includes('html[data-theme="light"][data-preset="codex-light"] .nb-brand-row'), "styles.css missing neutral codex-light brand-row");
     assert.match(cCss, /html\[data-nb-fx-sidebar="on"\]/);
     assert.match(cCss, /html\[data-nb-fx-composer="off"\]/);
     assert.match(cCss, /html\[data-nb-fx-brand="off"\]/);
