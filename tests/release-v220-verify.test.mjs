@@ -639,6 +639,27 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     const mainMjs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
     assert.ok(!mainMjs.includes("setInterval(s,800)"), "main.mjs must not poll route every 800ms");
     assert.ok(!mainMjs.includes("backdrop-filter:blur("), "main.mjs must not include backdrop-filter:blur(");
+
+    const userI18nMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"), "utf8");
+    const repoI18nRaw = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8");
+    assert.equal(repoI18nRaw, userI18nMirror, "plugin_data/gravity-hub/i18n.override.json must match user/i18n.override.json");
+    for (const k of [
+      "Local permissions",
+      "Run commands in sandbox; ask before sensitive operations.",
+      "From settings",
+      "Configure global network secrets and environment variables for your remote environments.",
+      "Network secrets",
+      "+ Add secret",
+      "No global network secrets saved yet.",
+      "Environment variables",
+      "+ Add variable",
+      "No global environment variables saved yet."
+    ]) {
+      assert.ok(typeof i18nOver[k] === "string" && i18nOver[k].length > 0, `i18n.override.json missing ${k}`);
+    }
+    assert.match(cCss, /html:not\(\[data-ag-collinear="on"\]\)\s+#antigravity\\\.agentSidePanelInputBox\[id\]\[id\]\[id\]\[id\]/);
+    assert.ok(!cCss.includes("#191c27"), "custom.css composer pills must adapt via --nb-composer-bg instead of hardcoded #191c27");
+    assert.doesNotMatch(cCss, /\[data-nb-quota-level="(?:warn|crit)"\]\s*\{[^}]*0 0 0 1px/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
