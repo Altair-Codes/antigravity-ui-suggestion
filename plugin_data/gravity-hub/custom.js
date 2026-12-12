@@ -2539,6 +2539,8 @@ try {
           container = container.parentElement;
         }
         if (container && container !== box) ro.observe(container);
+        const modelBtnObs = getModelTriggerBtn();
+        if (modelBtnObs && modelBtnObs !== box && modelBtnObs !== container) ro.observe(modelBtnObs);
         box.__nb_resize_obs_v3 = ro;
       } catch {}
     }

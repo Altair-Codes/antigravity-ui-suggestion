@@ -660,6 +660,21 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cCss, /html:not\(\[data-ag-collinear="on"\]\)\s+#antigravity\\\.agentSidePanelInputBox\[id\]\[id\]\[id\]\[id\]/);
     assert.ok(!cCss.includes("#191c27"), "custom.css composer pills must adapt via --nb-composer-bg instead of hardcoded #191c27");
     assert.doesNotMatch(cCss, /\[data-nb-quota-level="(?:warn|crit)"\]\s*\{[^}]*0 0 0 1px/);
+
+    const userJsMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8");
+    assert.equal(cJs, userJsMirror, "plugin_data/gravity-hub/custom.js must match user/custom.js");
+    assert.ok(!cCss.includes("max-width: clamp(104px, 42vw, 250px)"), "custom.css must widen model-selector-trigger beyond 250px");
+    assert.match(cCss, /--nb-toolbar-pill-h:\s*24px;/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\]\s*\{[^}]*480px/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\]\s*\{[^}]*width:\s*fit-content\s*!important[^}]*flex:\s*0 0 auto\s*!important[^}]*padding:\s*0 9px\s*!important/);
+    assert.match(cCss, /button\[data-testid="permissions-selector-trigger"\]\s*\{[^}]*width:\s*fit-content\s*!important[^}]*flex:\s*0 0 auto\s*!important[^}]*padding:\s*0 9px\s*!important/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\]\s*>\s*\*:not\(svg\)[\s\S]*padding-block:\s*0\s*!important;\s*margin-block:\s*0\s*!important;/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\]\s+span\s*\{[^}]*max-width:\s*none\s*!important/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\]\s+svg[\s\S]*flex-shrink:\s*0\s*!important/);
+    assert.match(cCss, /button\[data-testid="model-selector-trigger"\],\s*#antigravity\\\.agentSidePanelInputBox\s+button\[data-testid="permissions-selector-trigger"\]\s*\{[^}]*justify-content:\s*flex-start\s*!important[^}]*width:\s*fit-content\s*!important[^}]*flex:\s*0 0 auto\s*!important[^}]*height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important[^}]*min-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important[^}]*max-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important[^}]*padding:\s*0 9px\s*!important[^}]*overflow:\s*visible\s*!important[^}]*line-height:\s*1\.45\s*!important/);
+    assert.doesNotMatch(cCss, /button\[data-testid="permissions-selector-trigger"\]\s*\{[^}]*height:\s*24px/);
+    assert.match(cCss, /button\[data-testid="permissions-selector-trigger"\]\s+span\s*\{[^}]*overflow:\s*visible\s*!important[^}]*white-space:\s*nowrap\s*!important[^}]*flex-shrink:\s*0\s*!important/);
+    assert.match(cCss, /#ag-live-metrics-pill\s+\.nb-cockpit-bar\s*\{[^}]*height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*min-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*max-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*padding:\s*0 10px\s*!important;/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
