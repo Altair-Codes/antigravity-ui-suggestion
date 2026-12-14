@@ -12,6 +12,9 @@ import {
   parseKeychainPayload,
   isTokenExpiringSoon,
   prepareSwitchPayload,
+  isUnifiedSessionActive,
+  ensureUnifiedPayload,
+  isNativeUnifiedOAuthPayload,
   createCrossPlatformKeychainExec,
   syncStandaloneTokenFileIfPresent
 } from "../plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs";
@@ -2294,6 +2297,414 @@ test("Windows CDP relaunch isolates via Win32_Process, patches shortcuts before 
   assert.ok(!bannerSlice.includes("macOS"), "#nb-banner-cdp must remain cross-platform");
 });
 
+test("split-brain recovery prioritizes live LS account, fixes sweep originalEmail & dismiss, and clears manual switch reason", async () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-split-brain-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  // 1) 脑裂状态下权威在线号解析、保护离线重置快照、且不篡改磁盘 accountOrder
+  let kcEmail = "song@gmail.com";
+  const saveCalls = [];
+  const switchCalls = [];
+  const ext1 = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault: {
+      listAccounts: () => ({
+        currentEmail: kcEmail,
+        accounts: [
+          { email: "song@gmail.com", isCurrent: kcEmail === "song@gmail.com", isPro: true, planName: "Pro" },
+          { email: "breeze@gmail.com", isCurrent: kcEmail === "breeze@gmail.com", isPro: true, planName: "Pro" },
+          { email: "peng@gmail.com", isCurrent: kcEmail === "peng@gmail.com", isPro: true, planName: "Pro" }
+        ]
+      }),
+      getCurrentKeychainAccount: () => ({ email: kcEmail, payload: "{}" }),
+      saveCurrentAccount: (em) => { saveCalls.push(em); return { success: true, email: em }; },
+      refreshAccountBeforeSwitch: async () => ({ refreshed: true, fresh: true, expired: false }),
+      switchAccount: (em, opts) => { switchCalls.push({ email: em, silentProbe: Boolean(opts?.silentProbe) }); kcEmail = em; return { success: true, email: em }; }
+    },
+    probeHostLsQuota: async () => ({
+      email: "breeze@gmail.com",
+      planName: "Pro",
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 92, fiveHourPct: 96 }]
+    }),
+    queryHostAgentBusy: async () => false,
+    isCdpConnected: () => true,
+    quotaSweepPollDelaysMs: [15, 25],
+    quotaSweepRestoreDelaysMs: [15, 25]
+  });
+
+  try {
+    const routes = new Map();
+    ext1.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+    const postQuota = routes.get("POST /api/suite-quota");
+    const postSweep = routes.get("POST /api/suite-quota/sweep");
+
+    const t0 = Date.now();
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      weeklyEnabled: true,
+      thresholdPct: 10,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 10,
+      cooldownMinutes: 10,
+      reloadWindow: false,
+      accountOrder: ["song@gmail.com", "peng@gmail.com", "breeze@gmail.com"]
+    });
+    // 真实在线 LS 账号是 breeze@gmail.com，而 Keychain 错停在 song@gmail.com
+    postQuota({
+      email: "song@gmail.com",
+      now: t0 - 20000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 51, fiveHourPct: 100 }]
+    });
+    postQuota({
+      email: "breeze@gmail.com",
+      now: t0,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 92, fiveHourPct: 96 }]
+    });
+
+    assert.equal(ext1.getAuthoritativeActiveEmail(t0 + 1000), "breeze@gmail.com");
+    const stSplit = getAuto({ now: t0 + 1000 });
+    assert.equal(stSplit.currentEmail, "breeze@gmail.com");
+    assert.equal(stSplit.keychainEmail, "song@gmail.com");
+    assert.equal(stSplit.keychainDesynced, true);
+    assert.equal(stSplit.accounts[0].email, "breeze@gmail.com");
+    assert.equal(stSplit.accounts[0].isCurrent, true);
+    const savedDiskOrder = JSON.parse(fs.readFileSync(path.join(dataDir, "suite-auto-switch.json"), "utf8")).accountOrder;
+    assert.deepEqual(savedDiskOrder, ["song@gmail.com", "peng@gmail.com", "breeze@gmail.com"], "desynced view must not overwrite disk accountOrder");
+
+    // 标记离线已重置应保护真实在线的 breeze，只重置 song 与 peng
+    const stAfterReset = postAuto({ resetOfflineSnapshots: true, now: t0 + 2000 });
+    const breezePools = stAfterReset.accounts.find((a) => a.email === "breeze@gmail.com").pools;
+    const songPools = stAfterReset.accounts.find((a) => a.email === "song@gmail.com").pools;
+    assert.equal(breezePools[0].weeklyPct, 92);
+    assert.equal(songPools[0].weeklyPct, 100);
+
+    // 2) 脑裂态下点击巡检：必须先探测 LS 将 originalEmail 锚定为 breeze，计数 1/3，且还原回 breeze 后报 unsupported 而非 restore_failed
+    const startRes = await postSweep({});
+    assert.equal(startRes.ok, true);
+    const doneSweep = await ext1.waitQuotaSweepDone();
+    assert.equal(doneSweep.originalEmail, "breeze@gmail.com");
+    assert.equal(doneSweep.updatedCount, 1);
+    assert.equal(doneSweep.restored, true);
+    assert.equal(doneSweep.phase, "unsupported");
+    assert.equal(doneSweep.stoppedReason, "ls_silent_adopt_unsupported");
+    assert.equal(kcEmail, "breeze@gmail.com");
+    assert.equal(saveCalls.includes("breeze@gmail.com"), false, "must not call saveCurrentAccount while keychain was song@gmail.com");
+
+    // 关闭警告横幅
+    const dismissRes = await postSweep({ action: "dismiss" });
+    assert.equal(dismissRes.ok, true);
+    assert.equal(dismissRes.dismissed, true);
+    assert.equal(dismissRes.status.phase, "idle");
+    assert.equal(dismissRes.status.dismissed, true);
+
+    // 3) 模拟先有一次自动切号残留 lastTriggerReason，再手动切号应清空 lastTriggerReason 并标记 manual
+    const rTrig1 = postQuota({
+      email: "breeze@gmail.com",
+      now: t0 + 10000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 8, fiveHourPct: 90 }]
+    });
+    assert.equal(rTrig1.autoSwitch.reason, "confirming_1_of_2");
+    const rTrig2 = postQuota({
+      email: "breeze@gmail.com",
+      now: t0 + 13000,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 8, fiveHourPct: 90 }]
+    });
+    assert.equal(rTrig2.autoSwitch.triggered, true);
+    const afterAutoCfg = getAuto({ now: t0 + 14000 }).config;
+    assert.equal(afterAutoCfg.lastSwitchKind, "auto");
+    assert.ok(afterAutoCfg.lastTriggerReason.includes("8%"));
+
+    // 确认新号已被 LS 接管以解除 pendingSwitchGuard 后，再次触发 unsupported 横幅并验证手动切号自动清理
+    postQuota({
+      email: afterAutoCfg.lastSwitchTo,
+      now: t0 + 14500,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 90 }]
+    });
+    const rSweep2 = await postSweep({ bypassCooldown: true });
+    assert.equal(rSweep2.ok, true);
+    const doneSweep2 = await ext1.waitQuotaSweepDone();
+    assert.equal(doneSweep2.phase, "unsupported");
+
+    kcEmail = "breeze@gmail.com";
+    ext1.notifyManualAccountSwitch("breeze@gmail.com", afterAutoCfg.lastSwitchTo);
+    const afterManualState = getAuto({ now: t0 + 15000 });
+    assert.equal(afterManualState.config.lastSwitchKind, "manual");
+    assert.equal(afterManualState.config.lastTriggerReason, "");
+    assert.equal(afterManualState.quotaSweep.phase, "idle");
+    assert.equal(afterManualState.quotaSweep.dismissed, true);
+  } finally {
+    ext1.closeBridge();
+    if (prevLsAddr !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    else delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    if (prevLsCsrf !== undefined) process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsCsrf;
+    else delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 4) 前端与 main.mjs 接线断言
+  const htmlTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  assert.ok(htmlTxt.includes('id="nb-sweep-bar"'));
+  assert.ok(htmlTxt.includes('id="nb-btn-dismiss-sweep"'));
+  const cssTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  assert.ok(cssTxt.includes('html[data-theme="light"] .nb-sweep-banner.is-warn'));
+  const appTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appTxt.includes('action: "dismiss"'));
+  assert.ok(appTxt.includes('barEl.style.display = "none"'));
+  assert.ok(appTxt.includes('cfg.lastSwitchKind === "manual"'));
+  const mainTxt = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainTxt.includes("__agSuiteGetActiveEmail"));
+});
+
+test("switchBounceWarning expires after 10m TTL and custom.js deduplicates bounce mini-notices by event key", () => {
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevLsCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  delete process.env.ANTIGRAVITY_LS_ADDRESS;
+  delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-bounce-ttl-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  let activeEmail = "acctB@gmail.com";
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    accountVault: {
+      listAccounts: () => ({
+        currentEmail: activeEmail,
+        accounts: [
+          { email: "acctA@gmail.com", isCurrent: activeEmail === "acctA@gmail.com" },
+          { email: "acctB@gmail.com", isCurrent: activeEmail === "acctB@gmail.com" }
+        ]
+      }),
+      switchAccount: (em) => {
+        activeEmail = em;
+        return { success: true, email: em };
+      }
+    }
+  });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postQuota = routes.get("POST /api/suite-quota");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+
+    ext.notifyManualAccountSwitch("acctB@gmail.com", "acctA@gmail.com");
+    const t0 = Date.now();
+    const mkOld = (nowTs) => ({
+      email: "acctA@gmail.com",
+      now: nowTs,
+      agentBusy: false,
+      groups: [{ key: "gemini-weekly", weeklyBucketId: "gemini-weekly", label: "Gemini 核心池", weeklyPct: 80, fiveHourPct: 80 }]
+    });
+
+    // retry 1 -> retry 2 -> bounce_detected warning
+    postQuota(mkOld(t0 + 3000));
+    postQuota(mkOld(t0 + 10000));
+    const tWarn = t0 + 18000;
+    postQuota(mkOld(tWarn));
+
+    const stActive = getAuto({ now: tWarn + 60000 });
+    assert.ok(stActive.switchBounceWarning && stActive.switchBounceWarning.reason === "bounce_detected");
+    assert.equal(stActive.currentEmail, "acctA@gmail.com");
+
+    const stExpired = getAuto({ now: tWarn + 10 * 60 * 1000 + 1 });
+    assert.equal(stExpired.switchBounceWarning, null);
+  } finally {
+    ext.closeBridge();
+    if (prevLsAddr !== undefined) process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    else delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    if (prevLsCsrf !== undefined) process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsCsrf;
+    else delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  const rootCustom = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const mirrorCustom = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(rootCustom, mirrorCustom), 0, "custom.js mirror must stay byte-identical");
+  const customTxt = rootCustom.toString("utf8");
+  assert.ok(customTxt.includes("lastBounceWarnKey"));
+  assert.ok(customTxt.includes("ag_suite_last_bounce_warn_key"));
+  assert.equal(customTxt.includes("Date.now() - (quotaState.lastBounceWarnAt || 0) > 60000"), false);
+});
+
+test("unified session keychain adapter reads/writes antigravity-unified with unified:true on macOS and Windows", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ag-unified-kc-"));
+  const geminiDir = path.join(tmpHome, ".gemini");
+  fs.mkdirSync(geminiDir, { recursive: true });
+
+  try {
+    // 1) isUnifiedSessionActive & ensureUnifiedPayload
+    assert.equal(isUnifiedSessionActive(tmpHome), false);
+    const plainJson = JSON.stringify({
+      id_token_email: "u1@gmail.com",
+      writer_id: "W1",
+      token: { access_token: "ya29.1", refresh_token: "1//1" }
+    });
+    const b64Payload = "go-keyring-base64:" + Buffer.from(plainJson, "utf8").toString("base64");
+    const ensuredB64 = ensureUnifiedPayload(b64Payload, true);
+    assert.ok(ensuredB64.startsWith("go-keyring-base64:"));
+    const decB64 = JSON.parse(Buffer.from(ensuredB64.slice(18), "base64").toString("utf8"));
+    assert.equal(decB64.unified, true);
+    assert.equal(decB64.id_token_email, "u1@gmail.com");
+    assert.equal(decB64.writer_id, "W1");
+    assert.equal(JSON.parse(ensureUnifiedPayload(plainJson, true)).unified, true);
+
+    // 2) macOS 无标志文件且无 antigravity-unified 时保持传统 antigravity 行为
+    const legacyStore = new Map([["gemini:antigravity", makePayload("legacy@gmail.com", "leg")]]);
+    const macLegacyExec = createCrossPlatformKeychainExec({
+      platform: "darwin",
+      homeDir: tmpHome,
+      execFileSyncFn: (_bin, args) => {
+        const p = parseSecurityArgs(args);
+        const key = `${p.service}:${p.account}`;
+        if (p.action === "find") {
+          if (!legacyStore.has(key)) throw new Error("not found");
+          return legacyStore.get(key);
+        }
+        if (p.action === "add") {
+          legacyStore.set(key, p.secret);
+          return "";
+        }
+        throw new Error("unexpected");
+      }
+    });
+    assert.equal(macLegacyExec(["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]), legacyStore.get("gemini:antigravity"));
+    macLegacyExec(["add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", makePayload("next@gmail.com", "nxt")]);
+    assert.equal(legacyStore.has("gemini:antigravity-unified"), false);
+    assert.equal(parseKeychainPayload(legacyStore.get("gemini:antigravity"))?.email, "next@gmail.com");
+
+    // 3) 启用 antigravity-unified-session 后，macOS 优先读取并写入 antigravity-unified 且不创建多余旧键；旧键存在时同步更新
+    fs.writeFileSync(path.join(geminiDir, "antigravity-unified-session"), "", "utf8");
+    assert.equal(isUnifiedSessionActive(tmpHome), true);
+
+    const unifiedOnlyStore = new Map([
+      ["gemini:antigravity-unified", ensureUnifiedPayload(makePayload("breeze@gmail.com", "brz"), true)]
+    ]);
+    const macUnifiedOnlyExec = createCrossPlatformKeychainExec({
+      platform: "darwin",
+      homeDir: tmpHome,
+      execFileSyncFn: (_bin, args) => {
+        const p = parseSecurityArgs(args);
+        const key = `${p.service}:${p.account}`;
+        if (p.action === "find") {
+          if (!unifiedOnlyStore.has(key)) throw new Error("not found");
+          return unifiedOnlyStore.get(key);
+        }
+        if (p.action === "add") {
+          unifiedOnlyStore.set(key, p.secret);
+          return "";
+        }
+        throw new Error("unexpected");
+      }
+    });
+    assert.equal(
+      parseKeychainPayload(macUnifiedOnlyExec(["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]))?.email,
+      "breeze@gmail.com"
+    );
+    macUnifiedOnlyExec(["add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", makePayload("peng@gmail.com", "png")]);
+    assert.equal(unifiedOnlyStore.has("gemini:antigravity"), false, "must not create legacy key when absent");
+    const writtenUnified = parseKeychainPayload(unifiedOnlyStore.get("gemini:antigravity-unified"));
+    assert.equal(writtenUnified?.email, "peng@gmail.com");
+    assert.equal(writtenUnified?.rawJson?.unified, true);
+
+    // 若旧键同时存在，则同步更新旧键避免残余旧号
+    const dualStore = new Map([
+      ["gemini:antigravity", makePayload("old@gmail.com", "old")],
+      ["gemini:antigravity-unified", ensureUnifiedPayload(makePayload("breeze@gmail.com", "brz"), true)]
+    ]);
+    const macDualExec = createCrossPlatformKeychainExec({
+      platform: "darwin",
+      homeDir: tmpHome,
+      execFileSyncFn: (_bin, args) => {
+        const p = parseSecurityArgs(args);
+        const key = `${p.service}:${p.account}`;
+        if (p.action === "find") {
+          if (!dualStore.has(key)) throw new Error("not found");
+          return dualStore.get(key);
+        }
+        if (p.action === "add") {
+          dualStore.set(key, p.secret);
+          return "";
+        }
+        throw new Error("unexpected");
+      }
+    });
+    macDualExec(["add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", makePayload("song@gmail.com", "sng")]);
+    assert.equal(parseKeychainPayload(dualStore.get("gemini:antigravity-unified"))?.rawJson?.unified, true);
+    assert.equal(parseKeychainPayload(dualStore.get("gemini:antigravity-unified"))?.email, "song@gmail.com");
+    assert.equal(parseKeychainPayload(dualStore.get("gemini:antigravity"))?.email, "song@gmail.com");
+
+    // 4) Windows 统一会话：忽略旧 win_cred_meta.json 指向的 gemini:antigravity hint，优先查写 gemini:antigravity-unified
+    const winStorageDir = path.join(tmpHome, "win-storage");
+    fs.mkdirSync(winStorageDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(winStorageDir, "win_cred_meta.json"),
+      JSON.stringify({ targetName: "gemini:antigravity", userName: "antigravity", persist: 2, blobEncoding: "utf8" }),
+      "utf8"
+    );
+    const winCreds = new Map([
+      ["gemini:antigravity", makePayload("oldwin@gmail.com", "ow")],
+      ["gemini:antigravity-unified", ensureUnifiedPayload(makePayload("breezewin@gmail.com", "bw"), true)]
+    ]);
+    const winCalls = [];
+    const winUnifiedExec = createCrossPlatformKeychainExec({
+      storageDir: winStorageDir,
+      platform: "win32",
+      homeDir: tmpHome,
+      execFileSyncFn: (_file, _args, opts) => {
+        const mode = opts?.env?.AG_WINCRED_MODE;
+        winCalls.push({ mode, env: opts?.env });
+        if (mode === "find") {
+          const target = `${opts.env.AG_WINCRED_SERVICE}:${opts.env.AG_WINCRED_ACCOUNT}`;
+          const val = winCreds.get(target);
+          if (!val) return JSON.stringify({ Found: false });
+          return JSON.stringify({
+            Found: true,
+            TargetName: target,
+            UserName: opts.env.AG_WINCRED_ACCOUNT,
+            Persist: 2,
+            BlobBase64: Buffer.from(val, "utf8").toString("base64")
+          });
+        }
+        if (mode === "add") {
+          const decoded = decodeWinCredBlob(Buffer.from(opts.env.AG_WINCRED_BLOB_B64, "base64"));
+          winCreds.set(opts.env.AG_WINCRED_TARGET, decoded?.payload || "");
+          return JSON.stringify({ ok: true, win32Error: 0 });
+        }
+        throw new Error("unexpected win mode");
+      }
+    });
+    const winRead = winUnifiedExec(["find-generic-password", "-s", "gemini", "-a", "antigravity", "-w"]);
+    assert.equal(parseKeychainPayload(winRead)?.email, "breezewin@gmail.com");
+    assert.equal(winCalls[0].env.AG_WINCRED_ACCOUNT, "antigravity-unified");
+    assert.equal(winCalls[0].env.AG_WINCRED_HINT_TARGET, "");
+
+    winUnifiedExec(["add-generic-password", "-U", "-s", "gemini", "-a", "antigravity", "-w", makePayload("pengwin@gmail.com", "pw")]);
+    const winAddCall = winCalls.find((c) => c.mode === "add");
+    assert.equal(winAddCall.env.AG_WINCRED_TARGET, "gemini:antigravity-unified");
+    assert.equal(winAddCall.env.AG_WINCRED_USER, "antigravity-unified");
+    assert.equal(parseKeychainPayload(winCreds.get("gemini:antigravity-unified"))?.email, "pengwin@gmail.com");
+    assert.equal(parseKeychainPayload(winCreds.get("gemini:antigravity-unified"))?.rawJson?.unified, true);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
 test("custom.js has no cross-IIFE undefined calls and decorates all four unified chat stream roles cleanly", () => {
   const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
   const splitIdx = customJs.indexOf("(function initSlashAndSkillLocalization()");
@@ -2586,5 +2997,66 @@ test("Large token unit helpers convert cleanly to 亿 / B / 万 / T across Dashb
   assert.equal(cFn(1_454_363_700), "1.45B");
   assert.equal(cFn(203_685_523), "203.7M");
 });
+
+test("Native Antigravity 2.40.0 unified OAuth tokens delegate refresh to host LS instead of marking unauthorized_client as invalidGrant", () => {
+  const mkB64 = (obj) => `go-keyring-base64:${Buffer.from(JSON.stringify(obj), "utf8").toString("base64")}`;
+
+  const nativeUnified = mkB64({
+    unified: true,
+    id_token_email: "breeze@gmail.com",
+    token: {
+      access_token: "ya29.native240",
+      token_type: "Bearer",
+      refresh_token: "1//0g.native240",
+      expiry: "2020-01-01T00:00:00Z"
+    }
+  });
+  const legacyWithExpiresIn = ensureUnifiedPayload(
+    mkB64({
+      id_token_email: "legacy@gmail.com",
+      token: {
+        access_token: "ya29.legacy",
+        token_type: "Bearer",
+        refresh_token: "1//0g.legacy",
+        expires_in: 3599,
+        expiry: "2020-01-01T00:00:00Z"
+      }
+    }),
+    true
+  );
+  const nonUnified = mkB64({
+    id_token_email: "old@gmail.com",
+    token: {
+      access_token: "ya29.old",
+      token_type: "Bearer",
+      refresh_token: "1//0g.old",
+      expiry: "2020-01-01T00:00:00Z"
+    }
+  });
+  const unifiedNoRefresh = mkB64({
+    unified: true,
+    id_token_email: "nort@gmail.com",
+    token: {
+      access_token: "ya29.nort",
+      token_type: "Bearer",
+      expiry: "2020-01-01T00:00:00Z"
+    }
+  });
+
+  assert.equal(isNativeUnifiedOAuthPayload(nativeUnified), true);
+  assert.equal(isNativeUnifiedOAuthPayload(parseKeychainPayload(nativeUnified)), true);
+  assert.equal(isNativeUnifiedOAuthPayload(legacyWithExpiresIn), false);
+  assert.equal(isNativeUnifiedOAuthPayload(nonUnified), false);
+  assert.equal(isNativeUnifiedOAuthPayload(unifiedNoRefresh), false);
+
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes("isNativeUnifiedOAuthPayload as _isNativeUnifiedOAuthPayload"), "main.mjs must import isNativeUnifiedOAuthPayload");
+  assert.ok(!mainSrc.includes('p.error==="invalid_grant"||p.error==="unauthorized_client"'), "curl branch must not classify unauthorized_client as invalidGrant");
+  assert.ok(!mainSrc.includes('errCode==="invalid_grant"||errCode==="unauthorized_client"'), "fetch branch must not classify unauthorized_client as invalidGrant");
+  assert.ok(mainSrc.includes('clientMismatch:cm'), "refreshAccessTokenDetailed must distinguish clientMismatch");
+  assert.ok(mainSrc.includes('delegatedToHost:!0'), "refreshAccountBeforeSwitch must delegate unified/clientMismatch refresh to host LS");
+  assert.ok(mainSrc.includes('d.authError==="unauthorized_client"'), "listAccounts must auto-heal stale unauthorized_client authError entries");
+});
+
 
 

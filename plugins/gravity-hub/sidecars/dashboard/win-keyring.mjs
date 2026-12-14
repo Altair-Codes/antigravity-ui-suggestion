@@ -359,6 +359,75 @@ export function prepareSwitchPayload(rawPayload, targetEmail, tokenPatch = null)
   }
 }
 
+/**
+ * 检测本机是否已启用 Antigravity 2.40.0+ 统一会话（~/.gemini/antigravity-unified-session）。
+ * @param {string} [homeDir=os.homedir()]
+ * @returns {boolean}
+ */
+export function isUnifiedSessionActive(homeDir = os.homedir()) {
+  const dir = String(homeDir || "").trim();
+  if (!dir) return false;
+  try {
+    return fs.existsSync(path.join(dir, ".gemini", "antigravity-unified-session"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 在写入统一会话凭据项前确保载荷包含 unified 标记。
+ * @param {string} rawPayload
+ * @param {boolean} [unified=true]
+ * @returns {string}
+ */
+export function ensureUnifiedPayload(rawPayload, unified = true) {
+  const trimmed = String(rawPayload || "").trim();
+  if (!trimmed || !unified) return trimmed;
+  const isB64 = trimmed.startsWith("go-keyring-base64:");
+  const jsonText = isB64 ? Buffer.from(trimmed.slice(18), "base64").toString("utf8") : trimmed;
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== "object") return trimmed;
+    const next = { ...parsed, unified: true };
+    const serialized = JSON.stringify(next);
+    return isB64 ? `go-keyring-base64:${Buffer.from(serialized, "utf8").toString("base64")}` : serialized;
+  } catch {
+    return trimmed;
+  }
+}
+
+/**
+ * 判断凭据是否为 Antigravity 2.40.0+ 原生统一会话 OAuth 令牌（由宿主 language_server 独立 OAuth 客户端管理刷新）。
+ * 特征：unified === true、存在非空 refresh_token，且 token 对象不含旧版 Node OAuth 写入的 expires_in 字段。
+ * @param {string|object} payloadOrParsed
+ * @returns {boolean}
+ */
+export function isNativeUnifiedOAuthPayload(payloadOrParsed) {
+  const parsed =
+    typeof payloadOrParsed === "string"
+      ? parseKeychainPayload(payloadOrParsed)
+      : payloadOrParsed && typeof payloadOrParsed === "object"
+        ? payloadOrParsed
+        : null;
+  const raw = parsed?.rawJson && typeof parsed.rawJson === "object" ? parsed.rawJson : parsed;
+  if (!raw || typeof raw !== "object" || raw.unified !== true) return false;
+  const tok = raw.token && typeof raw.token === "object" ? raw.token : null;
+  if (!tok || Object.prototype.hasOwnProperty.call(tok, "expires_in")) return false;
+  const rt = tok.refresh_token || raw.refresh_token;
+  return typeof rt === "string" && rt.trim().length > 0;
+}
+
+function replaceSecurityFlagValue(args = [], flag = "", nextValue = "") {
+  const list = Array.isArray(args) ? [...args] : [];
+  for (let i = 0; i < list.length - 1; i++) {
+    if (String(list[i] || "") === flag) {
+      list[i + 1] = nextValue;
+      return list;
+    }
+  }
+  return list;
+}
+
 function looksLikeValidPayloadString(str) {
   const s = String(str || "").trim();
   if (!s) return false;
@@ -483,14 +552,77 @@ export function createCrossPlatformKeychainExec({
   storageDir = "",
   platform = process.platform,
   execFileSyncFn = execFileSync,
-  appStoragePath = ""
+  appStoragePath = "",
+  homeDir = ""
 } = {}) {
+  const effectiveHomeDir = String(homeDir || (platform === process.platform ? os.homedir() : "")).trim();
+  let detectedUnifiedAccount = false;
+
   if (platform === "darwin") {
-    return (args) =>
-      execFileSyncFn("/usr/bin/security", args, {
+    const runSec = (secArgs) =>
+      execFileSyncFn("/usr/bin/security", secArgs, {
         encoding: "utf8",
         stdio: ["pipe", "pipe", "ignore"]
       });
+
+    return (args) => {
+      const parsed = parseSecurityArgs(args);
+      const isAntigravityDefault = parsed.service === "gemini" && parsed.account === "antigravity";
+      if (!isAntigravityDefault) {
+        return runSec(args);
+      }
+
+      if (parsed.action === "find") {
+        const preferUnified = isUnifiedSessionActive(effectiveHomeDir) || detectedUnifiedAccount;
+        const acctOrder = preferUnified ? ["antigravity-unified", "antigravity"] : ["antigravity", "antigravity-unified"];
+        let firstErr = null;
+        for (const acct of acctOrder) {
+          try {
+            const out = runSec(replaceSecurityFlagValue(args, "-a", acct));
+            if (acct === "antigravity-unified") {
+              detectedUnifiedAccount = true;
+            }
+            return out;
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+          }
+        }
+        throw firstErr || new Error("No Antigravity Keychain item found");
+      }
+
+      if (parsed.action === "add") {
+        let unifiedActive = isUnifiedSessionActive(effectiveHomeDir) || detectedUnifiedAccount;
+        if (!unifiedActive) {
+          try {
+            runSec(["find-generic-password", "-s", "gemini", "-a", "antigravity-unified"]);
+            unifiedActive = true;
+            detectedUnifiedAccount = true;
+          } catch {}
+        }
+        if (!unifiedActive) {
+          return runSec(args);
+        }
+
+        const unifiedSecret = ensureUnifiedPayload(parsed.secret, true);
+        let unifiedArgs = replaceSecurityFlagValue(args, "-a", "antigravity-unified");
+        unifiedArgs = replaceSecurityFlagValue(unifiedArgs, "-w", unifiedSecret);
+        const res = runSec(unifiedArgs);
+
+        let legacyExists = false;
+        try {
+          runSec(["find-generic-password", "-s", "gemini", "-a", "antigravity"]);
+          legacyExists = true;
+        } catch {}
+        if (legacyExists) {
+          try {
+            runSec(args);
+          } catch {}
+        }
+        return res;
+      }
+
+      return runSec(args);
+    };
   }
 
   if (platform !== "win32") {
@@ -534,17 +666,47 @@ export function createCrossPlatformKeychainExec({
     } catch {}
   }
 
+  const runWinCredFind = (service, acct, hintTarget) => {
+    const rawOut = execFileSyncFn(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-EncodedCommand", getEncodedPsScript()],
+      {
+        encoding: "utf8",
+        timeout: WINCRED_SCRIPT_TIMEOUT_MS,
+        windowsHide: true,
+        env: {
+          ...process.env,
+          AG_WINCRED_MODE: "find",
+          AG_WINCRED_SERVICE: service,
+          AG_WINCRED_ACCOUNT: acct,
+          AG_WINCRED_HINT_TARGET: hintTarget
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    );
+    let resObj = null;
+    try {
+      resObj = JSON.parse(String(rawOut || "").trim());
+    } catch {
+      resObj = null;
+    }
+    return resObj;
+  };
+
   return (args) => {
     const parsed = parseSecurityArgs(args);
     const service = parsed.service || "gemini";
     const account = parsed.account || "antigravity";
 
     if (parsed.action === "find") {
+      const isAntigravityDefault = service === "gemini" && account === "antigravity";
+      const preferUnified = isAntigravityDefault && (isUnifiedSessionActive(effectiveHomeDir) || detectedUnifiedAccount);
       const mtimeNow = getFileMtimeMs(appStoragePath);
       if (
         readCache &&
         readCache.service === service &&
         readCache.account === account &&
+        readCache.preferUnified === preferUnified &&
         readCache.appStorageMtime === mtimeNow &&
         Date.now() - readCache.ts < READ_CACHE_TTL_MS
       ) {
@@ -552,49 +714,50 @@ export function createCrossPlatformKeychainExec({
       }
 
       const meta = loadMeta();
-      const rawOut = execFileSyncFn(
-        "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-EncodedCommand", getEncodedPsScript()],
-        {
-          encoding: "utf8",
-          timeout: WINCRED_SCRIPT_TIMEOUT_MS,
-          windowsHide: true,
-          env: {
-            ...process.env,
-            AG_WINCRED_MODE: "find",
-            AG_WINCRED_SERVICE: service,
-            AG_WINCRED_ACCOUNT: account,
-            AG_WINCRED_HINT_TARGET: meta?.targetName || ""
-          },
-          stdio: ["ignore", "pipe", "pipe"]
-        }
-      );
+      const acctOrder = isAntigravityDefault
+        ? (preferUnified ? ["antigravity-unified", "antigravity"] : ["antigravity", "antigravity-unified"])
+        : [account];
 
-      let resObj = null;
-      try {
-        resObj = JSON.parse(String(rawOut || "").trim());
-      } catch {
-        resObj = null;
+      let hitObj = null;
+      let hitAcct = account;
+      for (const acct of acctOrder) {
+        const metaTarget = String(meta?.targetName || "");
+        const hintForAcct =
+          acct === "antigravity-unified"
+            ? (metaTarget.toLowerCase().includes("antigravity-unified") ? metaTarget : "")
+            : (metaTarget.toLowerCase().includes("antigravity-unified") ? "" : metaTarget);
+        const resObj = runWinCredFind(service, acct, hintForAcct);
+        if (resObj && resObj.Found && resObj.BlobBase64) {
+          hitObj = resObj;
+          hitAcct = acct;
+          break;
+        }
       }
-      if (!resObj || !resObj.Found || !resObj.BlobBase64) {
+
+      if (!hitObj) {
         throw new Error(`No Windows Credential found for ${service}:${account}`);
       }
 
-      const decoded = decodeWinCredBlob(Buffer.from(resObj.BlobBase64, "base64"));
+      const decoded = decodeWinCredBlob(Buffer.from(hitObj.BlobBase64, "base64"));
       if (!decoded || !decoded.payload) {
-        throw new Error(`Failed to decode Windows Credential blob for ${resObj.TargetName || service}`);
+        throw new Error(`Failed to decode Windows Credential blob for ${hitObj.TargetName || service}`);
+      }
+
+      if (hitAcct === "antigravity-unified") {
+        detectedUnifiedAccount = true;
       }
 
       saveMeta({
-        targetName: resObj.TargetName || `${service}:${account}`,
-        userName: resObj.UserName || account,
-        persist: resObj.Persist || DEFAULT_PERSIST_LOCAL_MACHINE,
+        targetName: hitObj.TargetName || `${service}:${hitAcct}`,
+        userName: hitObj.UserName || hitAcct,
+        persist: hitObj.Persist || DEFAULT_PERSIST_LOCAL_MACHINE,
         blobEncoding: decoded.encoding
       });
 
       readCache = {
         service,
         account,
+        preferUnified,
         payload: decoded.payload,
         ts: Date.now(),
         appStorageMtime: mtimeNow
@@ -607,11 +770,20 @@ export function createCrossPlatformKeychainExec({
         throw new Error("Empty credential secret passed to add-generic-password");
       }
       const meta = loadMeta();
-      const targetName = meta?.targetName || `${service}:${account}`;
-      const userName = meta?.userName || account;
+      const isAntigravityDefault = service === "gemini" && account === "antigravity";
+      const unifiedActive = isAntigravityDefault && (isUnifiedSessionActive(effectiveHomeDir) || detectedUnifiedAccount);
+      const writeSecret = unifiedActive ? ensureUnifiedPayload(parsed.secret, true) : parsed.secret;
+
+      let targetName = meta?.targetName || `${service}:${account}`;
+      let userName = meta?.userName || account;
+      if (unifiedActive && !targetName.toLowerCase().includes("antigravity-unified")) {
+        targetName = `${service}:antigravity-unified`;
+        userName = "antigravity-unified";
+      }
+
       const persist = Number(meta?.persist) || DEFAULT_PERSIST_LOCAL_MACHINE;
       const encoding = meta?.blobEncoding === "utf16le" ? "utf16le" : "utf8";
-      const blobB64 = encodeWinCredBlob(parsed.secret, encoding).toString("base64");
+      const blobB64 = encodeWinCredBlob(writeSecret, encoding).toString("base64");
 
       const rawOut = execFileSyncFn(
         "powershell.exe",
@@ -642,6 +814,14 @@ export function createCrossPlatformKeychainExec({
         throw new Error(
           `CredWriteW failed for ${targetName} (win32Error=${resObj?.win32Error ?? "unknown"})`
         );
+      }
+      if (unifiedActive) {
+        saveMeta({
+          targetName,
+          userName,
+          persist,
+          blobEncoding: encoding
+        });
       }
       readCache = null;
       return "";

@@ -501,8 +501,10 @@
     const resetOfflineBtn = document.getElementById("nb-btn-reset-offline-quota");
     const banner = document.getElementById("nb-sweep-banner");
     const textEl = document.getElementById("nb-sweep-text");
+    const barEl = document.getElementById("nb-sweep-bar");
     const fillEl = document.getElementById("nb-sweep-bar-fill");
     const cancelBtn = document.getElementById("nb-btn-cancel-sweep");
+    const dismissBtn = document.getElementById("nb-btn-dismiss-sweep");
 
     if (sweepBtn) {
       sweepBtn.disabled = active;
@@ -526,6 +528,7 @@
         const msg = s.message || `正在巡检全部账号额度（${Number(s.completed) || 0}/${Number(s.total) || 0}）...`;
         textEl.textContent = maskEmailsInText(msg);
       }
+      if (barEl) barEl.style.display = "";
       if (fillEl) {
         const total = Math.max(1, Number(s.total) || 1);
         const comp = Math.max(0, Math.min(total, Number(s.completed) || 0));
@@ -537,6 +540,7 @@
         cancelBtn.disabled = Boolean(s.cancelRequested);
         cancelBtn.textContent = s.cancelRequested ? "正在取消..." : "取消巡检";
       }
+      if (dismissBtn) dismissBtn.style.display = "none";
       return;
     }
 
@@ -551,17 +555,30 @@
       }
     }
 
-    if (s && s.restored === false && s.phase === "restore_failed" && finishedAt > 0) {
+    const showPersistentWarn = Boolean(
+      s &&
+      !s.dismissed &&
+      finishedAt > 0 &&
+      ((s.restored === false && s.phase === "restore_failed") || s.phase === "unsupported")
+    );
+    if (showPersistentWarn) {
       if (banner) {
         banner.style.display = "flex";
         banner.classList.add("is-warn");
       }
       if (textEl) textEl.textContent = maskEmailsInText(s.message || "巡检后切回原账号未完成确认，请手动点击「切换」或重载一次窗口。");
-      if (fillEl) fillEl.style.width = "100%";
+      if (barEl) barEl.style.display = "none";
+      if (fillEl) fillEl.style.width = "0%";
       if (cancelBtn) cancelBtn.style.display = "none";
+      if (dismissBtn) {
+        dismissBtn.style.display = "inline-flex";
+        dismissBtn.disabled = false;
+      }
     } else if (banner) {
       banner.style.display = "none";
       banner.classList.remove("is-warn");
+      if (barEl) barEl.style.display = "";
+      if (dismissBtn) dismissBtn.style.display = "none";
     }
   }
 
@@ -641,10 +658,14 @@
           ? ` · ⚠️ ${j.autoSwitchWarning.message}`
           : j.switchBounceWarning?.message
           ? ` · ⚠️ ${j.switchBounceWarning.message}`
+          : j.keychainDesynced && j.keychainEmail && j.currentEmail
+          ? ` · ⚠️ 钥匙串凭据（${j.keychainEmail}）与当前在线语言服务（${j.currentEmail}）不一致，建议点击当前账号或在需要时重启客户端对齐`
           : "";
         const coolNote = j.cooldownRemainingSec > 0 ? ` · 冷却剩余 ${Math.ceil(j.cooldownRemainingSec / 60)} 分钟` : "";
         const lastLog = cfg.lastSwitchAt
-          ? ` · 上次自动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}（${cfg.lastTriggerReason || ""}）`
+          ? (cfg.lastSwitchKind === "manual" || !cfg.lastTriggerReason
+            ? ` · 上次手动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}`
+            : ` · 上次自动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}（${cfg.lastTriggerReason}）`)
           : "";
         const rawSummary =
           j.vaultCount >= 2
@@ -969,6 +990,22 @@
       if (j.status) renderQuotaSweepState(j.status);
       showToast("已请求取消巡检，正在安全切回原账号...");
     } catch {}
+  });
+  document.getElementById("nb-btn-dismiss-sweep")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      const r = await apiFetch("/api/suite-quota/sweep", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "dismiss" })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (j.status) renderQuotaSweepState(j.status);
+      await syncAutoSwitch();
+    } catch {
+      b.disabled = false;
+    }
   });
   document.getElementById("nb-btn-mask-accounts")?.addEventListener("click", async () => {
     maskAccountsState = !maskAccountsState;

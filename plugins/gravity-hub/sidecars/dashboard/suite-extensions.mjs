@@ -63,6 +63,7 @@ const DEFAULT_AUTO_SWITCH_CFG = {
   lastSwitchAt: 0,
   lastSwitchFrom: "",
   lastSwitchTo: "",
+  lastSwitchKind: "",
   lastTriggerReason: "",
   switchHistory: [],
   accountQuotaSnapshots: {}
@@ -992,6 +993,7 @@ export function initSuiteExtensions({
   let deferredBusyTimer = null;
   let adoptionWaitActive = false;
   let pendingSwitchGuard = null;
+  let lastManualSwitchAt = 0;
   let switchBounceWarning = null;
   let autoSwitchWarning = null;
   let autoSwitchRefreshInFlight = null;
@@ -1000,6 +1002,7 @@ export function initSuiteExtensions({
   const tokenPrewarmPromises = new Map();
   const failedSwitchCandidates = new Map();
   const FAILED_CANDIDATE_TTL_MS = 10 * 60 * 1000;
+  const SWITCH_BOUNCE_WARN_TTL_MS = 10 * 60 * 1000;
   const SWEEP_COOLDOWN_MS = Math.max(0, Number(quotaSweepCooldownMs) || 0);
   let lastQuotaSweepCompletedAt = 0;
   let sweepCapturedPayload = null;
@@ -1019,6 +1022,7 @@ export function initSuiteExtensions({
     finishedAt: 0,
     restored: true,
     stoppedReason: "",
+    dismissed: false,
     message: "",
     results: []
   };
@@ -1141,7 +1145,7 @@ export function initSuiteExtensions({
 
   function resetOfflineAccountSnapshots(curCfg, now = Date.now()) {
     const vault = getVaultSnapshot();
-    const activeEmail = String(vault.currentEmail || cachedQuota?.email || "").trim();
+    const activeEmail = resolveAuthoritativeActiveEmail(vault, curCfg, now);
     const activeLower = activeEmail.toLowerCase();
     const nextSnaps = { ...(curCfg?.accountQuotaSnapshots || {}) };
 
@@ -1557,6 +1561,49 @@ export function initSuiteExtensions({
     }
   }
 
+  function getActiveBounceWarning(now = Date.now()) {
+    if (!switchBounceWarning) return null;
+    const at = Number(switchBounceWarning.at) || 0;
+    if (at > 0 && now - at > SWITCH_BOUNCE_WARN_TTL_MS) {
+      switchBounceWarning = null;
+      return null;
+    }
+    return switchBounceWarning;
+  }
+
+  function resolveAuthoritativeActiveEmail(vault, cfg = null, now = Date.now()) {
+    if (quotaSweepState.active && quotaSweepState.originalEmail) {
+      return String(quotaSweepState.originalEmail).trim();
+    }
+    const vaultEmail = String(vault?.currentEmail || "").trim();
+    const liveEmail = String(cachedQuota?.email || "").trim();
+    if (adoptionWaitActive || pendingSwitchGuard) {
+      return vaultEmail || liveEmail || "";
+    }
+    if (liveEmail.includes("@")) {
+      const liveLower = liveEmail.toLowerCase();
+      const vaultLower = vaultEmail.toLowerCase();
+      if (!vaultEmail || liveLower === vaultLower) {
+        return liveEmail;
+      }
+      const activeBounce = getActiveBounceWarning(now);
+      const bounceFromLower = String(activeBounce?.fromEmail || "").trim().toLowerCase();
+      if (bounceFromLower && bounceFromLower === liveLower) {
+        return liveEmail;
+      }
+      const liveUpdatedAt = Number(cachedQuota?.updatedAt) || 0;
+      const latestSwitchAt = Math.max(Number(cfg?.lastSwitchAt) || 0, lastManualSwitchAt);
+      if (liveUpdatedAt > 0 && liveUpdatedAt >= latestSwitchAt && now - liveUpdatedAt <= 10 * 60 * 1000) {
+        return liveEmail;
+      }
+    }
+    return vaultEmail || liveEmail || "";
+  }
+
+  function getAuthoritativeActiveEmail(now = Date.now()) {
+    return resolveAuthoritativeActiveEmail(getVaultSnapshot(), loadAutoSwitchConfig(), now);
+  }
+
   function extractMonitoredPoolMetrics(quotaPayload, poolKey, now = Date.now()) {
     const groups = filterDeprecatedQuotaGroups(quotaPayload?.groups);
     const entries = [];
@@ -1697,37 +1744,35 @@ export function initSuiteExtensions({
     } catch {}
   }
 
-  async function triggerLsAuthSync(timeoutMs = 3500) {
+  async function triggerLsAuthSync(timeoutMs = 6000) {
     const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || "";
     const csrfToken = process.env.ANTIGRAVITY_CSRF_TOKEN || "";
     try {
       if (lsAddress && csrfToken) {
         const baseUrl = /^https?:\/\//i.test(lsAddress) ? lsAddress.replace(/\/+$/, "") : `http://${lsAddress}`;
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), Math.max(500, Number(timeoutMs) || 3500));
-        if (typeof timer.unref === "function") timer.unref();
-        try {
-          const opts = {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "x-codeium-csrf-token": csrfToken },
-            body: "{}",
-            signal: ctrl.signal
-          };
-          let hasAuthTokenOk = false;
-          let getAuthStatusOk = false;
+        const baseBudget = Math.max(1000, Number(timeoutMs) || 6000);
+        const postRpc = async (method, ms) => {
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), ms);
+          if (typeof timer.unref === "function") timer.unref();
           try {
-            const r1 = await fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/HasAuthToken`, opts);
-            hasAuthTokenOk = Boolean(r1 && r1.ok);
-          } catch {}
-          try {
-            const r2 = await fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/GetAuthStatus`, opts);
-            getAuthStatusOk = Boolean(r2 && r2.ok);
-          } catch {}
-          if (hasAuthTokenOk || getAuthStatusOk) {
-            return { ok: true, via: "ls", hasAuthTokenOk, getAuthStatusOk };
+            const r = await fetch(`${baseUrl}/exa.language_server_pb.LanguageServerService/${method}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-codeium-csrf-token": csrfToken },
+              body: "{}",
+              signal: ctrl.signal
+            });
+            return Boolean(r && r.ok);
+          } catch {
+            return false;
+          } finally {
+            clearTimeout(timer);
           }
-        } finally {
-          clearTimeout(timer);
+        };
+        const hasAuthTokenOk = await postRpc("HasAuthToken", Math.min(2500, baseBudget));
+        const getAuthStatusOk = await postRpc("GetAuthStatus", Math.max(4500, baseBudget));
+        if (hasAuthTokenOk || getAuthStatusOk) {
+          return { ok: true, via: "ls", hasAuthTokenOk, getAuthStatusOk };
         }
       }
       if (typeof triggerHostAuthSync === "function") {
@@ -1749,6 +1794,15 @@ export function initSuiteExtensions({
         const t = setTimeout(resolve, ms);
         if (typeof t.unref === "function") t.unref();
       });
+    const syncFreshKeychainBack = () => {
+      if (!accountVault || typeof accountVault.saveCurrentAccount !== "function" || !toLower) return;
+      try {
+        const kcLower = String(accountVault.getCurrentKeychainAccount?.()?.email || "").trim().toLowerCase();
+        if (kcLower === toLower) {
+          accountVault.saveCurrentAccount(toEmail);
+        }
+      } catch {}
+    };
 
     adoptionWaitActive = true;
     let adopted = false;
@@ -1756,14 +1810,15 @@ export function initSuiteExtensions({
     try {
       const hasLsEnv = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
       if ((hasLsEnv || typeof triggerHostAuthSync === "function") && toLower) {
-        const delays = [250, 700, 1000, 1200];
+        const delays = [250, 750, 1100, 1400, 1700];
         for (let i = 0; i < delays.length; i++) {
           await sleep(delays[i]);
-          try { await triggerLsAuthSync(3500); } catch {}
+          try { await triggerLsAuthSync(6000); } catch {}
           try { await fetchQuotaFromLanguageServer(true); } catch {}
           const liveLower = String(cachedQuota?.email || "").trim().toLowerCase();
           if (liveLower === toLower) {
             adopted = true;
+            syncFreshKeychainBack();
             break;
           }
           if (i === 1 && (!liveLower || liveLower === fromLower || liveLower !== toLower)) {
@@ -1801,10 +1856,15 @@ export function initSuiteExtensions({
     }
 
     const postTimer = setTimeout(() => {
-      Promise.resolve(adopted ? null : triggerLsAuthSync(3000))
+      Promise.resolve(adopted ? null : triggerLsAuthSync(6000))
         .catch(() => {})
         .finally(() => {
-          Promise.resolve(fetchQuotaFromLanguageServer(true)).catch(() => {});
+          Promise.resolve(fetchQuotaFromLanguageServer(true))
+            .then(() => {
+              const liveNow = String(cachedQuota?.email || "").trim().toLowerCase();
+              if (liveNow === toLower) syncFreshKeychainBack();
+            })
+            .catch(() => {});
           if (typeof triggerHostQuotaRefresh === "function") {
             Promise.resolve(triggerHostQuotaRefresh()).catch(() => {});
           }
@@ -1816,11 +1876,19 @@ export function initSuiteExtensions({
   }
 
   function notifyManualAccountSwitch(email = "", fromEmail = "") {
+    lastManualSwitchAt = Date.now();
     pendingSwitchGuard = null;
     switchBounceWarning = null;
     autoSwitchWarning = null;
     clearGuardVerifyTimers();
     resetBreachStreak();
+    if (!quotaSweepState.active && (quotaSweepState.phase === "restore_failed" || quotaSweepState.phase === "unsupported")) {
+      quotaSweepState.phase = "idle";
+      quotaSweepState.restored = true;
+      quotaSweepState.stoppedReason = "";
+      quotaSweepState.message = "";
+      quotaSweepState.dismissed = true;
+    }
     const clean = String(email || "").trim();
     const fromClean = String(fromEmail || "").trim();
     if (clean) failedSwitchCandidates.delete(clean.toLowerCase());
@@ -1844,7 +1912,9 @@ export function initSuiteExtensions({
           accountOrder: rotatedOrder,
           lastSwitchAt: now,
           lastSwitchFrom: fromClean,
-          lastSwitchTo: clean
+          lastSwitchTo: clean,
+          lastSwitchKind: "manual",
+          lastTriggerReason: ""
         });
       } catch {}
       pendingSwitchGuard = {
@@ -2050,6 +2120,7 @@ export function initSuiteExtensions({
       lastSwitchAt: now,
       lastSwitchFrom: fromEmail,
       lastSwitchTo: toEmail,
+      lastSwitchKind: "auto",
       lastTriggerReason: reason,
       switchHistory: [historyEntry, ...prevHistory].slice(0, 10)
     });
@@ -2450,7 +2521,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.30", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.31", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const base = fromData && fromData.version
@@ -3021,6 +3092,18 @@ export function initSuiteExtensions({
     return { ok: true, cancelled: true, status: getQuotaSweepStatus() };
   }
 
+  function dismissQuotaSweepNotice() {
+    if (quotaSweepState.active) {
+      return { ok: false, active: true, error: "全量额度巡检进行中，无法关闭提示", status: getQuotaSweepStatus() };
+    }
+    quotaSweepState.phase = "idle";
+    quotaSweepState.restored = true;
+    quotaSweepState.stoppedReason = "";
+    quotaSweepState.message = "";
+    quotaSweepState.dismissed = true;
+    return { ok: true, dismissed: true, status: getQuotaSweepStatus() };
+  }
+
   async function waitQuotaSweepDone() {
     if (quotaSweepPromise) {
       await quotaSweepPromise.catch(() => {});
@@ -3082,14 +3165,20 @@ export function initSuiteExtensions({
       }
     }
 
-    const originalEmail = String(vault.currentEmail || cachedQuota?.email || "").trim();
-    const originalLower = originalEmail.toLowerCase();
+    const cfgBefore = loadAutoSwitchConfig();
+    const preProbed = await probeLsQuotaReadOnly(3500);
+    const preProbedEmail = String(preProbed?.email || "").trim();
+    let originalEmail =
+      (preProbedEmail.includes("@") ? preProbedEmail : "") ||
+      resolveAuthoritativeActiveEmail(vault, cfgBefore, Date.now()) ||
+      String(vault.currentEmail || cachedQuota?.email || "").trim();
+    let originalLower = originalEmail.toLowerCase();
     const originalInVault = Boolean(originalEmail && accounts.some((a) => String(a?.email || "").trim().toLowerCase() === originalLower));
     if (!originalInVault) {
       return {
         ok: false,
         needSaveCurrent: true,
-        error: "当前在线账号尚未保存到金库，请先点击「+ 保存当前账号入库」，确保巡检完成后能 100% 自动切回原账号",
+        error: `当前在线账号${originalEmail ? `（${originalEmail}）` : ""}尚未保存到金库，请先点击「+ 保存当前账号入库」，确保巡检完成后能 100% 自动切回原账号`,
         status: getQuotaSweepStatus()
       };
     }
@@ -3100,14 +3189,14 @@ export function initSuiteExtensions({
       }
     } catch {}
 
-    const cfg = loadAutoSwitchConfig();
+    const cfg = cfgBefore;
     const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
     const ordered = buildOrderedAccounts(
       accounts,
       cfg.accountOrder,
       makeOrderOpts(originalEmail, cfg, monitoredBucket || cfg.poolKey, Date.now())
     );
-    const offlineAccounts = ordered.filter((a) => a && a.email && a.email.toLowerCase() !== originalLower);
+    let offlineAccounts = ordered.filter((a) => a && a.email && a.email.toLowerCase() !== originalLower);
     const total = 1 + offlineAccounts.length;
     const pollDelays = Array.isArray(quotaSweepPollDelaysMs) && quotaSweepPollDelaysMs.length > 0 ? quotaSweepPollDelaysMs : [250, 650, 1000, 1200];
     const restoreDelays = Array.isArray(quotaSweepRestoreDelaysMs) && quotaSweepRestoreDelaysMs.length > 0 ? quotaSweepRestoreDelaysMs : [250, 600, 900, 1200];
@@ -3131,6 +3220,7 @@ export function initSuiteExtensions({
       finishedAt: 0,
       restored: true,
       stoppedReason: "",
+      dismissed: false,
       message: `正在巡检全部 ${total} 个账号额度（0/${total}）...`,
       results: []
     };
@@ -3146,7 +3236,23 @@ export function initSuiteExtensions({
         // 1) 先无切号读取当前在线原账号最新额度
         quotaSweepState.currentEmail = originalEmail;
         quotaSweepState.message = `正在读取当前在线账号 ${originalEmail}（0/${total}）...`;
-        const origProbed = await probeLsQuotaReadOnly(3500);
+        const origProbed =
+          preProbed && Array.isArray(preProbed.groups) && preProbed.groups.length > 0
+            ? preProbed
+            : await probeLsQuotaReadOnly(3500);
+        const origProbedEmail = String(origProbed?.email || "").trim();
+        const origProbedLower = origProbedEmail.toLowerCase();
+        if (origProbedEmail && origProbedLower !== originalLower) {
+          const matchedVaultOrig = accounts.find((a) => String(a?.email || "").trim().toLowerCase() === origProbedLower);
+          if (matchedVaultOrig) {
+            originalEmail = matchedVaultOrig.email;
+            originalLower = origProbedLower;
+            quotaSweepState.originalEmail = originalEmail;
+            quotaSweepState.currentEmail = originalEmail;
+            offlineAccounts = ordered.filter((a) => a && a.email && a.email.toLowerCase() !== originalLower);
+            latestOriginalPayload = cachedQuota && (!cachedQuota.email || String(cachedQuota.email).trim().toLowerCase() === originalLower) ? cachedQuota : null;
+          }
+        }
         if (origProbed && (!origProbed.email || String(origProbed.email).trim().toLowerCase() === originalLower) && Array.isArray(origProbed.groups) && origProbed.groups.length > 0) {
           const normOrig = { ...origProbed, email: origProbed.email || originalEmail };
           latestOriginalPayload = normOrig;
@@ -3307,7 +3413,7 @@ export function initSuiteExtensions({
           quotaSweepState.message = `已更新 ${quotaSweepState.updatedCount}/${total} 个账号，但语言服务未及时切回 ${originalEmail}，请点击「切换」或重载一次窗口确认`;
         } else if (stoppedReason === "ls_silent_adopt_unsupported") {
           quotaSweepState.phase = "unsupported";
-          quotaSweepState.message = `当前版本语言服务不支持无重载静默切换（已安全切回 ${originalEmail}），请使用「✓ 标记离线已重置」或手动切号同步`;
+          quotaSweepState.message = `已更新当前在线账号（${quotaSweepState.updatedCount}/${total}），当前语言服务不支持无重载静默切换其他账号（已安全保持在 ${originalEmail}），请关闭多余窗口或重启客户端后重试，也可使用「✓ 标记离线已重置」或手动切号同步`;
         } else if (stoppedReason === "cancelled") {
           quotaSweepState.phase = "cancelled";
           quotaSweepState.message = `已取消全量巡检（已刷新 ${quotaSweepState.updatedCount} 个账号，并切回 ${originalEmail}）`;
@@ -3347,8 +3453,16 @@ export function initSuiteExtensions({
     }
     const cfg = loadAutoSwitchConfig();
     const vault = getVaultSnapshot();
-    const sweepLockedOriginal = quotaSweepState.active && quotaSweepState.originalEmail ? quotaSweepState.originalEmail : "";
-    const activeEmail = sweepLockedOriginal || vault.currentEmail || cachedQuota?.email || "";
+    const activeEmail = resolveAuthoritativeActiveEmail(vault, cfg, now);
+    const keychainEmail = String(vault.currentEmail || "").trim();
+    const keychainDesynced = Boolean(
+      !quotaSweepState.active &&
+      !adoptionWaitActive &&
+      !pendingSwitchGuard &&
+      activeEmail &&
+      keychainEmail &&
+      activeEmail.toLowerCase() !== keychainEmail.toLowerCase()
+    );
     const monitoredBucket = cfg.poolKey === "any-weekly" ? "" : cfg.poolKey;
     const ordered = buildOrderedAccounts(
       vault.accounts,
@@ -3358,6 +3472,7 @@ export function initSuiteExtensions({
     const orderedEmails = ordered.map((a) => a.email);
     if (
       !quotaSweepState.active &&
+      !keychainDesynced &&
       activeEmail &&
       orderedEmails.length >= 2 &&
       orderedEmails[0].toLowerCase() === activeEmail.toLowerCase() &&
@@ -3415,13 +3530,15 @@ export function initSuiteExtensions({
       pendingConfirm,
       pendingRefresh: Boolean(autoSwitchRefreshInFlight),
       deferredBusy,
-      switchBounceWarning,
+      switchBounceWarning: getActiveBounceWarning(now),
       autoSwitchWarning,
       switchHistory: Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [],
       lastEvaluation: lastAutoSwitchResult,
       vaultCount: ordered.length,
       backupCount,
       currentEmail: activeEmail,
+      keychainEmail,
+      keychainDesynced,
       currentPlanName,
       nextTargetEmail,
       quotaSweep: getQuotaSweepStatus(now),
@@ -4220,7 +4337,12 @@ ${relaunchLine}
       } else if (urlObj.pathname === "/api/suite-quota/sweep" && req.method === "GET") {
         result = getQuotaSweepStatus();
       } else if (urlObj.pathname === "/api/suite-quota/sweep" && req.method === "POST") {
-        result = bodyObj?.action === "cancel" ? cancelQuotaSweep() : await startQuotaSweep(bodyObj);
+        result =
+          bodyObj?.action === "cancel"
+            ? cancelQuotaSweep()
+            : bodyObj?.action === "dismiss"
+            ? dismissQuotaSweepNotice()
+            : await startQuotaSweep(bodyObj);
       } else if (urlObj.pathname === "/api/suite-auto-switch" && req.method === "GET") {
         const bParam = urlObj.searchParams.get("busy");
         result = getAutoSwitchState({
@@ -4398,7 +4520,11 @@ ${relaunchLine}
     Oe.api("/api/suite-quota/sweep", () => getQuotaSweepStatus(), "GET");
     Oe.api("/api/suite-quota/sweep", async (e) => {
       const b = parseBody(e);
-      return b?.action === "cancel" ? cancelQuotaSweep() : await startQuotaSweep(b);
+      return b?.action === "cancel"
+        ? cancelQuotaSweep()
+        : b?.action === "dismiss"
+        ? dismissQuotaSweepNotice()
+        : await startQuotaSweep(b);
     }, "POST");
 
     Oe.api("/api/suite-auto-switch", (e, req) => {
@@ -4552,10 +4678,12 @@ ${relaunchLine}
     getQuotaCache: () => cachedQuota,
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
+    getAuthoritativeActiveEmail,
     waitForLsAccountAdoptionAndReload,
     triggerLsAuthSync,
     startQuotaSweep,
     cancelQuotaSweep,
+    dismissQuotaSweepNotice,
     getQuotaSweepStatus,
     isQuotaSweepActive,
     waitQuotaSweepDone,

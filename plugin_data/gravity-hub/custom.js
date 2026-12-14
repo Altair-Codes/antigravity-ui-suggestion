@@ -1536,33 +1536,32 @@ try {
   async function syncLsAuth() {
     const csrf = window.__APP_CONFIG__ && window.__APP_CONFIG__.csrfToken;
     if (!csrf) return false;
-    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 3000) : null;
+    const postRpc = async (url, ms) => {
+      const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, ms) : null;
+      try {
+        const r = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Codeium-Csrf-Token": csrf
+          },
+          body: "{}",
+          signal: ac ? ac.signal : undefined
+        });
+        return Boolean(r && r.ok);
+      } catch {
+        return false;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
     try {
-      const reqOpts = {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Codeium-Csrf-Token": csrf
-        },
-        body: "{}",
-        signal: ac ? ac.signal : undefined
-      };
-      let hasOk = false;
-      let statusOk = false;
-      try {
-        const r1 = await fetch("/exa.language_server_pb.LanguageServerService/HasAuthToken", reqOpts);
-        hasOk = Boolean(r1 && r1.ok);
-      } catch {}
-      try {
-        const r2 = await fetch("/exa.language_server_pb.LanguageServerService/GetAuthStatus", reqOpts);
-        statusOk = Boolean(r2 && r2.ok);
-      } catch {}
+      const hasOk = await postRpc("/exa.language_server_pb.LanguageServerService/HasAuthToken", 2500);
+      const statusOk = await postRpc("/exa.language_server_pb.LanguageServerService/GetAuthStatus", 6000);
       return Boolean(hasOk || statusOk);
     } catch {
       return false;
-    } finally {
-      if (timer) clearTimeout(timer);
     }
   }
 
@@ -1876,6 +1875,7 @@ try {
       if (autoSwitchNotice && autoSwitchNotice.triggered) {
         quotaState.lastDeferredNoticeAt = 0;
         quotaState.lastBounceWarnAt = 0;
+        quotaState.lastBounceWarnKey = "";
         const reasonText = String(autoSwitchNotice.reason || "").trim();
         const toText = String(autoSwitchNotice.toEmail || "").trim();
         const noticeKey = `${autoSwitchNotice.at || ""}|${autoSwitchNotice.bounceRecovered ? "bounce" : "auto"}|${autoSwitchNotice.fromEmail || ""}|${toText}|${reasonText}`;
@@ -1897,12 +1897,21 @@ try {
       ) {
         quotaState.lastDeferredNoticeAt = Date.now();
         showMiniNotice("⏳ 额度已触达切号阈值，将在当前任务完成后自动切号", false);
-      } else if (
-        quotaState.autoSwitch?.switchBounceWarning?.message &&
-        Date.now() - (quotaState.lastBounceWarnAt || 0) > 60000
-      ) {
-        quotaState.lastBounceWarnAt = Date.now();
-        showMiniNotice(`⚠️ ${quotaState.autoSwitch.switchBounceWarning.message}`, true);
+      } else if (quotaState.autoSwitch?.switchBounceWarning?.message) {
+        const bw = quotaState.autoSwitch.switchBounceWarning;
+        const bwAt = Number(bw.at) || 0;
+        const bwKey = `${bwAt}|${bw.fromEmail || ""}|${bw.toEmail || ""}|${bw.message}`;
+        const bwFresh = !bwAt || Date.now() - bwAt <= 10 * 60 * 1000;
+        let seenKey = quotaState.lastBounceWarnKey || "";
+        if (!seenKey) {
+          try { seenKey = sessionStorage.getItem("ag_suite_last_bounce_warn_key") || ""; } catch {}
+        }
+        if (bwFresh && seenKey !== bwKey) {
+          quotaState.lastBounceWarnKey = bwKey;
+          quotaState.lastBounceWarnAt = Date.now();
+          try { sessionStorage.setItem("ag_suite_last_bounce_warn_key", bwKey); } catch {}
+          showMiniNotice(`⚠️ ${bw.message}`, true);
+        }
       }
       ensureLiveQuotaPill();
       renderLiveQuotaPill();
