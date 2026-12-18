@@ -675,6 +675,14 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.doesNotMatch(cCss, /button\[data-testid="permissions-selector-trigger"\]\s*\{[^}]*height:\s*24px/);
     assert.match(cCss, /button\[data-testid="permissions-selector-trigger"\]\s+span\s*\{[^}]*overflow:\s*visible\s*!important[^}]*white-space:\s*nowrap\s*!important[^}]*flex-shrink:\s*0\s*!important/);
     assert.match(cCss, /#ag-live-metrics-pill\s+\.nb-cockpit-bar\s*\{[^}]*height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*min-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*max-height:\s*var\(--nb-toolbar-pill-h,\s*24px\)\s*!important;\s*padding:\s*0 10px\s*!important;/);
+    for (const ruleSel of [
+      "html #antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill:hover .nb-cockpit-bar",
+      'html:not([data-ag-color-scheme="dark"]) #antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill .nb-cockpit-bar',
+      'html:not([data-ag-color-scheme="dark"]) #antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill:hover .nb-cockpit-bar',
+      'html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-mini-track'
+    ]) {
+      assert.ok(cCss.includes(ruleSel), `custom.css missing light/hover cockpit specificity rule: ${ruleSel}`);
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

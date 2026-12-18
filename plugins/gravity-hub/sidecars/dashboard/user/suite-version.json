@@ -1,15 +1,24 @@
 {
-  "version": "2.2.31",
-  "publishedAt": "2026-12-14T19:12:00+08:00",
+  "version": "2.2.32",
+  "publishedAt": "2026-12-18T09:06:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "适配 Antigravity 2.40.0 统一会话热切号（macOS & Windows）：自动检测 ~/.gemini/antigravity-unified-session 并优先读写 gemini / antigravity-unified（强制写入 unified: true），修复切号点击失效问题",
-    "彻底解决 2.40.0 切号触发谷歌重新认证：区分 unauthorized_client 与 invalid_grant，放行新版原生统一会话 OAuth 令牌由宿主 language_server 静默刷新并自动回存新鲜凭据，同时拆分独立 RPC 超时（HasAuthToken 2.5s / GetAuthStatus 6s）与 5.2s 接管轮询防止中途抢先重载",
-    "修复额度巡检（0/5 脑裂与满格进度条卡驻）与回弹 60 秒循环弹窗：巡检前先实时探测在线 LS 账号防止错覆盖原号、失败/完成态隐藏进度条并新增「知道了」关闭按钮、统一侧栏与仪表盘权威在线账号，并为回弹警告补齐 10 分钟 TTL 与按事件去重",
-    "统一底部工具栏三胶囊 24px 高度与紧凑宽度，修复编排器挤压与极速模式文案裁切"
+    "修复 Windows / macOS 白天模式下底部工具栏中间「遥测流光舱（`#ag-live-metrics-pill .nb-cockpit-bar`）」背景漏黑问题：为浅色常态与浅色 `:hover` 补齐双 ID 选择器（`#antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill`），确保浅色底色与悬浮流光稳定压过基础暗色规则",
+    "同步修复暗色模式下遥测流光舱 `:hover` 悬停背景、流光旋转与阴影被基础双 ID 规则压制失效的问题",
+    "为浅色模式下的上下文迷你进度条轨道（`.nb-cp-mini-track`）补充浅灰底色（`rgba(15, 23, 42, 0.12)`），消除白底不可见问题，并补充双端 `custom.css` 镜像与规则回归测试"
   ],
   "releases": [
+    {
+      "version": "2.2.32",
+      "publishedAt": "2026-12-18T09:06:00+08:00",
+      "title": "修复白天模式下底部遥测流光舱背景漏黑与悬停失效",
+      "highlights": [
+        "修复 Windows / macOS 白天模式下底部工具栏中间「遥测流光舱（`#ag-live-metrics-pill .nb-cockpit-bar`）」背景漏黑问题：为浅色常态与浅色 `:hover` 补齐双 ID 选择器（`#antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill`），确保浅色底色与悬浮流光稳定压过基础暗色规则",
+        "同步修复暗色模式下遥测流光舱 `:hover` 悬停背景、流光旋转与阴影被基础双 ID 规则压制失效的问题",
+        "为浅色模式下的上下文迷你进度条轨道（`.nb-cp-mini-track`）补充浅灰底色（`rgba(15, 23, 42, 0.12)`），消除白底不可见问题，并补充双端 `custom.css` 镜像与规则回归测试"
+      ]
+    },
     {
       "version": "2.2.31",
       "publishedAt": "2026-12-14T19:12:00+08:00",

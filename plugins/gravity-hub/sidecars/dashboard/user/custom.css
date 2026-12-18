@@ -694,6 +694,7 @@ html #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill .nb-cockpit-bar,
   transition: box-shadow 160ms ease, transform 140ms ease;
 }
 
+html #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill:hover .nb-cockpit-bar,
 #ag-live-metrics-pill:hover .nb-cockpit-bar {
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--nb-composer-bg, #1b1c1f) 92%, #ffffff) 0%, color-mix(in srgb, var(--nb-composer-bg, #1b1c1f) 86%, #ffffff) 100%) padding-box,
@@ -774,6 +775,7 @@ html[data-nb-agent-running="1"] #ag-live-metrics-pill .nb-cp-pulse {
 #ag-live-metrics-pill .nb-cp-mini-fill.ag-ctx-warn { background: #fdd663 !important; }
 #ag-live-metrics-pill .nb-cp-mini-fill.ag-ctx-crit { background: #f28b82 !important; }
 
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill .nb-cockpit-bar,
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cockpit-bar {
   background:
     linear-gradient(135deg, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 92%, #eef3fd) 0%, color-mix(in srgb, var(--nb-composer-bg-light, #ffffff) 84%, #e8effc) 100%) padding-box,
@@ -781,6 +783,7 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cockpit-bar {
     var(--nb-glow-ring-light, conic-gradient(from var(--gemini-angle), var(--ai-stops-loop))) border-box;
   box-shadow: 0 1px 6px rgba(15, 23, 42, 0.06);
 }
+html:not([data-ag-color-scheme="dark"]) #antigravity\.agentSidePanelInputBox #ag-live-metrics-pill:hover .nb-cockpit-bar,
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill:hover .nb-cockpit-bar {
   background:
     linear-gradient(135deg, #ffffff 0%, #f1f6ff 100%) padding-box,
@@ -792,6 +795,7 @@ html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill:hover .nb-cockpit-
 }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-seg { color: #444746; }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-div { background: rgba(0, 0, 0, 0.12); }
+html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-mini-track { background: rgba(15, 23, 42, 0.12); }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-tps b { color: #1557b0; }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-ttft b { color: #681da8; }
 html:not([data-ag-color-scheme="dark"]) #ag-live-metrics-pill .nb-cp-ctx b { color: #137333; }
