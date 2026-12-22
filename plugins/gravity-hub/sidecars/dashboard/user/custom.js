@@ -2919,6 +2919,13 @@ try {
       if (chatFx === "off" && replyCardsFx === "off") {
         clearChatStreamDecorations();
       }
+      if (isChineseModeActive()) {
+        ensureChatLiveI18nObserver();
+      } else if (window.__ag_chat_i18n_observer) {
+        try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
+        window.__ag_chat_i18n_observer = null;
+        window.__ag_chat_i18n_obs_target = null;
+      }
       ensureComposerGlowRing();
     } catch {}
   }
@@ -3583,6 +3590,170 @@ try {
     return `${n} 秒前`;
   }
 
+  const CHAT_I18N_EXCLUDE_SEL = '.prose, .markdown, .md-divider-spacing, [data-testid="user-message-content"], pre, code, kbd, samp, textarea, input, style, script, [contenteditable="true"], #antigravity\\.agentSidePanelInputBox, #ag-live-metrics-pill, #ag-live-metrics-tooltip, #nb-live-quota-pill, #nb-live-quota-popover, #nb-chat-day-nav, [data-ag-no-i18n="1"], [data-nb-injected="1"]';
+
+  const LIVE_ACTIVITY_PHRASE_MAP = {
+    "preparing tool calls": "正在准备工具调用",
+    "preparing tool call": "正在准备工具调用",
+    "running tool calls": "正在执行工具调用",
+    "running tool call": "正在执行工具调用",
+    "executing tool calls": "正在执行工具调用",
+    "executing tool call": "正在执行工具调用",
+    "calling tools": "正在调用工具",
+    "calling tool": "正在调用工具",
+    "running tools": "正在运行工具",
+    "running tool": "正在运行工具",
+    "waiting for tool calls": "正在等待工具调用",
+    "waiting for tool call": "正在等待工具调用",
+    "waiting for tools": "正在等待工具调用",
+    "waiting for tool": "正在等待工具调用",
+    "preparing commands": "正在准备命令",
+    "preparing command": "正在准备命令",
+    "running commands": "正在执行命令",
+    "running command": "正在运行命令",
+    "reading files": "正在读取文件",
+    "reading file": "正在读取文件",
+    "editing files": "正在编辑文件",
+    "editing file": "正在编辑文件",
+    "writing files": "正在写入文件",
+    "writing file": "正在写入文件",
+    "creating files": "正在创建文件",
+    "creating file": "正在创建文件",
+    "updating files": "正在更新文件",
+    "updating file": "正在更新文件",
+    "searching files": "正在搜索文件",
+    "searching file": "正在搜索文件",
+    "exploring files": "正在探索文件",
+    "exploring file": "正在探索文件",
+    "reviewing files": "正在审阅文件",
+    "reviewing file": "正在审阅文件",
+    "reviewing changes": "正在审阅变更",
+    "searching the web": "正在搜索网页",
+    "searching web": "正在搜索网页",
+    "searching the codebase": "正在搜索代码库",
+    "searching codebase": "正在搜索代码库",
+    "browsing the web": "正在浏览网页",
+    "browsing web": "正在浏览网页",
+    "browsing": "正在浏览网页",
+    "running subagents": "正在运行子代理",
+    "running subagent": "正在运行子代理",
+    "waiting for subagents": "正在等待子代理",
+    "waiting for subagent": "正在等待子代理",
+    "launching subagents": "正在启动子代理",
+    "launching subagent": "正在启动子代理",
+    "preparing response": "正在准备回复",
+    "generating response": "正在生成回复",
+    "updating plan": "正在更新计划",
+    "updating steps": "正在更新步骤",
+    "loading context": "正在加载上下文",
+    "gathering context": "正在收集上下文",
+    "waiting for model": "正在等待模型响应",
+    "waiting for response": "正在等待响应",
+    "waiting for approval": "正在等待批准",
+    "waiting for confirmation": "正在等待确认",
+    "waiting for command": "正在等待命令执行",
+    "waiting for user": "正在等待用户输入",
+    "waiting for input": "正在等待输入",
+    "working": "正在工作",
+    "thinking": "正在思考",
+    "planning": "正在规划",
+    "reasoning": "正在推理",
+    "analyzing": "正在分析",
+    "preparing": "正在准备",
+    "generating": "正在生成",
+    "responding": "正在回复",
+    "summarizing": "正在总结",
+    "verifying": "正在验证",
+    "exploring": "正在探索",
+    "searching": "正在搜索",
+    "reviewing": "正在审阅",
+    "compacting": "正在压缩"
+  };
+
+  const LIVE_ACTIVITY_ZH_PREFIXES = new Set(Object.values(LIVE_ACTIVITY_PHRASE_MAP));
+
+  const LIVE_ACTIVITY_KEYS_PATTERN = Object.keys(LIVE_ACTIVITY_PHRASE_MAP)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"))
+    .join("|");
+
+  const COMPACT_DURATION_UNIT_PART = "(?:<\\s*1\\s*(?:s|sec|secs|second|seconds)(?![a-zA-Z])|less\\s+than\\s+(?:a|1)\\s+seconds?|\\d+(?:\\.\\d+)?\\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])(?:[\\s,]+\\d+(?:\\.\\d+)?\\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])){0,3})";
+  const LIVE_ACTIVITY_FULL_RE = new RegExp(`^(${LIVE_ACTIVITY_KEYS_PATTERN})(?:\\s*\\((\\d+)\\))?(\\.{3}|…)?(?:\\s+(${COMPACT_DURATION_UNIT_PART}))?$`, "i");
+  const LIVE_ACTIVITY_SPLIT_PREFIX_RE = new RegExp(`^(${LIVE_ACTIVITY_KEYS_PATTERN})(\\s*\\(|\\.{3}|…)?$`, "i");
+  const WORKED_OR_THOUGHT_FULL_RE = new RegExp(`^(Worked|Thought)\\s+for(?:\\s+(${COMPACT_DURATION_UNIT_PART}))?$`, "i");
+  const STATUS_CONTEXT_HINT_RE = /(?:正在|已工作|已思考|已浏览|已探索|Worked\s+for|Thought\s+for|Preparing|Working|Thinking|Planning|Running|Executing|Generating|Waiting|Searching|Reading|Editing|Exploring|Analyzing|Reasoning|Reviewing|Summarizing|Verifying|Calling|Compacting)/i;
+
+  function formatCompactDurationZh(raw) {
+    const t = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!t || t.length > 48) return "";
+    if (/^(?:<\s*1\s*(?:s|sec|secs|second|seconds)|less\s+than\s+(?:a|1)\s+seconds?)$/i.test(t)) {
+      return "<1秒";
+    }
+    const tokenRe = /(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])/gi;
+    let out = "";
+    let count = 0;
+    const remainder = t.replace(tokenRe, (_, n, u) => {
+      count++;
+      const k = u.toLowerCase();
+      if (k.startsWith("d")) out += `${n}天`;
+      else if (k.startsWith("h")) out += `${n}小时`;
+      else if (k.startsWith("m")) out += `${n}分`;
+      else out += `${n}秒`;
+      return "";
+    }).replace(/[\s,]+/g, "");
+    if (!count || remainder.length > 0) return "";
+    return out;
+  }
+
+  function translateLiveActivityStatus(raw) {
+    const t = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!t || t.length > 140 || !/[a-zA-Z]/.test(t)) return "";
+    const wt = t.match(WORKED_OR_THOUGHT_FULL_RE);
+    if (wt) {
+      const prefix = /^worked$/i.test(wt[1]) ? "已工作" : "已思考";
+      if (!wt[2]) return prefix;
+      const durZh = formatCompactDurationZh(wt[2]);
+      return durZh ? `${prefix} ${durZh}` : "";
+    }
+    const full = t.match(LIVE_ACTIVITY_FULL_RE);
+    if (full) {
+      const zh = LIVE_ACTIVITY_PHRASE_MAP[full[1].toLowerCase()];
+      if (!zh) return "";
+      let out = zh;
+      if (full[2]) out += ` (${full[2]})`;
+      if (full[3]) out += full[3];
+      if (full[4]) {
+        const durZh = formatCompactDurationZh(full[4]);
+        if (durZh) out += ` ${durZh}`;
+      }
+      return out;
+    }
+    const splitPrefix = t.match(LIVE_ACTIVITY_SPLIT_PREFIX_RE);
+    if (splitPrefix && splitPrefix[2]) {
+      const zh = LIVE_ACTIVITY_PHRASE_MAP[splitPrefix[1].toLowerCase()];
+      if (zh) return `${zh}${splitPrefix[2]}`;
+    }
+    return "";
+  }
+
+  function isDurationStatusContext(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], [data-nb-chat-role="worked-trigger"], [data-nb-chat-role="thought-trigger"]')) {
+      return true;
+    }
+    const btn = el.closest?.('button, [role="button"]');
+    if (!btn) return false;
+    if (btn.closest?.('[data-testid="user-input-step"], [data-testid="cascade-system-message-toolbar"], [data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"], [data-nb-chat-role="plan-card"], [data-nb-injected="1"]')) {
+      return false;
+    }
+    const bt = (btn.textContent || "").replace(/\s+/g, " ").trim();
+    if (!bt || bt.length > 140) return false;
+    if (btn.hasAttribute("aria-expanded") || btn.hasAttribute("data-state")) return true;
+    if (STATUS_CONTEXT_HINT_RE.test(bt)) return true;
+    if (btn.closest?.('[data-testid="agent-response"]') && btn.querySelector?.("svg")) return true;
+    return false;
+  }
+
   function translateStepPlanMeta(rest) {
     if (!rest) return "";
     return rest
@@ -3639,15 +3810,14 @@ try {
   function translateChatChromeNode(rootEl) {
     if (!rootEl || !isChineseModeActive() || typeof document.createTreeWalker !== "function") return;
     try {
-      const excludeSel = '.prose, .markdown, .md-divider-spacing, [data-testid="user-message-content"], pre, code, textarea, input, [contenteditable="true"]';
       const tw = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
       let tn;
       while ((tn = tw.nextNode())) {
         const parent = tn.parentElement;
-        if (!parent || parent.closest?.(excludeSel)) continue;
+        if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
         const raw = tn.nodeValue || "";
         const trimmed = raw.trim();
-        if (!trimmed || trimmed.length > 96) continue;
+        if (!trimmed || trimmed.length > 140 || !/[a-zA-Z]/.test(trimmed)) continue;
         let zh = "";
         const qm = trimmed.match(/^(\d+)\s+questions?$/i);
         if (qm) zh = `${qm[1]} 个问题`;
@@ -3667,8 +3837,16 @@ try {
               : "";
             if (tg) zh = tg;
             else {
-              const am = translateRelativeAgoUnit(trimmed);
-              if (am) zh = am;
+              const liveZh = translateLiveActivityStatus(trimmed);
+              if (liveZh) zh = liveZh;
+              else {
+                const am = translateRelativeAgoUnit(trimmed);
+                if (am) zh = am;
+                else if (isDurationStatusContext(parent)) {
+                  const durZh = formatCompactDurationZh(trimmed);
+                  if (durZh) zh = durZh;
+                }
+              }
             }
           }
         }
@@ -3677,29 +3855,102 @@ try {
           if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
         }
       }
-      // 兼容 React 将 "1" + " question" + "s" 或 "3/3" + " steps" 拆成多个相邻 TextNode 或子 span
-      const containers = rootEl.querySelectorAll("button, span, div");
-      for (let i = 0; i < containers.length; i++) {
-        const c = containers[i];
-        if (!c || c.children.length > 5) continue;
+      // 兼容 React 将计数、复数 s、前缀或计时单位拆成多个相邻 TextNode 或子 span
+      const containerList = [];
+      if (rootEl.nodeType === 1 && rootEl.matches?.('button, [role="button"], span, div')) {
+        containerList.push(rootEl);
+      }
+      const descContainers = rootEl.querySelectorAll('button, [role="button"], span, div');
+      for (let i = 0; i < descContainers.length; i++) containerList.push(descContainers[i]);
+      for (let i = 0; i < containerList.length; i++) {
+        const c = containerList[i];
+        if (!c || c.children.length > 6) continue;
         if (c.children.length === 0 && c.childNodes.length < 2) continue;
-        if (c.closest?.(excludeSel)) continue;
+        if (c.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
         const combined = (c.textContent || "").replace(/\s+/g, " ").trim();
-        if (!/^(?:\d+\s+questions?|\d+\s*\/\s*\d+\s+steps?)$/i.test(combined)) continue;
+        if (!combined || combined.length > 140 || !/[a-zA-Z]/.test(combined)) continue;
+
+        if (/^(?:\d+\s+questions?|\d+\s*\/\s*\d+\s+steps?)$/i.test(combined)) {
+          const subTw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+          let stn;
+          let replacedUnit = false;
+          while ((stn = subTw.nextNode())) {
+            const sv = stn.nodeValue || "";
+            if (/^\s*questions?\s*$/i.test(sv)) {
+              stn.nodeValue = " 个问题";
+              replacedUnit = true;
+            } else if (/^\s*steps?\s*$/i.test(sv)) {
+              stn.nodeValue = " 步";
+              replacedUnit = true;
+            } else if (replacedUnit && /^\s*s\s*$/i.test(sv)) {
+              stn.nodeValue = "";
+            }
+          }
+          continue;
+        }
+
+        const inDurCtx = isDurationStatusContext(c);
+        const maybeSplitActivity = /^(?:Worked|Thought)\s+for\b|^(?:已工作|已思考|正在)/i.test(combined) || Boolean(translateLiveActivityStatus(combined));
+        if (!inDurCtx && !maybeSplitActivity) continue;
+
         const subTw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
         let stn;
-        let replacedUnit = false;
+        let eatTrailingPluralS = false;
+        let prevEndedWithNumber = false;
         while ((stn = subTw.nextNode())) {
+          const sp = stn.parentElement;
+          if (sp && sp.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
           const sv = stn.nodeValue || "";
-          if (/^\s*questions?\s*$/i.test(sv)) {
-            stn.nodeValue = " 个问题";
-            replacedUnit = true;
-          } else if (/^\s*steps?\s*$/i.test(sv)) {
-            stn.nodeValue = " 步";
-            replacedUnit = true;
-          } else if (replacedUnit && /^\s*s\s*$/i.test(sv)) {
-            stn.nodeValue = "";
+          const st = sv.trim();
+          if (!st) continue;
+          if (eatTrailingPluralS && /^s$/i.test(st)) {
+            if (stn.nodeValue !== "") stn.nodeValue = "";
+            eatTrailingPluralS = false;
+            prevEndedWithNumber = false;
+            continue;
           }
+          eatTrailingPluralS = false;
+
+          const liveSub = translateLiveActivityStatus(st);
+          if (liveSub) {
+            const nextVal = sv.replace(st, liveSub);
+            if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
+            if (!/\(\d+\)|[….]|\d/.test(st)) {
+              eatTrailingPluralS = Boolean(LIVE_ACTIVITY_PHRASE_MAP[`${st.toLowerCase()}s`]);
+            }
+            prevEndedWithNumber = false;
+            continue;
+          }
+
+          if (LIVE_ACTIVITY_ZH_PREFIXES.has(st)) {
+            eatTrailingPluralS = true;
+            prevEndedWithNumber = false;
+            continue;
+          }
+
+          if (inDurCtx) {
+            const durSub = formatCompactDurationZh(st);
+            if (durSub) {
+              const nextVal = sv.replace(st, durSub);
+              if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
+              prevEndedWithNumber = false;
+              continue;
+            }
+            if (prevEndedWithNumber) {
+              let unitZh = "";
+              if (/^(?:seconds?|secs?|sec|s)$/i.test(st)) unitZh = "秒";
+              else if (/^(?:minutes?|mins?|min|m)$/i.test(st)) unitZh = "分";
+              else if (/^(?:hours?|hrs?|hr|h)$/i.test(st)) unitZh = "小时";
+              else if (/^(?:days?|d)$/i.test(st)) unitZh = "天";
+              if (unitZh) {
+                const nextVal = sv.replace(st, unitZh);
+                if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
+                prevEndedWithNumber = false;
+                continue;
+              }
+            }
+          }
+          prevEndedWithNumber = /\d(?:\.\d+)?\s*$/.test(sv);
         }
       }
     } catch {}
@@ -3881,6 +4132,7 @@ try {
         });
         vp.querySelectorAll('[data-testid="thinking-collapsible-trigger"]').forEach((btn) => {
           setChatRole(btn, "thought-trigger");
+          translateChatChromeNode(btn);
         });
         vp.querySelectorAll('[data-testid="tool-group-collapsible"]').forEach((tg) => {
           setChatRole(tg, "tool-group-trigger");
@@ -3894,6 +4146,7 @@ try {
           const bt = (btn.textContent || "").replace(/\s+/g, " ").trim();
           if (/^(?:已思考|Thought\s+for)\b/i.test(bt)) {
             setChatRole(btn, "thought-trigger");
+            translateChatChromeNode(btn);
           }
         });
       } catch {}
@@ -4162,8 +4415,108 @@ try {
     scheduleDecorateChatStream();
   }
 
+  function ensureChatLiveI18nObserver() {
+    if (!isChineseModeActive() || !document.body || typeof MutationObserver !== "function") {
+      if (window.__ag_chat_i18n_observer) {
+        try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
+        window.__ag_chat_i18n_observer = null;
+      }
+      window.__ag_chat_i18n_obs_target = null;
+      return;
+    }
+    const root = document.querySelector('[data-testid="conversation-view"]')
+      || document.querySelector('[data-testid="autoscroll-viewport"]');
+    if (!root) return;
+    if (window.__ag_chat_i18n_observer && window.__ag_chat_i18n_obs_target === root) return;
+    if (window.__ag_chat_i18n_observer) {
+      try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
+      window.__ag_chat_i18n_observer = null;
+    }
+
+    const dirtySet = new Set();
+    let scheduled = false;
+    const flushDirty = () => {
+      scheduled = false;
+      if (!isChineseModeActive() || document.hidden || !root.isConnected) {
+        dirtySet.clear();
+        return;
+      }
+      if (dirtySet.size === 0) return;
+      if (dirtySet.size > 120) {
+        dirtySet.clear();
+        translateChatChromeNode(root);
+        return;
+      }
+      const list = Array.from(dirtySet);
+      dirtySet.clear();
+      const setRef = new Set(list);
+      for (let i = 0; i < list.length; i++) {
+        const el = list[i];
+        if (!el || !el.isConnected || el.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
+        let hasAnc = false;
+        for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
+          if (setRef.has(p)) {
+            hasAnc = true;
+            break;
+          }
+        }
+        if (!hasAnc) translateChatChromeNode(el);
+      }
+    };
+    const scheduleFlush = () => {
+      if (scheduled || dirtySet.size === 0) return;
+      scheduled = true;
+      if (typeof queueMicrotask === "function") queueMicrotask(flushDirty);
+      else Promise.resolve().then(flushDirty);
+    };
+
+    const obs = new MutationObserver((mutations) => {
+      if (!isChineseModeActive() || document.hidden) return;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.type === "characterData") {
+          const tn = m.target;
+          const val = tn?.nodeValue || "";
+          if (!val || val.length > 160 || !/[a-zA-Z]/.test(val)) continue;
+          const parent = tn.parentElement;
+          if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
+          const scope = parent.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], button, [role="button"]') || parent;
+          dirtySet.add(scope);
+        } else if (m.type === "childList" && m.addedNodes && m.addedNodes.length > 0) {
+          const t = m.target;
+          if (t instanceof Element && t.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
+          for (let j = 0; j < m.addedNodes.length; j++) {
+            const node = m.addedNodes[j];
+            if (node.nodeType === 1) {
+              if (!node.closest?.(CHAT_I18N_EXCLUDE_SEL)) dirtySet.add(node);
+            } else if (node.nodeType === 3) {
+              const val = node.nodeValue || "";
+              if (!val || val.length > 160 || !/[a-zA-Z]/.test(val)) continue;
+              const parent = node.parentElement;
+              if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
+              const scope = parent.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], button, [role="button"]') || parent;
+              dirtySet.add(scope);
+            }
+          }
+        }
+      }
+      if (dirtySet.size > 0) scheduleFlush();
+    });
+
+    obs.observe(root, { childList: true, subtree: true, characterData: true });
+    window.__ag_chat_i18n_observer = obs;
+    window.__ag_chat_i18n_obs_target = root;
+    translateChatChromeNode(root);
+  }
+
   function triggerChatRouteTransition() {
-    if (!isChatDecoratorNeeded() || document.hidden) return;
+    if (document.hidden) return;
+    if (isChineseModeActive()) {
+      ensureChatLiveI18nObserver();
+      requestAnimationFrame(() => ensureChatLiveI18nObserver());
+      setTimeout(() => ensureChatLiveI18nObserver(), 140);
+    }
+    if (!isChatDecoratorNeeded()) return;
     window.__ag_chat_switch_at = Date.now();
     if (Array.isArray(window.__ag_chat_switch_timers)) {
       for (const tid of window.__ag_chat_switch_timers) clearTimeout(tid);
@@ -4177,7 +4530,7 @@ try {
   }
 
   function ensureChatRouteHooks() {
-    if (!isChatDecoratorNeeded() || !document.body) return;
+    if ((!isChatDecoratorNeeded() && !isChineseModeActive()) || !document.body) return;
     window.__ag_chat_route_change_fn = triggerChatRouteTransition;
     if (!window.__ag_chat_route_hooks_v1) {
       window.__ag_chat_route_hooks_v1 = true;
@@ -4213,7 +4566,7 @@ try {
       try { document.removeEventListener("click", window.__ag_chat_sidebar_click_fn, true); } catch {}
     }
     const onSidebarClick = (e) => {
-      if (!isChatDecoratorNeeded() || document.hidden) return;
+      if ((!isChatDecoratorNeeded() && !isChineseModeActive()) || document.hidden) return;
       const target = e.target;
       if (target && target.closest?.('aside a, aside button, aside [role="button"], aside [data-nb-sb-role]')) {
         window.__ag_chat_route_change_fn?.();
@@ -5155,6 +5508,7 @@ try {
     ensureComposerResponsiveObserver();
     ensureSidebarObserver();
     ensureChatStreamObserver();
+    ensureChatLiveI18nObserver();
     ensureChatRouteHooks();
     if (!document.querySelector("[data-mention-menu]")) {
       const now = Date.now();
@@ -5187,6 +5541,7 @@ try {
   decorateHostPopoversAndI18n();
   ensureSidebarObserver();
   ensureChatStreamObserver();
+  ensureChatLiveI18nObserver();
   ensureChatRouteHooks();
   initFxPowerGovernor();
 

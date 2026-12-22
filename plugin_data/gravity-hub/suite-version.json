@@ -1,14 +1,24 @@
 {
-  "version": "2.2.33",
-  "publishedAt": "2026-12-22T16:15:00+08:00",
+  "version": "2.2.34",
+  "publishedAt": "2026-12-22T17:26:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "优化 14 寸窄屏仪表盘布局（<= 640px）：多账号卡片解除右侧固定 148px 操作列挤压改为纵向分层，额度胶囊改用 10px 圆角与结构化周/5h 分段防止折行鼓包，策略栏字段与双规则成组绑定并隐藏多余竖线",
-    "根治左侧项目栏快速滚动上下割裂与渲染卡顿：彻底移除基于视口坐标的条目与图标跳过判断，改用 compareDocumentPosition 文档序全量一次装饰，消除上灰下蓝与中英混杂割裂",
-    "左侧栏引入微任务零回流增量装饰器（decorateSidebarIncremental）与滚动期过渡冻结（data-nb-sb-scrolling + contain: layout style），显著降低虚拟滚动与快速滚轮时的主线程回流与重绘开销"
+    "作业实时状态栏与复合耗时全量汉化：支持将 Preparing tool calls (3) 2m 30s、Running/Executing tool calls、Calling tools、Planning、Generating response 等进行中状态及 Worked for / Thought for 复合耗时统一译为中文（如「正在准备工具调用 (3) 2分30秒」「已工作 2分30秒」「已思考 <1秒」）",
+    "新增对话流轻量实时汉化观察器（ensureChatLiveI18nObserver），安全原地更新单节点与 React 拆分多文本节点，每秒计时跳动零闪屏、关闭对话流特效开关时依然生效，且严格排除 .prose / .markdown / 代码块 / 用户消息与遥测舱",
+    "补齐设置页两处未汉化词条：左侧分组（PREFERENCES / AGENT / SYSTEM）、快捷键导航与搜索框（Keyboard Shortcuts / Search shortcuts...），以及内置浏览器「浏览数据（Browsing data / Manage / 清除说明与 Cookie 管理弹窗）」全套中文译文"
   ],
   "releases": [
+    {
+      "version": "2.2.34",
+      "publishedAt": "2026-12-22T17:26:00+08:00",
+      "title": "作业实时状态与复合耗时全量汉化，补齐设置页未汉化词条",
+      "highlights": [
+        "作业实时状态栏与复合耗时全量汉化：支持将 Preparing tool calls (3) 2m 30s、Running/Executing tool calls、Calling tools、Planning、Generating response 等进行中状态及 Worked for / Thought for 复合耗时统一译为中文（如「正在准备工具调用 (3) 2分30秒」「已工作 2分30秒」「已思考 <1秒」）",
+        "新增对话流轻量实时汉化观察器（ensureChatLiveI18nObserver），安全原地更新单节点与 React 拆分多文本节点，每秒计时跳动零闪屏、关闭对话流特效开关时依然生效，且严格排除 .prose / .markdown / 代码块 / 用户消息与遥测舱",
+        "补齐设置页两处未汉化词条：左侧分组（PREFERENCES / AGENT / SYSTEM）、快捷键导航与搜索框（Keyboard Shortcuts / Search shortcuts...），以及内置浏览器「浏览数据（Browsing data / Manage / 清除说明与 Cookie 管理弹窗）」全套中文译文"
+      ]
+    },
     {
       "version": "2.2.33",
       "publishedAt": "2026-12-22T16:15:00+08:00",

@@ -3088,5 +3088,258 @@ test("14-inch narrow dashboard layout and zero-reflow seamless left-sidebar scro
   assert.ok(cCss.includes('[data-nb-sidebar="1"][data-nb-sb-scrolling="1"]'), "custom.css must freeze transitions during fast sidebar scroll");
 });
 
+test("Live working status, compound durations, and settings page i18n rules work across main.mjs, i18n.override.json, and custom.js", () => {
+  // 1. main.mjs Se.patterns 与 Se.translations 验证
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
+  const idxPatEnd = mainSrc.indexOf("],", idxPat);
+  assert.ok(idxPat > 0 && idxPatEnd > idxPat, "main.mjs zh-CN patterns bounds must be valid");
+  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
+  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
+  const patterns = new Function(`return ${rawArrLiteral}`)();
+  const applyPattern = (input) => {
+    const trimmed = input.trim();
+    for (const p of patterns) {
+      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
+    }
+    return input;
+  };
+
+  assert.equal(applyPattern("Preparing tool calls (3)"), "正在准备工具调用 (3)");
+  assert.equal(applyPattern("Preparing tool call (1)"), "正在准备工具调用 (1)");
+  assert.equal(applyPattern("Preparing tool calls"), "正在准备工具调用");
+  assert.equal(applyPattern("Preparing tool calls (3) 2m 30s"), "正在准备工具调用 (3) 2分30秒");
+  assert.equal(applyPattern("Running tool calls (2)"), "正在执行工具调用 (2)");
+  assert.equal(applyPattern("Calling tools (4)"), "正在调用工具 (4)");
+  assert.equal(applyPattern("Worked for 2m 30s"), "已工作 2分30秒");
+  assert.equal(applyPattern("Worked for 45s"), "已工作 45秒");
+  assert.equal(applyPattern("Worked for <1s"), "已工作 <1秒");
+  assert.equal(applyPattern("Worked for 1h 5m 10s"), "已工作 1小时5分10秒");
+  assert.equal(applyPattern("Thought for 1m 12s"), "已思考 1分12秒");
+  assert.equal(applyPattern("Thought for 8s"), "已思考 8秒");
+  assert.equal(applyPattern("500ms"), "500ms");
+  assert.equal(applyPattern("Worked for my team"), "Worked for my team");
+  assert.equal(applyPattern("Review the README before editing"), "Review the README before editing");
+
+  for (const keyToken of [
+    'Preferences:"偏好设置"',
+    'PREFERENCES:"偏好设置"',
+    'Agent:"智能体"',
+    'AGENT:"智能体"',
+    'System:"系统"',
+    'SYSTEM:"系统"',
+    '"Keyboard Shortcuts":"快捷键"',
+    '"Search shortcuts...":"搜索快捷键..."',
+    '"Browsing data":"浏览数据"',
+    '"Clear history, cookies and site data from the built-in browser, or manage cookies for each site.":"清除内置浏览器中的历史记录、Cookie 和网站数据，或按站点管理 Cookie。"',
+    'Manage:"管理"'
+  ]) {
+    assert.ok(mainSrc.includes(keyToken), `main.mjs missing Se.translations entry: ${keyToken}`);
+  }
+
+  // 2. i18n.override.json 与双端镜像校验
+  const i18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
+  const i18nMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
+  assert.equal(Buffer.compare(i18nBuf, i18nMirrorBuf), 0, "i18n.override.json mirror must stay byte-identical");
+  const dict = JSON.parse(i18nBuf.toString("utf8"));
+  assert.equal(dict["Preparing tool calls"], "正在准备工具调用");
+  assert.equal(dict["Keyboard Shortcuts"], "快捷键");
+  assert.equal(dict["Search shortcuts..."], "搜索快捷键...");
+  assert.equal(dict["PREFERENCES"], "偏好设置");
+  assert.equal(dict["AGENT"], "智能体");
+  assert.equal(dict["SYSTEM"], "系统");
+  assert.equal(dict["Browsing data"], "浏览数据");
+  assert.equal(
+    dict["Clear history, cookies and site data from the built-in browser, or manage cookies for each site."],
+    "清除内置浏览器中的历史记录、Cookie 和网站数据，或按站点管理 Cookie。"
+  );
+  assert.equal(dict["Manage"], "管理");
+
+  // 3. custom.js 结构断言与轻量 DOM mock 实测
+  const cJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const cJsMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(cJsBuf, cJsMirrorBuf), 0, "custom.js mirror must stay byte-identical");
+  const cJs = cJsBuf.toString("utf8");
+  assert.ok(cJs.includes("function ensureChatLiveI18nObserver()"), "custom.js must define ensureChatLiveI18nObserver");
+  assert.ok(cJs.includes("CHAT_I18N_EXCLUDE_SEL"), "custom.js must define CHAT_I18N_EXCLUDE_SEL");
+  assert.ok(cJs.includes("characterData: true"), "ensureChatLiveI18nObserver must observe characterData: true");
+
+  const startTok = "  function translateRelativeAgoUnit(";
+  const endTok = "  function decorateChatStreamDom()";
+  const fnStart = cJs.indexOf(startTok);
+  const fnEnd = cJs.indexOf(endTok);
+  assert.ok(fnStart > 0 && fnEnd > fnStart, "translateChatChromeNode slice bounds must be valid");
+  const fnSlice = cJs.slice(fnStart, fnEnd);
+
+  const matchSelector = (el, sel) => {
+    if (!el || el.nodeType !== 1) return false;
+    const parts = sel.split(",").map((s) => s.trim()).filter(Boolean);
+    for (const part of parts) {
+      if (part === el.tagName.toLowerCase()) return true;
+      if (part.startsWith(".") && el.classes.includes(part.slice(1))) return true;
+      if (part.startsWith("#")) {
+        const idTarget = part.slice(1).replace(/\\\./g, ".");
+        if (el.id === idTarget) return true;
+      }
+      const attrMatch = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+      if (attrMatch) {
+        const val = el.attrs[attrMatch[1]];
+        if (attrMatch[2] === undefined ? val !== undefined : val === attrMatch[2]) return true;
+      }
+    }
+    return false;
+  };
+  const mkEl = (tag, opts = {}, children = []) => {
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      id: opts.id || "",
+      classes: opts.classes || [],
+      attrs: Object.assign({}, opts.attrs || {}),
+      parentElement: null,
+      childNodes: [],
+      get children() { return this.childNodes.filter((n) => n.nodeType === 1); },
+      get textContent() { return this.childNodes.map((n) => n.nodeType === 3 ? n.nodeValue : n.textContent).join(""); },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      getAttribute(k) { return this.hasAttribute(k) ? this.attrs[k] : null; },
+      matches(sel) { return matchSelector(this, sel); },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (matchSelector(cur, sel)) return cur;
+          cur = cur.parentElement;
+        }
+        return null;
+      },
+      querySelector(sel) {
+        for (const ch of this.children) {
+          if (matchSelector(ch, sel)) return ch;
+          const nested = ch.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (matchSelector(ch, sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      }
+    };
+    for (const c of children) {
+      if (typeof c === "string") {
+        el.childNodes.push({ nodeType: 3, nodeValue: c, parentElement: el });
+      } else {
+        c.parentElement = el;
+        el.childNodes.push(c);
+      }
+    }
+    return el;
+  };
+
+  const mockDoc = {
+    createTreeWalker(root) {
+      const nodes = [];
+      const walk = (n) => {
+        for (const ch of n.childNodes || []) {
+          if (ch.nodeType === 3) nodes.push(ch);
+          else walk(ch);
+        }
+      };
+      walk(root);
+      let idx = -1;
+      return {
+        currentNode: null,
+        nextNode() {
+          idx++;
+          if (idx >= nodes.length) return null;
+          this.currentNode = nodes[idx];
+          return this.currentNode;
+        }
+      };
+    }
+  };
+  const helperApi = new Function(
+    "document",
+    "window",
+    "NodeFilter",
+    "isChineseModeActive",
+    `${fnSlice}\nreturn { translateChatChromeNode, translateLiveActivityStatus, formatCompactDurationZh, isDurationStatusContext };`
+  )(mockDoc, {}, { SHOW_TEXT: 4 }, () => true);
+
+  // 3a. 单节点 Preparing tool calls (3) + 兄弟 2m 30s span
+  const liveBtn = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
+    mkEl("span", {}, ["Preparing tool calls (3)"]),
+    mkEl("span", {}, ["2m 30s"])
+  ]);
+  helperApi.translateChatChromeNode(liveBtn);
+  assert.equal(liveBtn.children[0].textContent, "正在准备工具调用 (3)");
+  assert.equal(liveBtn.children[1].textContent, "2分30秒");
+
+  // 3b. React 拆分 TextNode: ["Preparing tool calls (", "3", ")"] 保持 TextNode 数量与引用不变
+  const splitSpan1 = mkEl("span", {}, ["Preparing tool calls (", "3", ")"]);
+  const n0 = splitSpan1.childNodes[0];
+  const n1 = splitSpan1.childNodes[1];
+  const n2 = splitSpan1.childNodes[2];
+  const splitBtn1 = mkEl("button", { attrs: { "aria-expanded": "true" } }, [splitSpan1]);
+  helperApi.translateChatChromeNode(splitBtn1);
+  assert.equal(splitSpan1.childNodes.length, 3);
+  assert.strictEqual(splitSpan1.childNodes[0], n0);
+  assert.strictEqual(splitSpan1.childNodes[1], n1);
+  assert.strictEqual(splitSpan1.childNodes[2], n2);
+  assert.equal(splitSpan1.textContent, "正在准备工具调用 (3)");
+
+  // 3c. React 拆分复数 s 与计时: ["Preparing tool call", "s", " (", "3", ")"], ["Worked for ", "2m 30s"], ["Thought for ", "12", "s"]
+  const splitPlural = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
+    "Preparing tool call", "s", " (", "3", ")"
+  ]);
+  helperApi.translateChatChromeNode(splitPlural);
+  assert.equal(splitPlural.childNodes.length, 5);
+  assert.equal(splitPlural.textContent, "正在准备工具调用 (3)");
+
+  const splitWorked = mkEl("button", { attrs: { "data-testid": "worked-for-collapsible" } }, [
+    "Worked for ", "2m 30s"
+  ]);
+  helperApi.translateChatChromeNode(splitWorked);
+  assert.equal(splitWorked.textContent, "已工作 2分30秒");
+
+  const splitThought = mkEl("button", { attrs: { "data-testid": "thinking-collapsible-trigger" } }, [
+    "Thought for ", "12", "s"
+  ]);
+  helperApi.translateChatChromeNode(splitThought);
+  assert.equal(splitThought.textContent, "已思考 12秒");
+
+  // 3d. 中文 update_focus 标题 + 独立计时 2m 30s
+  const zhFocusBtn = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
+    mkEl("span", {}, ["排查作业状态栏"]),
+    mkEl("span", {}, ["2m 30s"])
+  ]);
+  helperApi.translateChatChromeNode(zhFocusBtn);
+  assert.equal(zhFocusBtn.children[0].textContent, "排查作业状态栏");
+  assert.equal(zhFocusBtn.children[1].textContent, "2分30秒");
+
+  // 3e. 排除区域与非状态上下文绝对不误译
+  const safeProse = mkEl("div", { classes: ["prose"] }, [
+    mkEl("button", { attrs: { "aria-expanded": "false" } }, ["Preparing tool calls (3)", "2m 30s"])
+  ]);
+  const safeCode = mkEl("pre", {}, [mkEl("code", {}, ["Worked for 2m 30s"])]);
+  const safeUser = mkEl("div", { attrs: { "data-testid": "user-message-content" } }, ["Preparing tool calls (3)"]);
+  const safePill = mkEl("div", { id: "ag-live-metrics-pill" }, ["2m 30s"]);
+  const safeNonStatus = mkEl("div", {}, [mkEl("button", {}, ["5h"])]);
+  const safeRoot = mkEl("div", {}, [safeProse, safeCode, safeUser, safePill, safeNonStatus]);
+  helperApi.translateChatChromeNode(safeRoot);
+  assert.equal(safeProse.textContent, "Preparing tool calls (3)2m 30s");
+  assert.equal(safeCode.textContent, "Worked for 2m 30s");
+  assert.equal(safeUser.textContent, "Preparing tool calls (3)");
+  assert.equal(safePill.textContent, "2m 30s");
+  assert.equal(safeNonStatus.textContent, "5h");
+});
+
+
 
 
