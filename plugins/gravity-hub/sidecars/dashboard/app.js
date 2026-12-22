@@ -749,15 +749,18 @@
                       const wResetHtml = resetText
                         ? `<span class="nb-pool-reset">(${esc(resetText)})</span>`
                         : "";
-                      const wHtml = p.resetRecovered
+                      const wText = p.resetRecovered
                         ? `周 已重置≈100%`
                         : `周 ${typeof wPct === "number" ? `${wPct}%` : "--"}${wResetHtml}`;
-                      const hHtml =
+                      const hInner =
                         hPct !== null && typeof hPct === "number"
-                          ? ` · ${p.fiveHourResetRecovered ? "5h 已重置≈100%" : `5h ${hPct}%`}`
+                          ? (p.fiveHourResetRecovered ? "5h 已重置≈100%" : `5h ${hPct}%`)
                           : "";
+                      const hHtml = hInner
+                        ? `<span class="nb-pool-sep" aria-hidden="true">·</span><span class="nb-pool-5h">${hInner}</span>`
+                        : "";
                       const poolName = shortPoolName(p.label, p.key);
-                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val">${wHtml}${hHtml}</span></span>`;
+                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val"><span class="nb-pool-weekly">${wText}</span>${hHtml}</span></span>`;
                     })
                     .join("")}</div>`
                 : (!a.isCurrent

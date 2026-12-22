@@ -1,14 +1,24 @@
 {
-  "version": "2.2.32",
-  "publishedAt": "2026-12-18T09:06:00+08:00",
+  "version": "2.2.33",
+  "publishedAt": "2026-12-22T16:15:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复 Windows / macOS 白天模式下底部工具栏中间「遥测流光舱（`#ag-live-metrics-pill .nb-cockpit-bar`）」背景漏黑问题：为浅色常态与浅色 `:hover` 补齐双 ID 选择器（`#antigravity\\.agentSidePanelInputBox #ag-live-metrics-pill`），确保浅色底色与悬浮流光稳定压过基础暗色规则",
-    "同步修复暗色模式下遥测流光舱 `:hover` 悬停背景、流光旋转与阴影被基础双 ID 规则压制失效的问题",
-    "为浅色模式下的上下文迷你进度条轨道（`.nb-cp-mini-track`）补充浅灰底色（`rgba(15, 23, 42, 0.12)`），消除白底不可见问题，并补充双端 `custom.css` 镜像与规则回归测试"
+    "优化 14 寸窄屏仪表盘布局（<= 640px）：多账号卡片解除右侧固定 148px 操作列挤压改为纵向分层，额度胶囊改用 10px 圆角与结构化周/5h 分段防止折行鼓包，策略栏字段与双规则成组绑定并隐藏多余竖线",
+    "根治左侧项目栏快速滚动上下割裂与渲染卡顿：彻底移除基于视口坐标的条目与图标跳过判断，改用 compareDocumentPosition 文档序全量一次装饰，消除上灰下蓝与中英混杂割裂",
+    "左侧栏引入微任务零回流增量装饰器（decorateSidebarIncremental）与滚动期过渡冻结（data-nb-sb-scrolling + contain: layout style），显著降低虚拟滚动与快速滚轮时的主线程回流与重绘开销"
   ],
   "releases": [
+    {
+      "version": "2.2.33",
+      "publishedAt": "2026-12-22T16:15:00+08:00",
+      "title": "优化 14 寸窄屏仪表盘账号卡片排版，根治左侧栏快速滚动卡顿与上下割裂",
+      "highlights": [
+        "优化 14 寸窄屏仪表盘布局（<= 640px）：多账号卡片解除右侧固定 148px 操作列挤压改为纵向分层，额度胶囊改用 10px 圆角与结构化周/5h 分段防止折行鼓包，策略栏字段与双规则成组绑定并隐藏多余竖线",
+        "根治左侧项目栏快速滚动上下割裂与渲染卡顿：彻底移除基于视口坐标的条目与图标跳过判断，改用 compareDocumentPosition 文档序全量一次装饰，消除上灰下蓝与中英混杂割裂",
+        "左侧栏引入微任务零回流增量装饰器（decorateSidebarIncremental）与滚动期过渡冻结（data-nb-sb-scrolling + contain: layout style），显著降低虚拟滚动与快速滚轮时的主线程回流与重绘开销"
+      ]
+    },
     {
       "version": "2.2.32",
       "publishedAt": "2026-12-18T09:06:00+08:00",

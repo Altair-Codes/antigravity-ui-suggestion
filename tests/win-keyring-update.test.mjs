@@ -3058,5 +3058,35 @@ test("Native Antigravity 2.40.0 unified OAuth tokens delegate refresh to host LS
   assert.ok(mainSrc.includes('d.authError==="unauthorized_client"'), "listAccounts must auto-heal stale unauthorized_client authError entries");
 });
 
+test("14-inch narrow dashboard layout and zero-reflow seamless left-sidebar scrolling stay intact", () => {
+  const stylesCss = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  const idxHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+
+  assert.ok(idxHtml.includes("nb-as-field") && idxHtml.includes("nb-as-rule-group") && idxHtml.includes("nb-as-rule-hint"), "index.html must group narrow-screen rules & fields");
+  assert.ok(appJs.includes("nb-pool-weekly") && appJs.includes("nb-pool-5h"), "app.js must render structured weekly/5h pool spans");
+  assert.ok(stylesCss.includes("@media (max-width: 640px)"), "styles.css must include 14-inch narrow breakpoint");
+  assert.ok(stylesCss.includes(".nb-as-field") && stylesCss.includes(".nb-as-rule-group"), "styles.css must style nb-as-field & nb-as-rule-group");
+  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*\.nb-order-item\s*\{[^}]*flex-direction:\s*column;/);
+  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*\.nb-order-actions\s*\{[^}]*min-width:\s*0;/);
+  assert.match(stylesCss, /@media\s*\(max-width:\s*640px\)\s*\{[\s\S]*\.nb-pool-chip\s*\{[^}]*border-radius:\s*10px;/);
+
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const cJsUser = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8");
+  const cCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const cCssUser = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8");
+  assert.equal(cJs, cJsUser, "plugin_data/gravity-hub/custom.js must remain byte-identical to user/custom.js");
+  assert.equal(cCss, cCssUser, "plugin_data/gravity-hub/custom.css must remain byte-identical to user/custom.css");
+
+  assert.ok(!cJs.includes("rr.top < sectionTop"), "custom.js must not skip offscreen sidebar rows by viewport top");
+  assert.ok(!cJs.includes("sr.bottom > footerTop"), "custom.js must not skip offscreen folder SVGs by viewport bottom");
+  assert.ok(cJs.includes("compareDocumentPosition"), "custom.js must order sidebar sections via compareDocumentPosition");
+  assert.ok(cJs.includes("function decorateSidebarIncremental("), "custom.js must expose O(k) incremental sidebar decorator");
+  assert.ok(cJs.includes('"data-nb-sb-scrolling"') && cJs.includes("data-nb-sb-scrolling"), "custom.js must toggle and strip data-nb-sb-scrolling");
+  assert.ok(cJs.includes("characterData: isIsolatedSidebar"), "custom.js must watch characterData only on isolated sidebar aside");
+  assert.ok(cCss.includes("contain: layout style;"), "custom.css must isolate sidebar row layout & style");
+  assert.ok(cCss.includes('[data-nb-sidebar="1"][data-nb-sb-scrolling="1"]'), "custom.css must freeze transitions during fast sidebar scroll");
+});
+
 
 

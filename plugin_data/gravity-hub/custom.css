@@ -3108,6 +3108,7 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
   border: 1px solid transparent !important;
   color: var(--nb-sb-fg-primary) !important;
   font-weight: 550 !important;
+  contain: layout style;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease !important;
 }
 [data-nb-sidebar="1"] [data-nb-sb-role="project-row"]:hover {
@@ -3124,14 +3125,17 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
 }
 
 /* 会话行：12px 圆角 + 随预设联动的柔和选中态 + 悬停操作条无缝融色（覆盖 Tailwind v4 token 与渐变遮罩） */
-[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"] {
+[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"],
+[data-nb-sidebar="1"] [data-testid="conversation-row-sidebar"] {
   border-radius: var(--nb-sb-radius-item) !important;
   border: 1px solid transparent !important;
   color: var(--nb-sb-fg-secondary) !important;
   box-shadow: none !important;
+  contain: layout style;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease !important;
 }
-[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"]:hover {
+[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"]:hover,
+[data-nb-sidebar="1"] [data-testid="conversation-row-sidebar"]:hover {
   --sidebar: var(--nb-sb-hover-solid);
   --sidebar-secondary: var(--nb-sb-hover-solid);
   --sidebar-accent: var(--nb-sb-hover-solid);
@@ -3159,7 +3163,9 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
   color: var(--nb-sb-fg-primary) !important;
 }
 [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"],
-[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"]:hover {
+[data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"]:hover,
+[data-nb-sidebar="1"] [data-testid="conversation-row-sidebar"][data-selected="true"],
+[data-nb-sidebar="1"] [data-testid="conversation-row-sidebar"][data-selected="true"]:hover {
   --sidebar: var(--nb-sb-selected-solid);
   --sidebar-secondary: var(--nb-sb-selected-solid);
   --sidebar-accent: var(--nb-sb-selected-solid);
@@ -3241,6 +3247,13 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
 [data-nb-sidebar="1"] [data-nb-sb-role="conv-row"][data-nb-sb-active="1"] [data-nb-sb-role="conv-time"] {
   color: var(--nb-sb-icon-active) !important;
   opacity: 0.92 !important;
+}
+[data-nb-sidebar="1"][data-nb-sb-scrolling="1"] [data-nb-sb-role="project-row"],
+[data-nb-sidebar="1"][data-nb-sb-scrolling="1"] [data-nb-sb-role="conv-row"],
+[data-nb-sidebar="1"][data-nb-sb-scrolling="1"] [data-testid="conversation-row-sidebar"],
+[data-nb-sidebar="1"][data-nb-sb-scrolling="1"] [data-nb-sb-role="conv-row"] button,
+[data-nb-sidebar="1"][data-nb-sb-scrolling="1"] svg[data-nb-sb-ico] {
+  transition: none !important;
 }
 
 /* 13.5 宿主提示气泡 & 悬停详情卡片统一跟随 22 套模式预设配色（覆盖侧栏悬停卡与对话时间轴悬停卡） */

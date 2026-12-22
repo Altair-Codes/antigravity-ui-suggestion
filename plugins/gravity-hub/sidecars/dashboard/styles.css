@@ -629,6 +629,26 @@ html[data-theme="light"] .nb-ver-dot {
   border: 1px dashed var(--nb-border);
 }
 
+.nb-as-field,
+.nb-as-rule-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nb-as-bar .nb-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.nb-as-rule-hint {
+  flex: 1 0 100%;
+  line-height: 1.45;
+}
+
 .nb-as-rule-sep {
   width: 1px;
   height: 16px;
@@ -922,7 +942,7 @@ html[data-theme="light"] .nb-ver-dot {
 }
 
 .nb-hero-val {
-  font-size: 28px;
+  font-size: clamp(22px, 5vw, 28px);
   font-weight: 700;
   font-family: var(--nb-font-mono);
   color: #ffffff;
@@ -956,6 +976,17 @@ html[data-theme="light"] .nb-ver-dot {
   align-items: center;
   gap: 8px;
   font-size: 12px;
+}
+
+@media (max-width: 520px) {
+  .nb-hero-top {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .nb-hero-breakdown {
+    min-width: 0;
+    width: 100%;
+  }
 }
 
 @media (max-width: 480px) {
@@ -2245,6 +2276,8 @@ html[data-theme="light"] .nb-toast {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid rgba(138, 180, 248, 0.26);
@@ -2259,6 +2292,7 @@ html[data-theme="light"] .nb-toast {
 
 .nb-pool-name {
   min-width: 66px;
+  flex-shrink: 0;
   font-weight: 700;
 }
 
@@ -2266,7 +2300,18 @@ html[data-theme="light"] .nb-toast {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
+  min-width: 0;
+  row-gap: 2px;
+  column-gap: 5px;
+}
+
+.nb-pool-weekly,
+.nb-pool-5h {
+  white-space: nowrap;
+}
+
+.nb-pool-sep {
+  opacity: 0.55;
 }
 
 .nb-pool-reset {
@@ -2283,6 +2328,61 @@ html[data-theme="light"] .nb-model-cost {
 
 html[data-theme="light"] .nb-pool-chip {
   background: rgba(0, 0, 0, 0.03);
+}
+
+/* 14 寸窄侧栏响应式布局（<= 640px 解除右侧固定操作列挤压与胶囊折行鼓包） */
+@media (max-width: 640px) {
+  .nb-shell {
+    padding: 12px 12px 28px;
+  }
+  .nb-card {
+    padding: 12px 13px;
+  }
+  .nb-as-rule-sep {
+    display: none;
+  }
+  .nb-as-rules-row {
+    gap: 6px 10px;
+  }
+  .nb-as-rule-group {
+    flex-wrap: wrap;
+  }
+  .nb-order-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .nb-order-actions {
+    width: 100%;
+    min-width: 0;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  html[data-theme="light"] .nb-order-actions {
+    border-top-color: rgba(31, 35, 40, 0.08);
+  }
+  .nb-acct-pool-tags {
+    width: 100%;
+  }
+  .nb-pool-chip {
+    max-width: 100%;
+    border-radius: 10px;
+    white-space: normal;
+    padding: 3px 8px;
+  }
+  .nb-pool-name {
+    min-width: 60px;
+  }
+  .nb-range-seg {
+    width: 100%;
+  }
+  .nb-range-seg button {
+    flex: 1 1 auto;
+    padding: 4px 7px;
+    white-space: nowrap;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

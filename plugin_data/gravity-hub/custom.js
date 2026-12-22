@@ -69,6 +69,15 @@ try {
         try { window.__nb_appearance_observer.disconnect(); } catch {}
         window.__nb_appearance_observer = null;
       }
+      if (window.__ag_sidebar_scroll_timer) {
+        clearTimeout(window.__ag_sidebar_scroll_timer);
+        window.__ag_sidebar_scroll_timer = null;
+      }
+      if (window.__ag_sidebar_scroll_fn && window.__ag_sidebar_scroll_target) {
+        try { window.__ag_sidebar_scroll_target.removeEventListener("scroll", window.__ag_sidebar_scroll_fn, true); } catch {}
+      }
+      window.__ag_sidebar_scroll_fn = null;
+      window.__ag_sidebar_scroll_target = null;
       if (window.__nb_model_menu_obs_v2) {
         try { window.__nb_model_menu_obs_v2.disconnect(); } catch {}
         window.__nb_model_menu_obs_v2 = null;
@@ -158,6 +167,7 @@ try {
         "data-nb-sb-has-active",
         "data-nb-sb-current-project",
         "data-nb-sb-ico",
+        "data-nb-sb-scrolling",
         "data-nb-chat-role",
         "data-nb-reply-segmented",
         "data-nb-reply-seg",
@@ -2913,314 +2923,482 @@ try {
     } catch {}
   }
 
+  const SB_NON_FOLDER_ICO_RE = /\b(chevron|caret|ellipsis|more|plus|trash|pin|archive|spinner|loader)\b/i;
+
+  const isAfterNode = (ref, node) =>
+    Boolean(ref && node && ref !== node && !ref.contains(node) && (ref.compareDocumentPosition(node) & 4));
+  const isBeforeNode = (ref, node) =>
+    Boolean(ref && node && ref !== node && !ref.contains(node) && (ref.compareDocumentPosition(node) & 2));
+
+  function setSbRoleAttr(node, role, kind = "") {
+    if (!node) return;
+    if (node.getAttribute("data-nb-sb-role") !== role) node.setAttribute("data-nb-sb-role", role);
+    if (kind) {
+      if (node.getAttribute("data-nb-sb-kind") !== kind) node.setAttribute("data-nb-sb-kind", kind);
+    } else if (node.hasAttribute("data-nb-sb-kind")) {
+      node.removeAttribute("data-nb-sb-kind");
+    }
+  }
+
+  function setSbActiveFlag(node) {
+    if (!node) return false;
+    const active =
+      node.getAttribute("aria-current") === "page" ||
+      node.getAttribute("data-active") === "true" ||
+      node.getAttribute("data-selected") === "true" ||
+      node.getAttribute("aria-selected") === "true" ||
+      /\b(bg-secondary|bg-sidebar-accent|bg-accent)\b/.test(node.className || "") ||
+      Boolean(node.querySelector('[aria-current="page"], [data-active="true"], [data-selected="true"]')) ||
+      Boolean(node.closest('[data-active="true"], [aria-current="page"], [data-selected="true"]'));
+    if (active) {
+      if (node.getAttribute("data-nb-sb-active") !== "1") node.setAttribute("data-nb-sb-active", "1");
+    } else if (node.hasAttribute("data-nb-sb-active")) {
+      node.removeAttribute("data-nb-sb-active");
+    }
+    return active;
+  }
+
+  function localizeConvRowTimes(row) {
+    if (!row) return;
+    const leaves = row.querySelectorAll("span, div, time");
+    const zhOn = !window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN";
+    for (let k = 0; k < leaves.length; k++) {
+      const lf = leaves[k];
+      if (lf.children.length > 0) continue;
+      let lt = (lf.textContent || "").trim();
+      if (zhOn) {
+        const zhTime = lt
+          .replace(/^now$/i, "刚刚")
+          .replace(/^(\d+)\s*s$/i, "$1秒")
+          .replace(/^(\d+)\s*m$/i, "$1分")
+          .replace(/^(\d+)\s*h$/i, "$1小时")
+          .replace(/^(\d+)\s*d$/i, "$1天")
+          .replace(/^(\d+)\s*w$/i, "$1周")
+          .replace(/^(\d+)\s*mo$/i, "$1月")
+          .replace(/^(\d+)\s*y$/i, "$1年");
+        if (zhTime !== lt) {
+          lf.textContent = zhTime;
+          lt = zhTime;
+        }
+      }
+      if (/^(?:now|刚刚|\d+\s*(?:s|m|h|d|w|mo|y)|\d+\s*(?:秒|分|小时|天|周|月|年)|\d+\s*(?:秒前|分钟前|小时前|天前|周前|个月前|月前)|[^\s]{1,6}(?:分钟|小时|天前|周前|月前))$/i.test(lt)) {
+        setSbRoleAttr(lf, "conv-time");
+      }
+    }
+  }
+
+  function markConvRowActions(cr) {
+    if (!cr) return;
+    const divs = cr.querySelectorAll("div");
+    for (let d = 0; d < divs.length; d++) {
+      const dv = divs[d];
+      if (dv.querySelector('a[href^="/c/"]')) continue;
+      const btns = dv.querySelectorAll("button");
+      if (btns.length >= 2 && btns.length <= 5) {
+        setSbRoleAttr(dv, "conv-actions");
+      }
+    }
+  }
+
+  function tagFolderSvgInProjectRow(pr) {
+    if (!pr) return;
+    const svgs = pr.querySelectorAll("svg");
+    for (let s = 0; s < svgs.length; s++) {
+      const sv = svgs[s];
+      const innerBtn = sv.closest("button");
+      if (innerBtn && innerBtn !== pr) continue;
+      const cls = String(sv.getAttribute("class") || "");
+      if (SB_NON_FOLDER_ICO_RE.test(cls)) continue;
+      if (sv.getAttribute("data-nb-sb-ico") !== "folder") {
+        sv.setAttribute("data-nb-sb-ico", "folder");
+      }
+      break;
+    }
+  }
+
+  function findSidebarSectionHeader(sb) {
+    const cached = sb.querySelector('[data-nb-sb-role="section-header"]');
+    if (cached && cached.isConnected && sb.contains(cached)) return cached;
+    const textNodes = sb.querySelectorAll("div, span, p, h2, h3");
+    for (let i = 0; i < textNodes.length; i++) {
+      const tn = textNodes[i];
+      if (tn.children.length > 0) continue;
+      if (tn.closest('[data-testid="conversation-row-sidebar"], [data-nb-sb-role="conv-row"], [data-nb-sb-role="project-row"]')) continue;
+      const t = (tn.textContent || "").replace(/\s+/g, " ").trim();
+      if (/^(项目管理|工作区|Workspaces|Projects)$/i.test(t)) {
+        let hdr = tn.parentElement;
+        let matched = null;
+        for (let step = 0; step < 3 && hdr && hdr !== sb; step++) {
+          if (
+            hdr.querySelector('a[href^="/c/"], [data-testid="conversation-row-sidebar"], [data-nb-sb-role="project-row"], [data-nb-sb-role="conv-row"]') ||
+            hdr.querySelectorAll("button").length > 3 ||
+            hdr.children.length > 4
+          ) {
+            break;
+          }
+          if (hdr.querySelector("button")) {
+            matched = hdr;
+            break;
+          }
+          hdr = hdr.parentElement;
+        }
+        const finalHdr = matched || tn.parentElement;
+        if (finalHdr && finalHdr !== sb && !finalHdr.querySelector('a[href^="/c/"], [data-testid="conversation-row-sidebar"]')) {
+          return finalHdr;
+        }
+      }
+    }
+    return null;
+  }
+
+  function findSidebarAccountFooter(sb, sectionHeaderEl) {
+    const cached = sb.querySelector('[data-nb-sb-role="account-footer"]');
+    if (cached && cached.isConnected && sb.contains(cached)) return cached;
+    const anchor = sb.querySelector('[data-testid="settings-button"], #ag-sidebar-account-btn');
+    if (anchor) {
+      let cur = anchor.parentElement;
+      for (let step = 0; step < 3 && cur && cur !== sb; step++) {
+        if ((!sectionHeaderEl || !cur.contains(sectionHeaderEl)) && !cur.querySelector('[data-testid="conversation-row-sidebar"]')) {
+          const ft = cur.textContent || "";
+          if (ft.includes("@") || cur.querySelector("img")) {
+            return cur;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+    const imgs = sb.querySelectorAll("img");
+    for (let i = imgs.length - 1; i >= 0; i--) {
+      let cur = imgs[i].parentElement;
+      for (let step = 0; step < 3 && cur && cur !== sb; step++) {
+        if ((!sectionHeaderEl || !cur.contains(sectionHeaderEl)) && !cur.querySelector('[data-testid="conversation-row-sidebar"]')) {
+          const ft = cur.textContent || "";
+          if (ft.includes("@") || cur.querySelector("button")) {
+            return cur;
+          }
+        }
+        cur = cur.parentElement;
+      }
+    }
+    return null;
+  }
+
+  function tagAccountFooterControls(accountFooter) {
+    if (!accountFooter) return;
+    setSbRoleAttr(accountFooter, "account-footer");
+    accountFooter.querySelectorAll("button, a").forEach((b) => {
+      const aria = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""}`.trim();
+      const tid = (b.getAttribute("data-testid") || "").toLowerCase();
+      const bTxt = (b.textContent || "").trim();
+      const isProfile = bTxt.includes("@") || Boolean(b.querySelector("img"));
+      if (isProfile) {
+        setSbRoleAttr(b, "account-profile");
+      } else if (tid.includes("settings") || /settings|设置/i.test(aria) || (!bTxt && Boolean(b.querySelector("svg")))) {
+        setSbRoleAttr(b, "account-settings");
+      }
+    });
+  }
+
+  const setRole = setSbRoleAttr;
+
+  function decorateSidebarRowNode(row, sbCtx) {
+    if (!(row instanceof Element)) return null;
+    const { sectionHeaderEl, accountFooter } = sbCtx;
+    if (sectionHeaderEl && sectionHeaderEl.contains(row) && row !== accountFooter) return null;
+    if (accountFooter && (row === accountFooter || accountFooter.contains(row))) return null;
+    if (row.closest('[data-nb-sb-role="conv-actions"]')) return null;
+
+    const parentConv = row.closest('[data-testid="conversation-row-sidebar"], [data-nb-sb-role="conv-row"]');
+    if (parentConv && parentConv !== row) return null;
+
+    const txt = (row.textContent || "").replace(/\s+/g, " ").trim();
+    const tid = (row.getAttribute("data-testid") || "").toLowerCase();
+    const href = row.getAttribute("href") || "";
+    const isOfficialConv = tid === "conversation-row-sidebar" || (row.tagName === "A" && href.startsWith("/c/"));
+
+    if (!isOfficialConv && (!txt || /^[\u00b7\u2022\u2026\u22ef+\-×✕✓]$/.test(txt))) return null;
+
+    const inTopNavZone = sectionHeaderEl ? isBeforeNode(sectionHeaderEl, row) : !isOfficialConv;
+
+    if (/^(?:\+?\s*)?(新建对话|New conversation|New chat)$/i.test(txt) || tid.includes("new-conversation")) {
+      setSbRoleAttr(row, "new-chat");
+      setSbActiveFlag(row);
+      const ic = row.querySelector("svg");
+      if (ic && ic.getAttribute("data-nb-sb-ico") !== "new-chat") ic.setAttribute("data-nb-sb-ico", "new-chat");
+      sbCtx.newChatEl = row;
+      return "new-chat";
+    }
+    let navPluginsEl = null;
+    if (inTopNavZone && (/^(自动化任务|Automations)(?:\s+\d+)?$/i.test(txt) || tid.includes("automations"))) {
+      setRole(row, "nav-item", "automation");
+      setSbActiveFlag(row);
+      const ic = row.querySelector("svg");
+      if (ic && ic.getAttribute("data-nb-sb-ico") !== "automation") ic.setAttribute("data-nb-sb-ico", "automation");
+      sbCtx.navAutoEl = row;
+      return "nav-item";
+    }
+    if (inTopNavZone && /^(技能与自定义|Customizations|Skills)(?:\s+\d+)?$/i.test(txt)) {
+      setRole(row, "nav-item", "skills");
+      setSbActiveFlag(row);
+      const ic = row.querySelector("svg");
+      if (ic && ic.getAttribute("data-nb-sb-ico") !== "skills") ic.setAttribute("data-nb-sb-ico", "skills");
+      sbCtx.navSkillsEl = row;
+      return "nav-item";
+    }
+    if (
+      inTopNavZone &&
+      (
+        /^(扩展插件|插件|插件管理|Plugins|Extensions|Plugin\s+Manager|Marketplace)(?:\s+\d+)?$/i.test(txt) ||
+        tid.includes("plugins") ||
+        tid.includes("extensions") ||
+        /\/plugins\b/i.test(href)
+      )
+    ) {
+      navPluginsEl = row;
+      setRole(row, "nav-item", "plugins");
+      setSbActiveFlag(row);
+      const ic = row.querySelector("svg");
+      if (ic && ic.getAttribute("data-nb-sb-ico") !== "plugins") ic.setAttribute("data-nb-sb-ico", "plugins");
+      sbCtx.navPluginsEl = navPluginsEl;
+      return "nav-item";
+    }
+    if (/^(收起|展开|Show less|Show more|See all)$/i.test(txt)) {
+      setSbRoleAttr(row, "toggle-more");
+      return "toggle-more";
+    }
+    if (sectionHeaderEl && !isAfterNode(sectionHeaderEl, row)) return null;
+
+    const hasTime = /(\b\d+\s*(?:s|m|h|d|w|mo|y)|now|刚刚|分钟|小时|天前|周前|月前|\d+\s*(?:秒|分|小时|天|周|月|年))$/i.test(txt);
+    const hasExpandAttr = row.hasAttribute("aria-expanded") || row.hasAttribute("data-state");
+    const hasSvg = Boolean(row.querySelector("svg"));
+
+    if (isOfficialConv || hasTime || (!hasExpandAttr && !hasSvg)) {
+      setSbRoleAttr(row, "conv-row");
+      setSbActiveFlag(row);
+      localizeConvRowTimes(row);
+      markConvRowActions(row);
+      sbCtx.convRows.push(row);
+      return "conv-row";
+    }
+
+    setSbRoleAttr(row, "project-row");
+    if (row.getAttribute("aria-expanded") === "true" || row.getAttribute("data-state") === "open") {
+      if (row.getAttribute("data-nb-sb-open") !== "1") row.setAttribute("data-nb-sb-open", "1");
+    } else if (row.hasAttribute("data-nb-sb-open")) {
+      row.removeAttribute("data-nb-sb-open");
+    }
+    setSbActiveFlag(row);
+    tagFolderSvgInProjectRow(row);
+    return "project-row";
+  }
+
+  function decorateSidebarFolderSvgs(scopeEl, sbCtx) {
+    if (!scopeEl) return;
+    const { sectionHeaderEl, accountFooter } = sbCtx;
+    const svgs = scopeEl.tagName?.toLowerCase() === "svg"
+      ? [scopeEl]
+      : scopeEl.querySelectorAll("svg");
+    for (let s = 0; s < svgs.length; s++) {
+      const sv = svgs[s];
+      if (sv.hasAttribute("data-nb-sb-ico")) continue;
+      if (sv.closest('[data-nb-sb-role="conv-row"], [data-nb-sb-role="section-header"], [data-nb-sb-role="toggle-more"], [data-nb-sb-role="new-chat"], [data-nb-sb-role="nav-item"], [data-nb-sb-role="account-footer"]')) continue;
+      const pRow = sv.closest('[data-nb-sb-role="project-row"]');
+      if (pRow && pRow.querySelector('svg[data-nb-sb-ico="folder"]')) continue;
+      if (sectionHeaderEl && !isAfterNode(sectionHeaderEl, sv)) continue;
+      if (accountFooter && (accountFooter.contains(sv) || isAfterNode(accountFooter, sv))) continue;
+      const cls = String(sv.getAttribute("class") || "");
+      if (SB_NON_FOLDER_ICO_RE.test(cls)) continue;
+      const btnParent = sv.closest("button");
+      if (btnParent) {
+        const bTxt = (btnParent.textContent || "").trim();
+        if (!bTxt || /^[\u00b7\u2022\u2026\u22ef+\-×✕✓]$/.test(bTxt)) continue;
+      }
+      const holder = sv.parentElement?.parentElement || sv.parentElement;
+      if (!holder || !(holder.textContent || "").trim()) continue;
+      sv.setAttribute("data-nb-sb-ico", "folder");
+    }
+  }
+
+  function syncSidebarWorkspaceActiveDiff(sb, convRows, sectionHeaderEl, accountFooter) {
+    const desiredHasActive = new Set();
+    const desiredCurrentProj = new Set();
+    for (let i = 0; i < convRows.length; i++) {
+      const cr = convRows[i];
+      const isAct = cr.getAttribute("data-nb-sb-active") === "1";
+      let wr = cr.parentElement;
+      for (let step = 0; step < 4 && wr && wr !== sb; step++) {
+        if ((sectionHeaderEl && wr.contains(sectionHeaderEl)) || (accountFooter && wr.contains(accountFooter))) {
+          wr = wr.parentElement;
+          continue;
+        }
+        const projBtns = wr.querySelectorAll('[data-nb-sb-role="project-row"]');
+        if (projBtns.length === 1) {
+          setSbRoleAttr(wr, "workspace-group");
+          if (isAct) {
+            desiredHasActive.add(wr);
+            desiredCurrentProj.add(projBtns[0]);
+          }
+          break;
+        }
+        wr = wr.parentElement;
+      }
+    }
+    sb.querySelectorAll("[data-nb-sb-has-active]").forEach((n) => {
+      if (!desiredHasActive.has(n)) n.removeAttribute("data-nb-sb-has-active");
+    });
+    sb.querySelectorAll("[data-nb-sb-current-project]").forEach((n) => {
+      if (!desiredCurrentProj.has(n)) n.removeAttribute("data-nb-sb-current-project");
+    });
+    for (const wr of desiredHasActive) {
+      if (wr.getAttribute("data-nb-sb-has-active") !== "1") wr.setAttribute("data-nb-sb-has-active", "1");
+    }
+    for (const pr of desiredCurrentProj) {
+      if (pr.getAttribute("data-nb-sb-current-project") !== "1") pr.setAttribute("data-nb-sb-current-project", "1");
+    }
+  }
+
   function decorateLeftSidebarDom() {
-    syncUiEffectsFromThemeVars();
     if (!isSuiteActive() || !document.body) return;
     try {
       const sidebars = [];
-      const candAside = document.querySelectorAll("aside, .bg-sidebar");
-      for (let i = 0; i < candAside.length; i++) {
-        const el = candAside[i];
-        const rect = el.getBoundingClientRect();
-        const isNested = sidebars.some((s) => s.el.contains(el));
-        if (!isNested && rect.width >= 150 && rect.width <= 480 && rect.height >= 260 && rect.left < 60) {
-          sidebars.push({ el, rect });
-        } else if (el.hasAttribute("data-nb-sidebar")) {
-          el.removeAttribute("data-nb-sidebar");
+      const tagged = document.querySelectorAll('[data-nb-sidebar="1"]');
+      for (let i = 0; i < tagged.length; i++) {
+        if (tagged[i].isConnected) sidebars.push(tagged[i]);
+      }
+      if (!sidebars.length) {
+        const candAside = document.querySelectorAll("aside, .bg-sidebar");
+        for (let i = 0; i < candAside.length; i++) {
+          const el = candAside[i];
+          const rect = el.getBoundingClientRect();
+          const isNested = sidebars.some((s) => s.contains(el));
+          if (!isNested && rect.width >= 150 && rect.width <= 480 && rect.height >= 260 && rect.left < 60) {
+            sidebars.push(el);
+          } else if (el.hasAttribute("data-nb-sidebar")) {
+            el.removeAttribute("data-nb-sidebar");
+          }
         }
       }
       if (!sidebars.length) return;
 
-      for (const { el: sb, rect: sbRect } of sidebars) {
-        if (sb.getAttribute("data-nb-sidebar") !== "1") sb.setAttribute("data-nb-sidebar", "1");
+      for (const sb of sidebars) {
+        const wasTagged = sb.getAttribute("data-nb-sidebar") === "1";
+        if (!wasTagged) sb.setAttribute("data-nb-sidebar", "1");
 
-        sb.querySelectorAll("[data-nb-sb-has-active], [data-nb-sb-current-project]").forEach((n) => {
-          n.removeAttribute("data-nb-sb-has-active");
-          n.removeAttribute("data-nb-sb-current-project");
-        });
+        const sectionHeaderEl = findSidebarSectionHeader(sb);
+        if (sectionHeaderEl) {
+          setSbRoleAttr(sectionHeaderEl, "section-header");
+          sectionHeaderEl.querySelectorAll("button").forEach((b) => setSbRoleAttr(b, "section-action"));
+        }
+        const accountFooter = findSidebarAccountFooter(sb, sectionHeaderEl);
+        tagAccountFooterControls(accountFooter);
 
-        const setRole = (node, role, kind = "") => {
-          if (!node) return;
-          if (node.getAttribute("data-nb-sb-role") !== role) node.setAttribute("data-nb-sb-role", role);
-          if (kind) {
-            if (node.getAttribute("data-nb-sb-kind") !== kind) node.setAttribute("data-nb-sb-kind", kind);
-          } else if (node.hasAttribute("data-nb-sb-kind")) {
-            node.removeAttribute("data-nb-sb-kind");
-          }
+        const sbCtx = {
+          sectionHeaderEl,
+          accountFooter,
+          newChatEl: null,
+          navAutoEl: null,
+          navSkillsEl: null,
+          navPluginsEl: null,
+          convRows: []
         };
 
-        const setActiveFlag = (node) => {
-          if (!node) return;
-          const active =
-            node.getAttribute("aria-current") === "page" ||
-            node.getAttribute("data-active") === "true" ||
-            node.getAttribute("data-selected") === "true" ||
-            node.getAttribute("aria-selected") === "true" ||
-            /\b(bg-secondary|bg-sidebar-accent|bg-accent)\b/.test(node.className || "") ||
-            Boolean(node.querySelector('[aria-current="page"], [data-active="true"], [data-selected="true"]')) ||
-            Boolean(node.closest('[data-active="true"], [aria-current="page"], [data-selected="true"]'));
-          if (active) {
-            if (node.getAttribute("data-nb-sb-active") !== "1") node.setAttribute("data-nb-sb-active", "1");
-          } else if (node.hasAttribute("data-nb-sb-active")) {
-            node.removeAttribute("data-nb-sb-active");
-          }
-          return active;
-        };
-
-        // 1) 「项目管理 / Workspaces / Projects」分组头及右侧操作按钮
-        let sectionHeaderEl = null;
-        let sectionTop = sbRect.top + 110;
-        const textNodes = sb.querySelectorAll("div, span, p, h2, h3");
-        for (let i = 0; i < textNodes.length; i++) {
-          const tn = textNodes[i];
-          if (tn.children.length > 0) continue;
-          const t = (tn.textContent || "").replace(/\s+/g, " ").trim();
-          if (/^(项目管理|工作区|Workspaces|Projects)$/i.test(t)) {
-            let hdr = tn.parentElement;
-            for (let step = 0; step < 3 && hdr && hdr !== sb; step++) {
-              const hr = hdr.getBoundingClientRect();
-              if (hr.height > 14 && hr.height <= 46 && hr.width >= sbRect.width * 0.55) break;
-              hdr = hdr.parentElement;
-            }
-            if (hdr && hdr !== sb && hdr.getBoundingClientRect().height <= 48) {
-              sectionHeaderEl = hdr;
-              setRole(hdr, "section-header");
-              sectionTop = hdr.getBoundingClientRect().top;
-              hdr.querySelectorAll("button").forEach((b) => setRole(b, "section-action"));
-              break;
-            }
-          }
-        }
-
-        // 2) 左下角固定账号收尾区
-        let accountFooter = null;
-        const footerCands = sb.querySelectorAll("div, button, a");
-        for (let i = 0; i < footerCands.length; i++) {
-          const fc = footerCands[i];
-          if (fc === sb) continue;
-          const fr = fc.getBoundingClientRect();
-          if (fr.height < 36 || fr.height > 80 || fr.width < sbRect.width * 0.7) continue;
-          if (fr.top < sbRect.bottom - 96 || fr.bottom < sbRect.bottom - 20) continue;
-          const ft = fc.textContent || "";
-          if (ft.includes("@") || fc.querySelector("img")) {
-            accountFooter = fc;
-            if (fc.querySelectorAll("button").length > 0) break;
-          }
-        }
-        if (accountFooter) {
-          setRole(accountFooter, "account-footer");
-          accountFooter.querySelectorAll("button, a").forEach((b) => {
-            const br = b.getBoundingClientRect();
-            const isProfile = (b.textContent || "").includes("@") || Boolean(b.querySelector("img"));
-            if (isProfile) {
-              setRole(b, "account-profile");
-            } else if (br.width > 0 && br.width <= 44 && br.height <= 44) {
-              setRole(b, "account-settings");
-            }
-          });
-        }
-
-        // 3) 顶部主导航项 & 项目管理列表项语义归类
-        let newChatEl = null;
-        let navAutoEl = null;
-        let navSkillsEl = null;
-        let navPluginsEl = null;
-        const convRows = [];
-
-        const rows = sb.querySelectorAll('[data-testid="conversation-row-sidebar"], a[href^="/c/"], a, button, [role="button"], [role="treeitem"]');
+        const rowSel = '[data-testid="conversation-row-sidebar"], a[href^="/c/"], a, button, [role="button"], [role="treeitem"]';
+        const rows = sb.querySelectorAll(rowSel);
         for (let i = 0; i < rows.length; i++) {
-          const row = rows[i];
-          if (row.closest('[data-nb-sb-role="section-header"]') && row !== accountFooter) continue;
-          if (accountFooter && (row === accountFooter || accountFooter.contains(row))) continue;
-          if (row.tagName === "A" && row.closest('[data-testid="conversation-row-sidebar"]')) continue;
-
-          const rr = row.getBoundingClientRect();
-          if (rr.height <= 0 || rr.width <= 0) continue;
-
-          const txt = (row.textContent || "").replace(/\s+/g, " ").trim();
-          const tid = (row.getAttribute("data-testid") || "").toLowerCase();
-          const inTopNavZone = sectionHeaderEl ? rr.top < sectionTop + 6 : rr.top < Math.max(sectionTop + 6, sbRect.top + 200);
-
-          if (/^(?:\+?\s*)?(新建对话|New conversation|New chat)$/i.test(txt) || tid.includes("new-conversation")) {
-            newChatEl = row;
-            setRole(row, "new-chat");
-            setActiveFlag(row);
-            continue;
-          }
-          if (inTopNavZone && (/^(自动化任务|Automations)(?:\s+\d+)?$/i.test(txt) || tid.includes("automations"))) {
-            navAutoEl = row;
-            setRole(row, "nav-item", "automation");
-            setActiveFlag(row);
-            continue;
-          }
-          if (inTopNavZone && /^(技能与自定义|Customizations|Skills)(?:\s+\d+)?$/i.test(txt)) {
-            navSkillsEl = row;
-            setRole(row, "nav-item", "skills");
-            setActiveFlag(row);
-            continue;
-          }
-          if (
-            inTopNavZone &&
-            (
-              /^(扩展插件|插件|插件管理|Plugins|Extensions|Plugin\s+Manager|Marketplace)(?:\s+\d+)?$/i.test(txt) ||
-              tid.includes("plugins") ||
-              tid.includes("extensions") ||
-              /\/plugins\b/i.test(row.getAttribute("href") || "")
-            )
-          ) {
-            navPluginsEl = row;
-            setRole(row, "nav-item", "plugins");
-            setActiveFlag(row);
-            continue;
-          }
-          if (/^(收起|展开|Show less|Show more|See all)$/i.test(txt)) {
-            setRole(row, "toggle-more");
-            continue;
-          }
-          if (rr.width < 52 && rr.height < 40) continue;
-          if (rr.top < sectionTop - 6) continue;
-
-          const isOfficialConv = tid === "conversation-row-sidebar" || (row.tagName === "A" && (row.getAttribute("href") || "").startsWith("/c/"));
-          const hasTime = /(\b\d+\s*(?:s|m|h|d|w|mo|y)|now|刚刚|分钟|小时|天前|周前|月前)$/i.test(txt);
-          const hasExpandAttr = row.hasAttribute("aria-expanded") || row.hasAttribute("data-state");
-          const hasSvg = Boolean(row.querySelector("svg"));
-
-          if (isOfficialConv || hasTime || (!hasExpandAttr && !hasSvg)) {
-            setRole(row, "conv-row");
-            setActiveFlag(row);
-            convRows.push(row);
-            const leaves = row.querySelectorAll("span, div, time");
-            const zhOn = !window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN";
-            for (let k = 0; k < leaves.length; k++) {
-              const lf = leaves[k];
-              if (lf.children.length > 0) continue;
-              let lt = (lf.textContent || "").trim();
-              if (zhOn) {
-                const zhTime = lt
-                  .replace(/^now$/i, "刚刚")
-                  .replace(/^(\d+)\s*s$/i, "$1秒")
-                  .replace(/^(\d+)\s*m$/i, "$1分")
-                  .replace(/^(\d+)\s*h$/i, "$1小时")
-                  .replace(/^(\d+)\s*d$/i, "$1天")
-                  .replace(/^(\d+)\s*w$/i, "$1周")
-                  .replace(/^(\d+)\s*mo$/i, "$1月")
-                  .replace(/^(\d+)\s*y$/i, "$1年");
-                if (zhTime !== lt) {
-                  lf.textContent = zhTime;
-                  lt = zhTime;
-                }
-              }
-              if (/^(?:now|刚刚|\d+\s*(?:s|m|h|d|w|mo|y)|\d+\s*(?:秒|分|小时|天|周|月|年)|\d+\s*(?:秒前|分钟前|小时前|天前|周前|个月前|月前)|[^\s]{1,6}(?:分钟|小时|天前|周前|月前))$/i.test(lt)) {
-                setRole(lf, "conv-time");
-              }
-            }
-          } else {
-            setRole(row, "project-row");
-            if (row.getAttribute("aria-expanded") === "true" || row.getAttribute("data-state") === "open") {
-              row.setAttribute("data-nb-sb-open", "1");
-            } else {
-              row.removeAttribute("data-nb-sb-open");
-            }
-            setActiveFlag(row);
-          }
+          decorateSidebarRowNode(rows[i], sbCtx);
         }
 
-        // 4) 为顶部主导航寻找连续分组容器 (nav-group)
-        sb.querySelectorAll('[data-nb-sb-role="nav-group"]').forEach((g) => {
-          g.removeAttribute("data-nb-sb-role");
-        });
-        const navPeers = [navAutoEl, navSkillsEl, navPluginsEl].filter(Boolean);
-        if (newChatEl && navPeers.length > 0) {
-          let anc = newChatEl.parentElement;
+        let desiredNavGroup = null;
+        const navPeers = [sbCtx.navAutoEl, sbCtx.navSkillsEl, sbCtx.navPluginsEl].filter(Boolean);
+        if (sbCtx.newChatEl && navPeers.length > 0) {
+          let anc = sbCtx.newChatEl.parentElement;
           for (let step = 0; step < 6 && anc && anc !== sb; step++) {
             if (navPeers.every((p) => anc.contains(p))) {
               if ((!sectionHeaderEl || !anc.contains(sectionHeaderEl)) && !anc.querySelector('[data-nb-sb-role="conv-row"]')) {
-                setRole(anc, "nav-group");
+                desiredNavGroup = anc;
+                setSbRoleAttr(anc, "nav-group");
               }
               break;
             }
             anc = anc.parentElement;
           }
         }
-
-        // 5) 为工作区项目与当前活跃会话空间标记 workspace-group / data-nb-sb-has-active
-        for (const cr of convRows) {
-          const isAct = cr.getAttribute("data-nb-sb-active") === "1";
-          let wr = cr.parentElement;
-          for (let step = 0; step < 4 && wr && wr !== sb; step++) {
-            const wrRect = wr.getBoundingClientRect();
-            const projBtns = wr.querySelectorAll('[data-nb-sb-role="project-row"]');
-            if (projBtns.length === 1 && wrRect.height < sbRect.height * 0.72 && (!sectionHeaderEl || !wr.contains(sectionHeaderEl))) {
-              setRole(wr, "workspace-group");
-              if (isAct) {
-                wr.setAttribute("data-nb-sb-has-active", "1");
-                projBtns[0].setAttribute("data-nb-sb-current-project", "1");
-              }
-              break;
-            }
-            wr = wr.parentElement;
-          }
-        }
-
-        // 6) 为 4 类核心图标注入 data-nb-sb-ico（Alpha Mask 定制双色微 Logo，零 DOM 改写）
-        if (newChatEl) {
-          const ic = newChatEl.querySelector("svg");
-          if (ic) ic.setAttribute("data-nb-sb-ico", "new-chat");
-        }
-        if (navAutoEl) {
-          const ic = navAutoEl.querySelector("svg");
-          if (ic) ic.setAttribute("data-nb-sb-ico", "automation");
-        }
-        if (navSkillsEl) {
-          const ic = navSkillsEl.querySelector("svg");
-          if (ic) ic.setAttribute("data-nb-sb-ico", "skills");
-        }
-        if (navPluginsEl) {
-          const ic = navPluginsEl.querySelector("svg");
-          if (ic) ic.setAttribute("data-nb-sb-ico", "plugins");
-        }
-        sb.querySelectorAll('[data-nb-sb-role="project-row"]').forEach((pr) => {
-          const prRect = pr.getBoundingClientRect();
-          const svgs = pr.querySelectorAll("svg");
-          for (let s = 0; s < svgs.length; s++) {
-            const sv = svgs[s];
-            const innerBtn = sv.closest("button");
-            if (innerBtn && innerBtn !== pr && innerBtn.getBoundingClientRect().width < 44) continue;
-            const sr = sv.getBoundingClientRect();
-            if (sr.width >= 11 && sr.width <= 24 && sr.left - prRect.left <= 44) {
-              sv.setAttribute("data-nb-sb-ico", "folder");
-              break;
-            }
-          }
+        sb.querySelectorAll('[data-nb-sb-role="nav-group"]').forEach((g) => {
+          if (g !== desiredNavGroup) g.removeAttribute("data-nb-sb-role");
         });
-        const footerTop = accountFooter ? accountFooter.getBoundingClientRect().top : sbRect.bottom - 60;
-        const allSvgs = sb.querySelectorAll("svg");
-        for (let s = 0; s < allSvgs.length; s++) {
-          const sv = allSvgs[s];
-          if (sv.hasAttribute("data-nb-sb-ico")) continue;
-          if (sv.closest('[data-nb-sb-role="conv-row"], [data-nb-sb-role="section-header"], [data-nb-sb-role="toggle-more"], [data-nb-sb-role="new-chat"], [data-nb-sb-role="nav-item"], [data-nb-sb-role="account-footer"]')) continue;
-          const sr = sv.getBoundingClientRect();
-          if (sr.width < 11 || sr.width > 22 || sr.height < 11 || sr.height > 22) continue;
-          if (sr.top < sectionTop + 14 || sr.bottom > footerTop) continue;
-          if (sr.left - sbRect.left <= 54) {
-            const btnParent = sv.closest("button");
-            if (btnParent && btnParent.getBoundingClientRect().width < 44) continue;
-            sv.setAttribute("data-nb-sb-ico", "folder");
-          }
-        }
 
-        // 7) 标定会话悬停右侧操作条容器 ([归档] [置顶] [更多])，避免原生背景遮罩露底
-        for (const cr of convRows) {
-          const divs = cr.querySelectorAll("div");
-          for (let d = 0; d < divs.length; d++) {
-            const dv = divs[d];
-            if (dv.querySelector('a[href^="/c/"]')) continue;
-            const btns = dv.querySelectorAll("button");
-            if (btns.length >= 2 && btns.length <= 5) {
-              setRole(dv, "conv-actions");
-            }
-          }
+        syncSidebarWorkspaceActiveDiff(sb, sbCtx.convRows, sectionHeaderEl, accountFooter);
+        decorateSidebarFolderSvgs(sb, sbCtx);
+
+        if (!wasTagged && window.__ag_sidebar_obs_target !== sb) {
+          queueMicrotask(() => ensureSidebarObserver());
         }
+      }
+    } catch {}
+  }
+
+  function decorateSidebarIncremental(sb, dirtyNodes) {
+    if (!isSuiteActive() || !sb || !dirtyNodes || dirtyNodes.size === 0) return;
+    if (dirtyNodes.size > 80) {
+      decorateLeftSidebarDom();
+      return;
+    }
+    try {
+      const sectionHeaderEl = findSidebarSectionHeader(sb);
+      const accountFooter = findSidebarAccountFooter(sb, sectionHeaderEl);
+      if (!sectionHeaderEl) {
+        decorateLeftSidebarDom();
+        return;
+      }
+      const sbCtx = {
+        sectionHeaderEl,
+        accountFooter,
+        newChatEl: null,
+        navAutoEl: null,
+        navSkillsEl: null,
+        navPluginsEl: null,
+        convRows: []
+      };
+      const rowSel = '[data-testid="conversation-row-sidebar"], a[href^="/c/"], a, button, [role="button"], [role="treeitem"]';
+      const seenRows = new Set();
+      let needGlobalActiveSync = false;
+
+      for (const node of dirtyNodes) {
+        if (!(node instanceof Element) || !node.isConnected || !sb.contains(node)) continue;
+        if (sectionHeaderEl.contains(node) || (accountFooter && accountFooter.contains(node))) {
+          decorateLeftSidebarDom();
+          return;
+        }
+        const hostRow = node.closest(rowSel);
+        if (hostRow && sb.contains(hostRow) && !seenRows.has(hostRow)) {
+          seenRows.add(hostRow);
+          const wasAct = hostRow.getAttribute("data-nb-sb-active") === "1";
+          const kind = decorateSidebarRowNode(hostRow, sbCtx);
+          if (kind === "new-chat" || kind === "nav-item") {
+            decorateLeftSidebarDom();
+            return;
+          }
+          if (wasAct || hostRow.getAttribute("data-nb-sb-active") === "1") needGlobalActiveSync = true;
+        }
+        const nestedRows = node.querySelectorAll(rowSel);
+        for (let i = 0; i < nestedRows.length; i++) {
+          const r = nestedRows[i];
+          if (seenRows.has(r)) continue;
+          seenRows.add(r);
+          const wasAct = r.getAttribute("data-nb-sb-active") === "1";
+          const kind = decorateSidebarRowNode(r, sbCtx);
+          if (kind === "new-chat" || kind === "nav-item") {
+            decorateLeftSidebarDom();
+            return;
+          }
+          if (wasAct || r.getAttribute("data-nb-sb-active") === "1") needGlobalActiveSync = true;
+        }
+        decorateSidebarFolderSvgs(node, sbCtx);
+      }
+
+      if (needGlobalActiveSync) {
+        const allConvRows = Array.from(sb.querySelectorAll('[data-nb-sb-role="conv-row"]'));
+        syncSidebarWorkspaceActiveDiff(sb, allConvRows, sectionHeaderEl, accountFooter);
       }
     } catch {}
   }
@@ -4506,7 +4684,7 @@ try {
   }
 
   function classifyHostMutations(mutations) {
-    const res = { sidebar: false, menu: false, popover: false };
+    const res = { sidebar: false, menu: false, popover: false, sidebarDirtyNodes: new Set() };
     if (!Array.isArray(mutations)) return res;
     const menuSel = '[role="menu"], [data-radix-menu-content], [data-radix-popper-content-wrapper]';
     const skipInputSel = '#antigravity\\.agentSidePanelInputBox, [data-mention-menu], .prose, .markdown, [class*="chat-message"]';
@@ -4525,29 +4703,45 @@ try {
             res.menu = true;
           }
         }
-        if (t.closest?.(sbSel)) res.sidebar = true;
-        else if (!t.closest?.(skipInputSel) && (t.matches?.('[data-state], [aria-expanded]') || t.closest?.(popSel))) res.popover = true;
+        if (t.closest?.(sbSel)) {
+          res.sidebar = true;
+          res.sidebarDirtyNodes.add(t);
+        } else if (!t.closest?.(skipInputSel) && (t.matches?.('[data-state], [aria-expanded]') || t.closest?.(popSel))) {
+          res.popover = true;
+        }
         continue;
       }
 
       if (m.type === "characterData") {
         const pt = m.target?.parentElement;
         if (!pt || pt.closest?.(skipInputSel)) continue;
-        if (pt.closest?.(sbSel)) res.sidebar = true;
-        else if (pt.closest?.(popSel) || pt.closest?.('body > div:not(#root):not(#app)')) res.popover = true;
+        if (pt.closest?.(sbSel)) {
+          res.sidebar = true;
+          res.sidebarDirtyNodes.add(pt);
+        } else if (pt.closest?.(popSel) || pt.closest?.('body > div:not(#root):not(#app)')) {
+          res.popover = true;
+        }
         continue;
       }
 
       if (m.addedNodes && m.addedNodes.length > 0) {
-        if (t && t.closest?.(sbSel)) res.sidebar = true;
+        const tInSb = Boolean(t && t.closest?.(sbSel));
+        if (tInSb) res.sidebar = true;
         for (let j = 0; j < m.addedNodes.length; j++) {
           const n = m.addedNodes[j];
-          if (!(n instanceof Element)) continue;
+          if (!(n instanceof Element)) {
+            if (tInSb && t) res.sidebarDirtyNodes.add(t);
+            continue;
+          }
           if (n.closest?.('[data-nb-injected="1"]')) continue;
           if (n.matches?.('[data-mention-menu], [role="listbox"]') || n.closest?.(skipInputSel) || n.querySelector?.("[data-mention-menu]")) continue;
           if (n.matches?.(menuSel) || n.querySelector?.(menuSel)) res.menu = true;
-          if (n.matches?.(sbSel) || n.querySelector?.(sbSel)) res.sidebar = true;
-          else if (n.matches?.(popSel) || n.querySelector?.(popSel) || n.parentElement === document.body) res.popover = true;
+          if (tInSb || n.matches?.(sbSel) || n.querySelector?.(sbSel)) {
+            res.sidebar = true;
+            res.sidebarDirtyNodes.add(n);
+          } else if (n.matches?.(popSel) || n.querySelector?.(popSel) || n.parentElement === document.body) {
+            res.popover = true;
+          }
         }
       }
     }
@@ -4561,12 +4755,14 @@ try {
     }
     if (typeof MutationObserver !== "function" || !document.body) return;
     const sidebarTarget = document.querySelector('[data-nb-sidebar="1"], aside') || document.body;
+    const isIsolatedSidebar = sidebarTarget !== document.body;
     if (
       window.__ag_sidebar_observer &&
       window.__ag_sidebar_obs_target === sidebarTarget &&
       window.__ag_portal_body_observer &&
       window.__ag_sidebar_hover_fn &&
-      window.__nb_model_trigger_click_fn
+      window.__nb_model_trigger_click_fn &&
+      (!isIsolatedSidebar || window.__ag_sidebar_scroll_target === sidebarTarget)
     ) {
       return;
     }
@@ -4583,6 +4779,11 @@ try {
         if (areas.menu) {
           window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
         }
+        if (isIsolatedSidebar && areas.sidebar && areas.sidebarDirtyNodes.size > 0) {
+          decorateSidebarIncremental(sidebarTarget, areas.sidebarDirtyNodes);
+          if (areas.popover) scheduleDecorateSidebar({ sidebar: false, popover: true, menu: false });
+          return;
+        }
         if (areas.sidebar || areas.popover) {
           scheduleDecorateSidebar({ sidebar: areas.sidebar, popover: areas.popover, menu: false });
         }
@@ -4590,11 +4791,52 @@ try {
       sbObs.observe(sidebarTarget, {
         childList: true,
         subtree: true,
+        characterData: isIsolatedSidebar,
         attributes: true,
         attributeFilter: ["aria-current", "aria-expanded", "data-active", "data-selected", "data-state"]
       });
       window.__ag_sidebar_observer = sbObs;
       window.__ag_sidebar_obs_target = sidebarTarget;
+
+      if (window.__ag_sidebar_scroll_timer) {
+        clearTimeout(window.__ag_sidebar_scroll_timer);
+        window.__ag_sidebar_scroll_timer = null;
+      }
+      if (window.__ag_sidebar_scroll_fn && window.__ag_sidebar_scroll_target) {
+        try { window.__ag_sidebar_scroll_target.removeEventListener("scroll", window.__ag_sidebar_scroll_fn, true); } catch {}
+      }
+      window.__ag_sidebar_scroll_fn = null;
+      window.__ag_sidebar_scroll_target = null;
+
+      if (isIsolatedSidebar) {
+        let scrollCheckRaf = 0;
+        const onSidebarScroll = () => {
+          if (!isSuiteActive() || document.hidden) return;
+          if (sidebarTarget.getAttribute("data-nb-sb-scrolling") !== "1") {
+            sidebarTarget.setAttribute("data-nb-sb-scrolling", "1");
+          }
+          if (window.__ag_sidebar_scroll_timer) clearTimeout(window.__ag_sidebar_scroll_timer);
+          window.__ag_sidebar_scroll_timer = setTimeout(() => {
+            window.__ag_sidebar_scroll_timer = null;
+            if (sidebarTarget.isConnected && sidebarTarget.hasAttribute("data-nb-sb-scrolling")) {
+              sidebarTarget.removeAttribute("data-nb-sb-scrolling");
+            }
+          }, 140);
+          if (!scrollCheckRaf) {
+            scrollCheckRaf = requestAnimationFrame(() => {
+              scrollCheckRaf = 0;
+              if (!isSuiteActive() || !sidebarTarget.isConnected) return;
+              const pending = sidebarTarget.querySelectorAll('[data-testid="conversation-row-sidebar"]:not([data-nb-sb-role])');
+              if (pending.length > 0) {
+                decorateSidebarIncremental(sidebarTarget, new Set(pending));
+              }
+            });
+          }
+        };
+        sidebarTarget.addEventListener("scroll", onSidebarScroll, { capture: true, passive: true });
+        window.__ag_sidebar_scroll_fn = onSidebarScroll;
+        window.__ag_sidebar_scroll_target = sidebarTarget;
+      }
 
       // 仅观察 document.body 直接子节点的 Portal 增删，并为悬浮 Portal 节点挂局部 characterData 观察器，彻底隔离聊天流式吐字
       const portalMap = (window.__ag_portal_sub_observers = window.__ag_portal_sub_observers || new Map());
