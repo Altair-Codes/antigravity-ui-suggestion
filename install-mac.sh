@@ -10,37 +10,123 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.34)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.35)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.34 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.35 · 纯 Node.js 全中文三扩展)..."
 fi
 
 NODE_BIN=""
+NODE_VER=""
+NODE_MAJOR=0
+
+resolve_node_candidate() {
+  local cand="$1"
+  [ -n "$cand" ] && [ -x "$cand" ] || return 1
+  local info ver exec_p real_p target major
+  info="$("$cand" -e 'const fs=require("fs");const p=process.execPath;let r=p;try{r=fs.realpathSync(p)}catch{};process.stdout.write(process.versions.node+"\t"+p+"\t"+r)' 2>/dev/null)" || return 1
+  IFS=$'\t' read -r ver exec_p real_p <<< "$info"
+  [ -n "$ver" ] && [ -n "$real_p" ] || return 1
+  major="${ver%%.*}"
+  case "$major" in ''|*[!0-9]*) return 1 ;; esac
+
+  target="$real_p"
+  case "$cand" in
+    /opt/homebrew/bin/node|/usr/local/bin/node|/opt/homebrew/opt/node*/bin/node|/usr/local/opt/node*/bin/node)
+      if env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$cand" -e 'process.exit(0)' >/dev/null 2>&1; then
+        target="$cand"
+      fi
+      ;;
+  esac
+
+  env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$target" -e 'process.exit(0)' >/dev/null 2>&1 || return 1
+  printf '%s\t%s\t%s\n' "$ver" "$major" "$target"
+}
+
 if [ -n "${GRAVITY_NODE_BIN:-}" ] && [ -x "$GRAVITY_NODE_BIN" ]; then
-  NODE_BIN="$GRAVITY_NODE_BIN"
-fi
-if [ -z "$NODE_BIN" ]; then
-  NODE_BIN="$(command -v node || true)"
-fi
-if [ -z "$NODE_BIN" ] && [ -d "$HOME/.nvm/versions/node" ]; then
-  NODE_BIN="$(find "$HOME/.nvm/versions/node" -maxdepth 3 -name node -type f | sort -V | tail -n 1)"
-fi
-if [ -z "$NODE_BIN" ] && [ -d "$HOME/Library/Application Support/fnm/node-versions" ]; then
-  NODE_BIN="$(find "$HOME/Library/Application Support/fnm/node-versions" -maxdepth 4 -name node -type f | sort -V | tail -n 1)"
-fi
-if [ -z "$NODE_BIN" ] && [ -x "/opt/homebrew/bin/node" ]; then
-  NODE_BIN="/opt/homebrew/bin/node"
-fi
-if [ -z "$NODE_BIN" ] && [ -x "/usr/local/bin/node" ]; then
-  NODE_BIN="/usr/local/bin/node"
+  if RESOLVED="$(resolve_node_candidate "$GRAVITY_NODE_BIN")"; then
+    IFS=$'\t' read -r r_ver r_major r_bin <<< "$RESOLVED"
+    if [ "$r_major" -ge 18 ]; then
+      NODE_BIN="$r_bin"
+      NODE_VER="$r_ver"
+      NODE_MAJOR="$r_major"
+    fi
+  fi
 fi
 
 if [ -z "$NODE_BIN" ]; then
-  echo "❌ 未检测到 Node.js (>=20，推荐 v22+)，请先安装后重试。"
+  BEST_VER=""
+  BEST_MAJOR=0
+  BEST_BIN=""
+  add_candidate_list() {
+    local p
+    for p in "$@"; do
+      [ -n "$p" ] && [ -x "$p" ] || continue
+      if ! RESOLVED="$(resolve_node_candidate "$p")"; then
+        continue
+      fi
+      IFS=$'\t' read -r r_ver r_major r_bin <<< "$RESOLVED"
+      if [ "$r_major" -lt 18 ]; then
+        continue
+      fi
+      if [ -z "$BEST_BIN" ]; then
+        BEST_VER="$r_ver"
+        BEST_MAJOR="$r_major"
+        BEST_BIN="$r_bin"
+        continue
+      fi
+      local newer
+      newer="$(printf '%s\n%s\n' "$BEST_VER" "$r_ver" | sort -V | tail -n 1)"
+      if [ "$r_ver" != "$BEST_VER" ] && [ "$newer" = "$r_ver" ]; then
+        BEST_VER="$r_ver"
+        BEST_MAJOR="$r_major"
+        BEST_BIN="$r_bin"
+      fi
+    done
+  }
+
+  PATH_NODE="$(command -v node || true)"
+  [ -n "$PATH_NODE" ] && add_candidate_list "$PATH_NODE"
+  add_candidate_list \
+    "$HOME"/.nvm/versions/node/*/bin/node \
+    "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node \
+    "$HOME"/.local/share/fnm/node-versions/*/installation/bin/node \
+    "$HOME"/.fnm/node-versions/*/installation/bin/node \
+    "$HOME"/.volta/tools/image/node/*/bin/node \
+    "$HOME"/.asdf/installs/nodejs/*/bin/node \
+    "$HOME"/.local/share/mise/installs/node/*/bin/node \
+    "$HOME"/.nodenv/versions/*/bin/node \
+    /opt/homebrew/opt/node@24/bin/node \
+    /opt/homebrew/opt/node@22/bin/node \
+    /opt/homebrew/opt/node@20/bin/node \
+    /opt/homebrew/bin/node \
+    /usr/local/opt/node@22/bin/node \
+    /usr/local/bin/node
+
+  NODE_BIN="$BEST_BIN"
+  NODE_VER="$BEST_VER"
+  NODE_MAJOR="$BEST_MAJOR"
+fi
+
+if [ -z "$NODE_BIN" ]; then
+  echo "❌ 未检测到可用 Node.js (>=18，推荐 v22+)，请先安装后重试。"
   exit 1
 fi
 
-echo "  • Node.js: $NODE_BIN"
+case "$NODE_BIN" in
+  *[[:space:]]*)
+    SAFE_NODE_LINK="$HOME/.gemini/antigravity/bin/gravity-node"
+    mkdir -p "$(dirname "$SAFE_NODE_LINK")"
+    ln -sf "$NODE_BIN" "$SAFE_NODE_LINK"
+    if env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$SAFE_NODE_LINK" -e 'process.exit(0)' >/dev/null 2>&1; then
+      NODE_BIN="$SAFE_NODE_LINK"
+    fi
+    ;;
+esac
+
+echo "  • Node.js: $NODE_BIN (v${NODE_VER})"
+if [ "$NODE_MAJOR" -lt 22 ]; then
+  echo "  • 提示：检测到 Node v${NODE_VER}，建议升级至 Node.js v22+ 以启用原生 node:sqlite 增量索引加速。"
+fi
 
 PLUGINS_DST="$HOME/.gemini/config/plugins"
 GRAVITY_DATA_DST="$HOME/.gemini/antigravity/plugin_data/gravity-hub"
@@ -138,7 +224,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.34) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.35) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
   exit 0
 fi
 
@@ -175,7 +261,7 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.34</string>
+  <string>2.2.35</string>
   <key>CFBundleVersion</key>
   <string>20</string>
   <key>LSMinimumSystemVersion</key>
@@ -275,4 +361,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.34) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.35) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"

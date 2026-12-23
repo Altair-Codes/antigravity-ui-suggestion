@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { execFileSync } from "node:child_process";
 import {
   decodeWinCredBlob,
   encodeWinCredBlob,
@@ -3338,6 +3339,124 @@ test("Live working status, compound durations, and settings page i18n rules work
   assert.equal(safeUser.textContent, "Preparing tool calls (3)");
   assert.equal(safePill.textContent, "2m 30s");
   assert.equal(safeNonStatus.textContent, "5h");
+});
+
+test("All 48 theme presets (8 Gravity/Codex + 40 GitPulse) stay wired across index.html, styles.css, custom.css, and app.js", () => {
+  const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const styles = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  const cCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
+  const cCssMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
+  assert.equal(Buffer.compare(cCssBuf, cCssMirrorBuf), 0, "custom.css mirror must stay byte-identical");
+  const cCss = cCssBuf.toString("utf8");
+
+  const darkIds = [
+    "default", "claude-dark", "vintage-dark", "codex-dark",
+    "gitpulse-dark", "github-dark", "idea-darcula", "dracula", "sublime-monokai",
+    "tokyo-night", "one-dark-pro", "catppuccin-mocha", "nord-dark", "gruvbox-dark",
+    "solarized-dark", "rose-pine", "kanagawa-wave", "everforest-dark", "night-owl",
+    "ayu-mirage", "material-ocean", "catppuccin-macchiato", "vesper-dark", "synthwave-84"
+  ];
+  const lightIds = [
+    "default", "high-contrast", "claude-desktop-purewhite", "codex-light",
+    "gitpulse-light", "github-light", "idea-light", "solarized-light", "one-light",
+    "catppuccin-latte", "tokyo-night-day", "nord-light", "gruvbox-light", "rose-pine-dawn",
+    "everforest-light", "kanagawa-lotus", "ayu-light", "night-owl-light", "material-lighter",
+    "github-soft-light", "quiet-light", "flexoki-light", "blossom-light", "iceberg-light"
+  ];
+
+  for (const id of darkIds) {
+    assert.ok(html.includes(`data-preset="${id}"`), `index.html missing dark preset ${id}`);
+    assert.ok(styles.includes(`html[data-theme="dark"][data-preset="${id}"]`), `styles.css missing dark preset ${id}`);
+    assert.ok(cCss.includes(`html[data-ag-color-scheme="dark"][data-ag-preset="${id}"]`), `custom.css missing dark preset ${id}`);
+  }
+  for (const id of lightIds) {
+    assert.ok(html.includes(`data-preset="${id}"`), `index.html missing light preset ${id}`);
+    assert.ok(styles.includes(`html[data-theme="light"][data-preset="${id}"]`), `styles.css missing light preset ${id}`);
+    assert.ok(cCss.includes(`html:not([data-ag-color-scheme="dark"])[data-ag-preset="${id}"]`), `custom.css missing light preset ${id}`);
+  }
+
+  for (const alias of ["nord", "tokyo-day", "nord-snow"]) {
+    assert.ok(styles.includes(`data-preset="${alias}"`), `styles.css missing legacy alias ${alias}`);
+    assert.ok(cCss.includes(`data-ag-preset="${alias}"`), `custom.css missing legacy alias ${alias}`);
+  }
+  assert.ok(appJs.includes("DARK_PRESET_ALIAS") && appJs.includes("LIGHT_PRESET_ALIAS"), "app.js must normalize legacy preset aliases");
+  assert.ok(styles.includes(".nb-preset-swatch") && html.includes("nb-preset-swatch"), "swatch UI must be wired in index.html & styles.css");
+
+  const colorChecks = [
+    ["gitpulse-dark", "#202229"],
+    ["idea-darcula", "#2b2b2b"],
+    ["sublime-monokai", "#272822"],
+    ["solarized-dark", "#002b36"],
+    ["rose-pine", "#1f1d2e"],
+    ["kanagawa-wave", "#1f1f28"],
+    ["everforest-dark", "#2d353b"],
+    ["night-owl", "#011627"],
+    ["ayu-mirage", "#1f2430"],
+    ["material-ocean", "#0f111a"],
+    ["catppuccin-macchiato", "#24273a"],
+    ["vesper-dark", "#141414"],
+    ["synthwave-84", "#262335"],
+    ["gitpulse-light", "#fcfcfd"],
+    ["gruvbox-light", "#fbf1c7"],
+    ["kanagawa-lotus", "#f2ecbc"],
+    ["flexoki-light", "#fffcf0"],
+    ["blossom-light", "#fdf8fa"],
+    ["iceberg-light", "#e8e9ec"]
+  ];
+  for (const [id, hex] of colorChecks) {
+    assert.match(styles, new RegExp(`data-preset="${id}"[\\s\\S]{0,260}${hex}`), `styles.css ${id} missing ${hex}`);
+    assert.match(cCss, new RegExp(`data-ag-preset="${id}"[\\s\\S]{0,260}${hex}`), `custom.css ${id} missing ${hex}`);
+  }
+});
+
+test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoids shim/space paths in sidecar.json", () => {
+  const shSrc = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");
+  for (const needle of [
+    "fs.realpathSync(p)",
+    'env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin"',
+    "gravity-node",
+    ".volta/tools/image/node",
+    ".asdf/installs/nodejs",
+    ".local/share/mise/installs/node",
+    "fnm/node-versions",
+    ".nvm/versions/node",
+    "/opt/homebrew/opt/node@22/bin/node"
+  ]) {
+    assert.ok(shSrc.includes(needle), `install-mac.sh missing ${needle}`);
+  }
+
+  if (process.platform === "darwin") {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ag-mac-node-test-"));
+    try {
+      const shimDir = path.join(tmpHome, "Library", "Application Support", "fake node", "bin");
+      fs.mkdirSync(shimDir, { recursive: true });
+      const shimPath = path.join(shimDir, "node");
+      fs.writeFileSync(shimPath, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+
+      const res = execFileSync("bash", [path.resolve("install-mac.sh"), "--update-only"], {
+        env: {
+          ...process.env,
+          HOME: tmpHome,
+          GRAVITY_NODE_BIN: shimPath
+        },
+        encoding: "utf8"
+      });
+      assert.ok(res.includes("热更新完成"), "isolated --update-only must complete");
+
+      const hubSidecar = JSON.parse(
+        fs.readFileSync(
+          path.join(tmpHome, ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"),
+          "utf8"
+        )
+      );
+      const realExec = fs.realpathSync(process.execPath);
+      assert.equal(hubSidecar.command, realExec, "sidecar.json command must dereference shell shim to real Node binary");
+      assert.ok(!/\s/.test(hubSidecar.command), "sidecar.json command must not contain whitespace");
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  }
 });
 
 

@@ -50,7 +50,7 @@
   --ai-gradient-flow-diag: linear-gradient(135deg, var(--ai-stops-loop));
   --ai-gradient-conic: conic-gradient(from 0deg, var(--ai-stops-loop));
 
-  /* 统一左侧栏 & 中枢共享 Token 体系（背景单一连续，主题色动态跟随当前 22 套预设） */
+  /* 统一左侧栏 & 中枢共享 Token 体系（背景单一连续，主题色动态跟随当前 48 套预设） */
   --nb-sb-radius-shell: 16px;
   --nb-sb-radius-item: 12px;
   --nb-sb-radius-btn: 10px;
@@ -2228,7 +2228,7 @@ html [data-nb-metrics-tier="hidden"] #ag-live-metrics-pill {
 }
 
 /* ============================================================================
- * 12. 11 款主流暗夜预设 & 11 款主流日间预设主题色板（含副强调色 --nb-sb-accent-2）
+ * 12. 24 款暗夜预设 & 24 款日间预设主题色板（8 款引力/Codex 专属 + 40 套 GitPulse 主题）
  * ============================================================================ */
 
 /* --- 暗夜预设 1：✦ 引力深空 (default) --- */
@@ -2282,184 +2282,7 @@ html[data-ag-color-scheme="dark"][data-ag-preset="vintage-dark"] body {
   --nb-composer-bg: #1d1a16;
 }
 
-html[data-ag-color-scheme="dark"][data-ag-preset="default"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="default"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="claude-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="claude-dark"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="vintage-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="vintage-dark"] aside {
-  background-color: var(--ag-theme-sidebar) !important;
-}
-
-/* --- 暗夜预设 4：Tokyo Night --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"],
-html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] body {
-  --ag-theme-sidebar: #16161e !important;
-  --background: #1a1b26 !important;
-  --content: #1a1b26 !important;
-  --shell: #16161e !important;
-  --foreground: #c0caf5 !important;
-  --sidebar: #16161e !important;
-  --sidebar-secondary: #24283b !important;
-  --sidebar-muted: #1f2335 !important;
-  --sidebar-border: rgba(122, 162, 247, 0.14) !important;
-  --border: rgba(122, 162, 247, 0.16) !important;
-  --vscode-sideBar-background: #16161e !important;
-  --card: #1f2335 !important;
-  --card-border: rgba(122, 162, 247, 0.16) !important;
-  --secondary: rgba(122, 162, 247, 0.12) !important;
-  --secondary-foreground: #a9b1d6 !important;
-  --muted: rgba(122, 162, 247, 0.08) !important;
-  --muted-foreground: #787c99 !important;
-  --primary: #7aa2f7 !important;
-  --nb-composer-bg: #1f2335;
-}
-
-/* --- 暗夜预设 5：Catppuccin Mocha --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"],
-html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] body {
-  --ag-theme-sidebar: #181825 !important;
-  --background: #1e1e2e !important;
-  --content: #1e1e2e !important;
-  --shell: #181825 !important;
-  --foreground: #cdd6f4 !important;
-  --sidebar: #181825 !important;
-  --sidebar-secondary: #313244 !important;
-  --sidebar-muted: #242437 !important;
-  --sidebar-border: rgba(203, 166, 247, 0.14) !important;
-  --border: rgba(203, 166, 247, 0.16) !important;
-  --vscode-sideBar-background: #181825 !important;
-  --card: #242437 !important;
-  --card-border: rgba(203, 166, 247, 0.16) !important;
-  --secondary: rgba(203, 166, 247, 0.11) !important;
-  --secondary-foreground: #bac2de !important;
-  --muted: rgba(203, 166, 247, 0.07) !important;
-  --muted-foreground: #9399b2 !important;
-  --primary: #cba6f7 !important;
-  --nb-composer-bg: #232336;
-}
-
-/* --- 暗夜预设 6：Dracula --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="dracula"],
-html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] body {
-  --ag-theme-sidebar: #21222c !important;
-  --background: #282a36 !important;
-  --content: #282a36 !important;
-  --shell: #21222c !important;
-  --foreground: #f8f8f2 !important;
-  --sidebar: #21222c !important;
-  --sidebar-secondary: #343746 !important;
-  --sidebar-muted: #2b2d3a !important;
-  --sidebar-border: rgba(189, 147, 249, 0.16) !important;
-  --border: rgba(189, 147, 249, 0.18) !important;
-  --vscode-sideBar-background: #21222c !important;
-  --card: #2d303e !important;
-  --card-border: rgba(189, 147, 249, 0.18) !important;
-  --secondary: rgba(189, 147, 249, 0.12) !important;
-  --secondary-foreground: #d6d8e5 !important;
-  --muted: rgba(98, 114, 164, 0.16) !important;
-  --muted-foreground: #9ea8d1 !important;
-  --primary: #bd93f9 !important;
-  --nb-composer-bg: #2d303e;
-}
-
-/* --- 暗夜预设 7：One Dark Pro --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"],
-html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] body {
-  --ag-theme-sidebar: #21252b !important;
-  --background: #282c34 !important;
-  --content: #282c34 !important;
-  --shell: #21252b !important;
-  --foreground: #abb2bf !important;
-  --sidebar: #21252b !important;
-  --sidebar-secondary: #2c313c !important;
-  --sidebar-muted: #252931 !important;
-  --sidebar-border: rgba(97, 175, 239, 0.14) !important;
-  --border: rgba(255, 255, 255, 0.10) !important;
-  --vscode-sideBar-background: #21252b !important;
-  --card: #2c313c !important;
-  --card-border: rgba(255, 255, 255, 0.10) !important;
-  --secondary: rgba(97, 175, 239, 0.11) !important;
-  --secondary-foreground: #c8ccd4 !important;
-  --muted: rgba(255, 255, 255, 0.05) !important;
-  --muted-foreground: #7f848e !important;
-  --primary: #61afef !important;
-  --nb-composer-bg: #2c313c;
-}
-
-/* --- 暗夜预设 8：Nord 极光 --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="nord"],
-html[data-ag-color-scheme="dark"][data-ag-preset="nord"] body {
-  --ag-theme-sidebar: #272c36 !important;
-  --background: #2e3440 !important;
-  --content: #2e3440 !important;
-  --shell: #272c36 !important;
-  --foreground: #eceff4 !important;
-  --sidebar: #272c36 !important;
-  --sidebar-secondary: #3b4252 !important;
-  --sidebar-muted: #323846 !important;
-  --sidebar-border: rgba(136, 192, 208, 0.16) !important;
-  --border: rgba(136, 192, 208, 0.18) !important;
-  --vscode-sideBar-background: #272c36 !important;
-  --card: #3b4252 !important;
-  --card-border: rgba(136, 192, 208, 0.18) !important;
-  --secondary: rgba(136, 192, 208, 0.12) !important;
-  --secondary-foreground: #d8dee9 !important;
-  --muted: rgba(216, 222, 233, 0.07) !important;
-  --muted-foreground: #9ba6bc !important;
-  --primary: #88c0d0 !important;
-  --nb-composer-bg: #353c4a;
-}
-
-/* --- 暗夜预设 9：GitHub Dark --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"],
-html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] body {
-  --ag-theme-sidebar: #010409 !important;
-  --background: #0d1117 !important;
-  --content: #0d1117 !important;
-  --shell: #010409 !important;
-  --foreground: #e6edf3 !important;
-  --sidebar: #010409 !important;
-  --sidebar-secondary: #161b22 !important;
-  --sidebar-muted: #0d1117 !important;
-  --sidebar-border: #30363d !important;
-  --border: #30363d !important;
-  --vscode-sideBar-background: #010409 !important;
-  --card: #161b22 !important;
-  --card-border: #30363d !important;
-  --secondary: rgba(88, 166, 255, 0.10) !important;
-  --secondary-foreground: #c9d1d9 !important;
-  --muted: rgba(110, 118, 129, 0.14) !important;
-  --muted-foreground: #8b949e !important;
-  --primary: #58a6ff !important;
-  --nb-composer-bg: #161b22;
-}
-
-/* --- 暗夜预设 10：Gruvbox Dark --- */
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"],
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] body {
-  --ag-theme-sidebar: #1d2021 !important;
-  --background: #282828 !important;
-  --content: #282828 !important;
-  --shell: #1d2021 !important;
-  --foreground: #ebdbb2 !important;
-  --sidebar: #1d2021 !important;
-  --sidebar-secondary: #3c3836 !important;
-  --sidebar-muted: #32302f !important;
-  --sidebar-border: rgba(235, 219, 178, 0.14) !important;
-  --border: rgba(235, 219, 178, 0.16) !important;
-  --vscode-sideBar-background: #1d2021 !important;
-  --card: #32302f !important;
-  --card-border: rgba(235, 219, 178, 0.16) !important;
-  --secondary: rgba(250, 189, 47, 0.12) !important;
-  --secondary-foreground: #d5c4a1 !important;
-  --muted: rgba(235, 219, 178, 0.06) !important;
-  --muted-foreground: #a89984 !important;
-  --primary: #fabd2f !important;
-  --nb-composer-bg: #32302f;
-}
-
-/* --- 暗夜预设 11：⌘ Codex Dark --- */
+/* --- 暗夜预设 4：⌘ Codex Dark --- */
 html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"],
 html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
   --ag-theme-sidebar: #181818 !important;
@@ -2481,6 +2304,7 @@ html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
   --muted-foreground: #9b9b9b !important;
   --primary: #3a83f7 !important;
   --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #ad7bf9 !important;
   --link: #3a83f7 !important;
   --code-foreground: #6aa6ff !important;
   --success: #40c977 !important;
@@ -2490,23 +2314,591 @@ html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] body {
   --nb-composer-bg: #1c1c1c;
 }
 
-/* 暗夜新预设侧边栏通用背景绑定 */
-html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="nord"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="nord"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] aside,
-html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] .bg-sidebar,
-html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] aside {
+/* --- 暗夜预设：GitPulse 暗夜 (gitpulse-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="gitpulse-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="gitpulse-dark"] body {
+  --ag-theme-sidebar: #1a1c22 !important;
+  --background: #202229 !important;
+  --content: #202229 !important;
+  --shell: #1a1c22 !important;
+  --foreground: #eef0f4 !important;
+  --sidebar: #1a1c22 !important;
+  --sidebar-secondary: #2d313c !important;
+  --sidebar-muted: #272a33 !important;
+  --sidebar-border: rgba(255, 255, 255, 0.09) !important;
+  --border: rgba(255, 255, 255, 0.09) !important;
+  --vscode-sideBar-background: #1a1c22 !important;
+  --card: #272a33 !important;
+  --card-border: rgba(255, 255, 255, 0.09) !important;
+  --secondary: rgba(76, 154, 255, 0.15) !important;
+  --secondary-foreground: #a7aebc !important;
+  --muted: #2d313c !important;
+  --muted-foreground: #747b8a !important;
+  --primary: #4c9aff !important;
+  --nb-sb-accent-2: #34d399 !important;
+  --link: #4c9aff !important;
+  --success: #34d399 !important;
+  --warning: #f59e0b !important;
+  --error: #f87171 !important;
+  --nb-composer-bg: #272a33;
+}
+
+/* --- 暗夜预设：GitHub Dark (github-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] body {
+  --ag-theme-sidebar: #0d1117 !important;
+  --background: #0d1117 !important;
+  --content: #0d1117 !important;
+  --shell: #0d1117 !important;
+  --foreground: #e6edf3 !important;
+  --sidebar: #0d1117 !important;
+  --sidebar-secondary: #1c2128 !important;
+  --sidebar-muted: #161b22 !important;
+  --sidebar-border: #30363d !important;
+  --border: #30363d !important;
+  --vscode-sideBar-background: #0d1117 !important;
+  --card: #161b22 !important;
+  --card-border: #30363d !important;
+  --secondary: rgba(88, 166, 255, 0.15) !important;
+  --secondary-foreground: #8b949e !important;
+  --muted: #1c2128 !important;
+  --muted-foreground: #6e7681 !important;
+  --primary: #58a6ff !important;
+  --nb-sb-accent-2: #a371f7 !important;
+  --link: #58a6ff !important;
+  --success: #3fb950 !important;
+  --warning: #d29922 !important;
+  --error: #f85149 !important;
+  --nb-composer-bg: #161b22;
+}
+
+/* --- 暗夜预设：IDEA Darcula (idea-darcula) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="idea-darcula"],
+html[data-ag-color-scheme="dark"][data-ag-preset="idea-darcula"] body {
+  --ag-theme-sidebar: #2b2b2b !important;
+  --background: #2b2b2b !important;
+  --content: #2b2b2b !important;
+  --shell: #2b2b2b !important;
+  --foreground: #dfe1e5 !important;
+  --sidebar: #2b2b2b !important;
+  --sidebar-secondary: #3c3f41 !important;
+  --sidebar-muted: #313335 !important;
+  --sidebar-border: rgba(255, 255, 255, 0.09) !important;
+  --border: rgba(255, 255, 255, 0.09) !important;
+  --vscode-sideBar-background: #2b2b2b !important;
+  --card: #313335 !important;
+  --card-border: rgba(255, 255, 255, 0.09) !important;
+  --secondary: rgba(104, 151, 187, 0.18) !important;
+  --secondary-foreground: #a9b7c6 !important;
+  --muted: #3c3f41 !important;
+  --muted-foreground: #787b80 !important;
+  --primary: #6897bb !important;
+  --nb-sb-accent-2: #cc7832 !important;
+  --link: #6897bb !important;
+  --success: #6a8759 !important;
+  --warning: #cc7832 !important;
+  --error: #e06c75 !important;
+  --nb-composer-bg: #313335;
+}
+
+/* --- 暗夜预设：Dracula 德古拉 (dracula) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="dracula"],
+html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] body {
+  --ag-theme-sidebar: #21222c !important;
+  --background: #282a36 !important;
+  --content: #282a36 !important;
+  --shell: #21222c !important;
+  --foreground: #f8f8f2 !important;
+  --sidebar: #21222c !important;
+  --sidebar-secondary: #343746 !important;
+  --sidebar-muted: #2e303e !important;
+  --sidebar-border: rgba(189, 147, 249, 0.15) !important;
+  --border: rgba(189, 147, 249, 0.15) !important;
+  --vscode-sideBar-background: #21222c !important;
+  --card: #2e303e !important;
+  --card-border: rgba(189, 147, 249, 0.15) !important;
+  --secondary: rgba(189, 147, 249, 0.16) !important;
+  --secondary-foreground: #c7cde8 !important;
+  --muted: #343746 !important;
+  --muted-foreground: #7c85a6 !important;
+  --primary: #bd93f9 !important;
+  --nb-sb-accent-2: #ff79c6 !important;
+  --link: #bd93f9 !important;
+  --success: #50fa7b !important;
+  --warning: #ffb86c !important;
+  --error: #ff5555 !important;
+  --nb-composer-bg: #2e303e;
+}
+
+/* --- 暗夜预设：Sublime Monokai (sublime-monokai) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="sublime-monokai"],
+html[data-ag-color-scheme="dark"][data-ag-preset="sublime-monokai"] body {
+  --ag-theme-sidebar: #1e1f1c !important;
+  --background: #272822 !important;
+  --content: #272822 !important;
+  --shell: #1e1f1c !important;
+  --foreground: #f8f8f2 !important;
+  --sidebar: #1e1f1c !important;
+  --sidebar-secondary: #383a30 !important;
+  --sidebar-muted: #2f3129 !important;
+  --sidebar-border: rgba(248, 248, 242, 0.09) !important;
+  --border: rgba(248, 248, 242, 0.09) !important;
+  --vscode-sideBar-background: #1e1f1c !important;
+  --card: #2f3129 !important;
+  --card-border: rgba(248, 248, 242, 0.09) !important;
+  --secondary: rgba(102, 217, 239, 0.15) !important;
+  --secondary-foreground: #cfcfc2 !important;
+  --muted: #383a30 !important;
+  --muted-foreground: #8f908a !important;
+  --primary: #66d9ef !important;
+  --nb-sb-accent-2: #f92672 !important;
+  --link: #66d9ef !important;
+  --success: #a6e22e !important;
+  --warning: #fd971f !important;
+  --error: #f92672 !important;
+  --nb-composer-bg: #2f3129;
+}
+
+/* --- 暗夜预设：Tokyo Night (tokyo-night) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"],
+html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] body {
+  --ag-theme-sidebar: #16161e !important;
+  --background: #1a1b26 !important;
+  --content: #1a1b26 !important;
+  --shell: #16161e !important;
+  --foreground: #c0caf5 !important;
+  --sidebar: #16161e !important;
+  --sidebar-secondary: #24283b !important;
+  --sidebar-muted: #202331 !important;
+  --sidebar-border: rgba(122, 162, 247, 0.13) !important;
+  --border: rgba(122, 162, 247, 0.13) !important;
+  --vscode-sideBar-background: #16161e !important;
+  --card: #202331 !important;
+  --card-border: rgba(122, 162, 247, 0.13) !important;
+  --secondary: rgba(122, 162, 247, 0.16) !important;
+  --secondary-foreground: #9aa5ce !important;
+  --muted: #24283b !important;
+  --muted-foreground: #656e94 !important;
+  --primary: #7aa2f7 !important;
+  --nb-sb-accent-2: #bb9af7 !important;
+  --link: #7aa2f7 !important;
+  --success: #9ece6a !important;
+  --warning: #e0af68 !important;
+  --error: #f7768e !important;
+  --nb-composer-bg: #202331;
+}
+
+/* --- 暗夜预设：One Dark Pro (one-dark-pro) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"],
+html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] body {
+  --ag-theme-sidebar: #21252b !important;
+  --background: #282c34 !important;
+  --content: #282c34 !important;
+  --shell: #21252b !important;
+  --foreground: #e5e9f0 !important;
+  --sidebar: #21252b !important;
+  --sidebar-secondary: #363c48 !important;
+  --sidebar-muted: #2f343f !important;
+  --sidebar-border: rgba(171, 178, 191, 0.12) !important;
+  --border: rgba(171, 178, 191, 0.12) !important;
+  --vscode-sideBar-background: #21252b !important;
+  --card: #2f343f !important;
+  --card-border: rgba(171, 178, 191, 0.12) !important;
+  --secondary: rgba(97, 175, 239, 0.16) !important;
+  --secondary-foreground: #abb2bf !important;
+  --muted: #363c48 !important;
+  --muted-foreground: #7f848e !important;
+  --primary: #61afef !important;
+  --nb-sb-accent-2: #c678dd !important;
+  --link: #61afef !important;
+  --success: #98c379 !important;
+  --warning: #e5c07b !important;
+  --error: #e06c75 !important;
+  --nb-composer-bg: #2f343f;
+}
+
+/* --- 暗夜预设：Catppuccin Mocha (catppuccin-mocha) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"],
+html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] body {
+  --ag-theme-sidebar: #181825 !important;
+  --background: #1e1e2e !important;
+  --content: #1e1e2e !important;
+  --shell: #181825 !important;
+  --foreground: #cdd6f4 !important;
+  --sidebar: #181825 !important;
+  --sidebar-secondary: #313244 !important;
+  --sidebar-muted: #262639 !important;
+  --sidebar-border: rgba(180, 190, 254, 0.12) !important;
+  --border: rgba(180, 190, 254, 0.12) !important;
+  --vscode-sideBar-background: #181825 !important;
+  --card: #262639 !important;
+  --card-border: rgba(180, 190, 254, 0.12) !important;
+  --secondary: rgba(137, 180, 250, 0.16) !important;
+  --secondary-foreground: #a6adc8 !important;
+  --muted: #313244 !important;
+  --muted-foreground: #7f849c !important;
+  --primary: #89b4fa !important;
+  --nb-sb-accent-2: #f9e2af !important;
+  --link: #89b4fa !important;
+  --success: #a6e3a1 !important;
+  --warning: #f9e2af !important;
+  --error: #f38ba8 !important;
+  --nb-composer-bg: #262639;
+}
+
+/* --- 暗夜预设：Nord 极光暗夜 (nord-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="nord-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="nord-dark"] body,
+html[data-ag-color-scheme="dark"][data-ag-preset="nord"],
+html[data-ag-color-scheme="dark"][data-ag-preset="nord"] body {
+  --ag-theme-sidebar: #272c36 !important;
+  --background: #2e3440 !important;
+  --content: #2e3440 !important;
+  --shell: #272c36 !important;
+  --foreground: #eceff4 !important;
+  --sidebar: #272c36 !important;
+  --sidebar-secondary: #3b4252 !important;
+  --sidebar-muted: #363d4c !important;
+  --sidebar-border: rgba(216, 222, 233, 0.11) !important;
+  --border: rgba(216, 222, 233, 0.11) !important;
+  --vscode-sideBar-background: #272c36 !important;
+  --card: #363d4c !important;
+  --card-border: rgba(216, 222, 233, 0.11) !important;
+  --secondary: rgba(136, 192, 208, 0.16) !important;
+  --secondary-foreground: #d8dee9 !important;
+  --muted: #3b4252 !important;
+  --muted-foreground: #8b95a8 !important;
+  --primary: #88c0d0 !important;
+  --nb-sb-accent-2: #81a1c1 !important;
+  --link: #88c0d0 !important;
+  --success: #a3be8c !important;
+  --warning: #ebcb8b !important;
+  --error: #bf616a !important;
+  --nb-composer-bg: #363d4c;
+}
+
+/* --- 暗夜预设：Gruvbox Dark (gruvbox-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] body {
+  --ag-theme-sidebar: #222424 !important;
+  --background: #282828 !important;
+  --content: #282828 !important;
+  --shell: #222424 !important;
+  --foreground: #ebdbb2 !important;
+  --sidebar: #222424 !important;
+  --sidebar-secondary: #3c3836 !important;
+  --sidebar-muted: #32302f !important;
+  --sidebar-border: rgba(235, 219, 178, 0.11) !important;
+  --border: rgba(235, 219, 178, 0.11) !important;
+  --vscode-sideBar-background: #222424 !important;
+  --card: #32302f !important;
+  --card-border: rgba(235, 219, 178, 0.11) !important;
+  --secondary: rgba(131, 165, 152, 0.16) !important;
+  --secondary-foreground: #d5c4a1 !important;
+  --muted: #3c3836 !important;
+  --muted-foreground: #a89984 !important;
+  --primary: #83a598 !important;
+  --nb-sb-accent-2: #fabd2f !important;
+  --link: #83a598 !important;
+  --success: #b8bb26 !important;
+  --warning: #fabd2f !important;
+  --error: #fb4934 !important;
+  --nb-composer-bg: #32302f;
+}
+
+/* --- 暗夜预设：Solarized Dark (solarized-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="solarized-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="solarized-dark"] body {
+  --ag-theme-sidebar: #00212b !important;
+  --background: #002b36 !important;
+  --content: #002b36 !important;
+  --shell: #00212b !important;
+  --foreground: #eee8d5 !important;
+  --sidebar: #00212b !important;
+  --sidebar-secondary: #0c414f !important;
+  --sidebar-muted: #073642 !important;
+  --sidebar-border: rgba(147, 161, 161, 0.16) !important;
+  --border: rgba(147, 161, 161, 0.16) !important;
+  --vscode-sideBar-background: #00212b !important;
+  --card: #073642 !important;
+  --card-border: rgba(147, 161, 161, 0.16) !important;
+  --secondary: rgba(38, 139, 210, 0.18) !important;
+  --secondary-foreground: #93a1a1 !important;
+  --muted: #0c414f !important;
+  --muted-foreground: #657b83 !important;
+  --primary: #268bd2 !important;
+  --nb-sb-accent-2: #2aa198 !important;
+  --link: #268bd2 !important;
+  --success: #2aa198 !important;
+  --warning: #b58900 !important;
+  --error: #dc322f !important;
+  --nb-composer-bg: #073642;
+}
+
+/* --- 暗夜预设：Rosé Pine (rose-pine) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="rose-pine"],
+html[data-ag-color-scheme="dark"][data-ag-preset="rose-pine"] body {
+  --ag-theme-sidebar: #191724 !important;
+  --background: #1f1d2e !important;
+  --content: #1f1d2e !important;
+  --shell: #191724 !important;
+  --foreground: #e0def4 !important;
+  --sidebar: #191724 !important;
+  --sidebar-secondary: #2e2a45 !important;
+  --sidebar-muted: #26233a !important;
+  --sidebar-border: rgba(224, 222, 244, 0.11) !important;
+  --border: rgba(224, 222, 244, 0.11) !important;
+  --vscode-sideBar-background: #191724 !important;
+  --card: #26233a !important;
+  --card-border: rgba(224, 222, 244, 0.11) !important;
+  --secondary: rgba(196, 167, 231, 0.16) !important;
+  --secondary-foreground: #908caa !important;
+  --muted: #2e2a45 !important;
+  --muted-foreground: #6e6a86 !important;
+  --primary: #c4a7e7 !important;
+  --nb-sb-accent-2: #f6c177 !important;
+  --link: #c4a7e7 !important;
+  --success: #9ccfd8 !important;
+  --warning: #f6c177 !important;
+  --error: #eb6f92 !important;
+  --nb-composer-bg: #26233a;
+}
+
+/* --- 暗夜预设：Kanagawa 浮世绘 (kanagawa-wave) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="kanagawa-wave"],
+html[data-ag-color-scheme="dark"][data-ag-preset="kanagawa-wave"] body {
+  --ag-theme-sidebar: #16161d !important;
+  --background: #1f1f28 !important;
+  --content: #1f1f28 !important;
+  --shell: #16161d !important;
+  --foreground: #dcd7ba !important;
+  --sidebar: #16161d !important;
+  --sidebar-secondary: #323241 !important;
+  --sidebar-muted: #2a2a37 !important;
+  --sidebar-border: rgba(220, 215, 186, 0.11) !important;
+  --border: rgba(220, 215, 186, 0.11) !important;
+  --vscode-sideBar-background: #16161d !important;
+  --card: #2a2a37 !important;
+  --card-border: rgba(220, 215, 186, 0.11) !important;
+  --secondary: rgba(126, 156, 216, 0.16) !important;
+  --secondary-foreground: #c8c093 !important;
+  --muted: #323241 !important;
+  --muted-foreground: #727169 !important;
+  --primary: #7e9cd8 !important;
+  --nb-sb-accent-2: #e6c384 !important;
+  --link: #7e9cd8 !important;
+  --success: #98bb6c !important;
+  --warning: #e6c384 !important;
+  --error: #e46876 !important;
+  --nb-composer-bg: #2a2a37;
+}
+
+/* --- 暗夜预设：Everforest 暮林 (everforest-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="everforest-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="everforest-dark"] body {
+  --ag-theme-sidebar: #272e33 !important;
+  --background: #2d353b !important;
+  --content: #2d353b !important;
+  --shell: #272e33 !important;
+  --foreground: #d3c6aa !important;
+  --sidebar: #272e33 !important;
+  --sidebar-secondary: #3d484d !important;
+  --sidebar-muted: #343f44 !important;
+  --sidebar-border: rgba(211, 198, 170, 0.11) !important;
+  --border: rgba(211, 198, 170, 0.11) !important;
+  --vscode-sideBar-background: #272e33 !important;
+  --card: #343f44 !important;
+  --card-border: rgba(211, 198, 170, 0.11) !important;
+  --secondary: rgba(127, 187, 179, 0.16) !important;
+  --secondary-foreground: #a7b0a5 !important;
+  --muted: #3d484d !important;
+  --muted-foreground: #7a8478 !important;
+  --primary: #7fbbb3 !important;
+  --nb-sb-accent-2: #a7c080 !important;
+  --link: #7fbbb3 !important;
+  --success: #a7c080 !important;
+  --warning: #dbbc7f !important;
+  --error: #e67e80 !important;
+  --nb-composer-bg: #343f44;
+}
+
+/* --- 暗夜预设：Night Owl 夜枭 (night-owl) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="night-owl"],
+html[data-ag-color-scheme="dark"][data-ag-preset="night-owl"] body {
+  --ag-theme-sidebar: #01111d !important;
+  --background: #011627 !important;
+  --content: #011627 !important;
+  --shell: #01111d !important;
+  --foreground: #d6deeb !important;
+  --sidebar: #01111d !important;
+  --sidebar-secondary: #112d45 !important;
+  --sidebar-muted: #0b253a !important;
+  --sidebar-border: rgba(130, 170, 255, 0.14) !important;
+  --border: rgba(130, 170, 255, 0.14) !important;
+  --vscode-sideBar-background: #01111d !important;
+  --card: #0b253a !important;
+  --card-border: rgba(130, 170, 255, 0.14) !important;
+  --secondary: rgba(130, 170, 255, 0.16) !important;
+  --secondary-foreground: #98aec7 !important;
+  --muted: #112d45 !important;
+  --muted-foreground: #637777 !important;
+  --primary: #82aaff !important;
+  --nb-sb-accent-2: #22da6e !important;
+  --link: #82aaff !important;
+  --success: #22da6e !important;
+  --warning: #ecc48d !important;
+  --error: #ef5350 !important;
+  --nb-composer-bg: #0b253a;
+}
+
+/* --- 暗夜预设：Ayu Mirage 幻影 (ayu-mirage) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="ayu-mirage"],
+html[data-ag-color-scheme="dark"][data-ag-preset="ayu-mirage"] body {
+  --ag-theme-sidebar: #1a1f29 !important;
+  --background: #1f2430 !important;
+  --content: #1f2430 !important;
+  --shell: #1a1f29 !important;
+  --foreground: #cbccc6 !important;
+  --sidebar: #1a1f29 !important;
+  --sidebar-secondary: #2c3342 !important;
+  --sidebar-muted: #252b38 !important;
+  --sidebar-border: rgba(203, 204, 198, 0.11) !important;
+  --border: rgba(203, 204, 198, 0.11) !important;
+  --vscode-sideBar-background: #1a1f29 !important;
+  --card: #252b38 !important;
+  --card-border: rgba(203, 204, 198, 0.11) !important;
+  --secondary: rgba(115, 208, 255, 0.16) !important;
+  --secondary-foreground: #9aa3b2 !important;
+  --muted: #2c3342 !important;
+  --muted-foreground: #707a8c !important;
+  --primary: #73d0ff !important;
+  --nb-sb-accent-2: #ffcc66 !important;
+  --link: #73d0ff !important;
+  --success: #bae67e !important;
+  --warning: #ffcc66 !important;
+  --error: #f28779 !important;
+  --nb-composer-bg: #252b38;
+}
+
+/* --- 暗夜预设：Material Ocean (material-ocean) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="material-ocean"],
+html[data-ag-color-scheme="dark"][data-ag-preset="material-ocean"] body {
+  --ag-theme-sidebar: #090b10 !important;
+  --background: #0f111a !important;
+  --content: #0f111a !important;
+  --shell: #090b10 !important;
+  --foreground: #eeffff !important;
+  --sidebar: #090b10 !important;
+  --sidebar-secondary: #1e2334 !important;
+  --sidebar-muted: #181c2a !important;
+  --sidebar-border: rgba(143, 147, 162, 0.14) !important;
+  --border: rgba(143, 147, 162, 0.14) !important;
+  --vscode-sideBar-background: #090b10 !important;
+  --card: #181c2a !important;
+  --card-border: rgba(143, 147, 162, 0.14) !important;
+  --secondary: rgba(130, 170, 255, 0.16) !important;
+  --secondary-foreground: #a6accd !important;
+  --muted: #1e2334 !important;
+  --muted-foreground: #676e95 !important;
+  --primary: #82aaff !important;
+  --nb-sb-accent-2: #ffcb6b !important;
+  --link: #82aaff !important;
+  --success: #c3e88d !important;
+  --warning: #ffcb6b !important;
+  --error: #f07178 !important;
+  --nb-composer-bg: #181c2a;
+}
+
+/* --- 暗夜预设：Catppuccin Macchiato (catppuccin-macchiato) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-macchiato"],
+html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-macchiato"] body {
+  --ag-theme-sidebar: #1e2030 !important;
+  --background: #24273a !important;
+  --content: #24273a !important;
+  --shell: #1e2030 !important;
+  --foreground: #cad3f5 !important;
+  --sidebar: #1e2030 !important;
+  --sidebar-secondary: #363a4f !important;
+  --sidebar-muted: #2c3047 !important;
+  --sidebar-border: rgba(202, 211, 245, 0.12) !important;
+  --border: rgba(202, 211, 245, 0.12) !important;
+  --vscode-sideBar-background: #1e2030 !important;
+  --card: #2c3047 !important;
+  --card-border: rgba(202, 211, 245, 0.12) !important;
+  --secondary: rgba(138, 173, 244, 0.16) !important;
+  --secondary-foreground: #a5adcb !important;
+  --muted: #363a4f !important;
+  --muted-foreground: #8087a2 !important;
+  --primary: #8aadf4 !important;
+  --nb-sb-accent-2: #eed49f !important;
+  --link: #8aadf4 !important;
+  --success: #a6da95 !important;
+  --warning: #eed49f !important;
+  --error: #ed8796 !important;
+  --nb-composer-bg: #2c3047;
+}
+
+/* --- 暗夜预设：Vesper 暮光琥珀 (vesper-dark) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="vesper-dark"],
+html[data-ag-color-scheme="dark"][data-ag-preset="vesper-dark"] body {
+  --ag-theme-sidebar: #101010 !important;
+  --background: #141414 !important;
+  --content: #141414 !important;
+  --shell: #101010 !important;
+  --foreground: #f2f2f2 !important;
+  --sidebar: #101010 !important;
+  --sidebar-secondary: #242424 !important;
+  --sidebar-muted: #1c1c1c !important;
+  --sidebar-border: rgba(255, 255, 255, 0.10) !important;
+  --border: rgba(255, 255, 255, 0.10) !important;
+  --vscode-sideBar-background: #101010 !important;
+  --card: #1c1c1c !important;
+  --card-border: rgba(255, 255, 255, 0.10) !important;
+  --secondary: rgba(160, 160, 160, 0.16) !important;
+  --secondary-foreground: #b0b0b0 !important;
+  --muted: #242424 !important;
+  --muted-foreground: #7e7e7e !important;
+  --primary: #ffc799 !important;
+  --nb-sb-accent-2: #99ffe4 !important;
+  --link: #ffc799 !important;
+  --success: #99ffe4 !important;
+  --warning: #ffc799 !important;
+  --error: #ff8080 !important;
+  --nb-composer-bg: #1c1c1c;
+}
+
+/* --- 暗夜预设：SynthWave '84 (synthwave-84) --- */
+html[data-ag-color-scheme="dark"][data-ag-preset="synthwave-84"],
+html[data-ag-color-scheme="dark"][data-ag-preset="synthwave-84"] body {
+  --ag-theme-sidebar: #201730 !important;
+  --background: #262335 !important;
+  --content: #262335 !important;
+  --shell: #201730 !important;
+  --foreground: #f8f8f2 !important;
+  --sidebar: #201730 !important;
+  --sidebar-secondary: #37314e !important;
+  --sidebar-muted: #2f2a42 !important;
+  --sidebar-border: rgba(255, 126, 219, 0.16) !important;
+  --border: rgba(255, 126, 219, 0.16) !important;
+  --vscode-sideBar-background: #201730 !important;
+  --card: #2f2a42 !important;
+  --card-border: rgba(255, 126, 219, 0.16) !important;
+  --secondary: rgba(54, 249, 246, 0.15) !important;
+  --secondary-foreground: #c9c0e6 !important;
+  --muted: #37314e !important;
+  --muted-foreground: #848bbd !important;
+  --primary: #36f9f6 !important;
+  --nb-sb-accent-2: #fede5d !important;
+  --link: #36f9f6 !important;
+  --success: #72f1b8 !important;
+  --warning: #fede5d !important;
+  --error: #fe4450 !important;
+  --nb-composer-bg: #2f2a42;
+}
+
+/* 暗夜全部 24 款预设侧边栏统一绑定 */
+html[data-ag-color-scheme="dark"][data-ag-preset] .bg-sidebar,
+html[data-ag-color-scheme="dark"][data-ag-preset] aside {
   background-color: var(--ag-theme-sidebar) !important;
 }
 
@@ -2594,183 +2986,10 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="default"] body {
   color: #1f1f1f !important;
 }
 
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="default"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="default"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="default"] .agy-shell,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="default"] .agy-inset-shell {
-  --shell-canvas: #f4f6fa !important;
-  background-color: #f4f6fa !important;
-}
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="high-contrast"] { --primary: #8a5a2b !important; --nb-sb-accent-2: #6e4526 !important; }
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="claude-desktop-purewhite"] { --primary: #1a73e8 !important; --nb-sb-accent-2: #6e40c9 !important; }
 
-/* --- 日间预设 4：Catppuccin Latte --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] body {
-  --ag-theme-sidebar: #e6e9ef !important;
-  --background: #eff1f5 !important;
-  --content: #eff1f5 !important;
-  --shell: #e6e9ef !important;
-  --foreground: #4c4f69 !important;
-  --sidebar: #e6e9ef !important;
-  --sidebar-secondary: #dce0e8 !important;
-  --sidebar-muted: #e6e9ef !important;
-  --sidebar-border: rgba(76, 79, 105, 0.14) !important;
-  --border: rgba(76, 79, 105, 0.16) !important;
-  --vscode-sideBar-background: #e6e9ef !important;
-  --card: #ffffff !important;
-  --card-border: rgba(76, 79, 105, 0.14) !important;
-  --secondary: rgba(30, 102, 245, 0.08) !important;
-  --secondary-foreground: #5c5f77 !important;
-  --muted: rgba(76, 79, 105, 0.06) !important;
-  --muted-foreground: #6c6f85 !important;
-  --primary: #1e66f5 !important;
-  --nb-composer-bg-light: #ffffff;
-}
-
-/* --- 日间预设 5：GitHub Light --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"] body {
-  --ag-theme-sidebar: #f6f8fa !important;
-  --background: #ffffff !important;
-  --content: #ffffff !important;
-  --shell: #f6f8fa !important;
-  --foreground: #1f2328 !important;
-  --sidebar: #f6f8fa !important;
-  --sidebar-secondary: #eef1f4 !important;
-  --sidebar-muted: #f6f8fa !important;
-  --sidebar-border: #d0d7de !important;
-  --border: #d0d7de !important;
-  --vscode-sideBar-background: #f6f8fa !important;
-  --card: #ffffff !important;
-  --card-border: #d0d7de !important;
-  --secondary: rgba(9, 105, 218, 0.08) !important;
-  --secondary-foreground: #424a53 !important;
-  --muted: rgba(175, 184, 193, 0.2) !important;
-  --muted-foreground: #656d76 !important;
-  --primary: #0969da !important;
-  --nb-composer-bg-light: #ffffff;
-}
-
-/* --- 日间预设 6：Solarized Light --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"] body {
-  --ag-theme-sidebar: #eee8d5 !important;
-  --background: #fdf6e3 !important;
-  --content: #fdf6e3 !important;
-  --shell: #eee8d5 !important;
-  --foreground: #3b4b52 !important;
-  --sidebar: #eee8d5 !important;
-  --sidebar-secondary: #e5dec9 !important;
-  --sidebar-muted: #eee8d5 !important;
-  --sidebar-border: rgba(101, 123, 131, 0.22) !important;
-  --border: rgba(101, 123, 131, 0.22) !important;
-  --vscode-sideBar-background: #eee8d5 !important;
-  --card: #fffaf0 !important;
-  --card-border: rgba(101, 123, 131, 0.2) !important;
-  --secondary: rgba(38, 139, 210, 0.10) !important;
-  --secondary-foreground: #586e75 !important;
-  --muted: rgba(147, 161, 161, 0.14) !important;
-  --muted-foreground: #657b83 !important;
-  --primary: #268bd2 !important;
-  --nb-composer-bg-light: #fffdf6;
-}
-
-/* --- 日间预设 7：Tokyo Night Day --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] body {
-  --ag-theme-sidebar: #d5d6db !important;
-  --background: #e1e2e7 !important;
-  --content: #e1e2e7 !important;
-  --shell: #d5d6db !important;
-  --foreground: #3760bf !important;
-  --sidebar: #d5d6db !important;
-  --sidebar-secondary: #c8cad1 !important;
-  --sidebar-muted: #d5d6db !important;
-  --sidebar-border: rgba(55, 96, 191, 0.16) !important;
-  --border: rgba(55, 96, 191, 0.18) !important;
-  --vscode-sideBar-background: #d5d6db !important;
-  --card: #ebecf0 !important;
-  --card-border: rgba(55, 96, 191, 0.16) !important;
-  --secondary: rgba(46, 125, 233, 0.10) !important;
-  --secondary-foreground: #36415c !important;
-  --muted: rgba(55, 96, 191, 0.08) !important;
-  --muted-foreground: #6172b0 !important;
-  --primary: #2e7de9 !important;
-  --nb-composer-bg-light: #f2f3f7;
-}
-
-/* --- 日间预设 8：Rosé Pine Dawn --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] body {
-  --ag-theme-sidebar: #f2e9e1 !important;
-  --background: #faf4ed !important;
-  --content: #faf4ed !important;
-  --shell: #f2e9e1 !important;
-  --foreground: #575279 !important;
-  --sidebar: #f2e9e1 !important;
-  --sidebar-secondary: #eae0d6 !important;
-  --sidebar-muted: #f2e9e1 !important;
-  --sidebar-border: rgba(87, 82, 121, 0.14) !important;
-  --border: rgba(87, 82, 121, 0.16) !important;
-  --vscode-sideBar-background: #f2e9e1 !important;
-  --card: #fffaf3 !important;
-  --card-border: rgba(87, 82, 121, 0.14) !important;
-  --secondary: rgba(180, 99, 122, 0.10) !important;
-  --secondary-foreground: #6e6a86 !important;
-  --muted: rgba(152, 147, 165, 0.12) !important;
-  --muted-foreground: #797593 !important;
-  --primary: #b4637a !important;
-  --nb-composer-bg-light: #fffaf3;
-}
-
-/* --- 日间预设 9：Nord Snow Storm --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] body {
-  --ag-theme-sidebar: #e5e9f0 !important;
-  --background: #eceff4 !important;
-  --content: #eceff4 !important;
-  --shell: #e5e9f0 !important;
-  --foreground: #2e3440 !important;
-  --sidebar: #e5e9f0 !important;
-  --sidebar-secondary: #d8dee9 !important;
-  --sidebar-muted: #e5e9f0 !important;
-  --sidebar-border: rgba(46, 52, 64, 0.14) !important;
-  --border: rgba(46, 52, 64, 0.15) !important;
-  --vscode-sideBar-background: #e5e9f0 !important;
-  --card: #f8fafc !important;
-  --card-border: rgba(46, 52, 64, 0.12) !important;
-  --secondary: rgba(94, 129, 172, 0.11) !important;
-  --secondary-foreground: #3b4252 !important;
-  --muted: rgba(76, 86, 106, 0.08) !important;
-  --muted-foreground: #4c566a !important;
-  --primary: #5e81ac !important;
-  --nb-composer-bg-light: #f8fafc;
-}
-
-/* --- 日间预设 10：Everforest Light --- */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"],
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] body {
-  --ag-theme-sidebar: #f4f0d9 !important;
-  --background: #fdf6e3 !important;
-  --content: #fdf6e3 !important;
-  --shell: #f4f0d9 !important;
-  --foreground: #5c6a72 !important;
-  --sidebar: #f4f0d9 !important;
-  --sidebar-secondary: #efebd4 !important;
-  --sidebar-muted: #f4f0d9 !important;
-  --sidebar-border: rgba(92, 106, 114, 0.16) !important;
-  --border: rgba(92, 106, 114, 0.18) !important;
-  --vscode-sideBar-background: #f4f0d9 !important;
-  --card: #fffbef !important;
-  --card-border: rgba(92, 106, 114, 0.16) !important;
-  --secondary: rgba(141, 161, 1, 0.10) !important;
-  --secondary-foreground: #708089 !important;
-  --muted: rgba(147, 159, 145, 0.14) !important;
-  --muted-foreground: #829181 !important;
-  --primary: #8da101 !important;
-  --nb-composer-bg-light: #fffbef;
-}
-
-/* --- 日间预设 11：⌘ Codex Light --- */
+/* --- 日间预设 4：⌘ Codex Light --- */
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"],
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] body {
   --ag-theme-sidebar: #fafafa !important;
@@ -2792,6 +3011,7 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] body {
   --muted-foreground: #696d75 !important;
   --primary: #3a83f7 !important;
   --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #924ff7 !important;
   --link: #3a83f7 !important;
   --code-foreground: #0169cc !important;
   --success: #00a240 !important;
@@ -2803,30 +3023,627 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] body {
   color: #1a1c1f !important;
 }
 
-/* 日间新预设侧边栏与背景统一绑定 */
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] aside {
+/* --- 日间预设：GitPulse 晨曦 (gitpulse-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="gitpulse-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="gitpulse-light"] body {
+  --ag-theme-sidebar: #f1f3f6 !important;
+  --background: #fcfcfd !important;
+  --content: #fcfcfd !important;
+  --shell: #f1f3f6 !important;
+  --foreground: #1f2430 !important;
+  --sidebar: #f1f3f6 !important;
+  --sidebar-secondary: #eef1f5 !important;
+  --sidebar-muted: #f1f3f6 !important;
+  --sidebar-border: rgba(0, 0, 0, 0.08) !important;
+  --border: rgba(0, 0, 0, 0.08) !important;
+  --vscode-sideBar-background: #f1f3f6 !important;
+  --card: #ffffff !important;
+  --card-border: rgba(0, 0, 0, 0.08) !important;
+  --secondary: rgba(37, 99, 235, 0.11) !important;
+  --secondary-foreground: #575e6b !important;
+  --muted: #eef1f5 !important;
+  --muted-foreground: #7a8291 !important;
+  --primary: #2563eb !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #10b981 !important;
+  --link: #2563eb !important;
+  --success: #10b981 !important;
+  --warning: #d97706 !important;
+  --error: #dc2626 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：GitHub Light (github-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"] body {
+  --ag-theme-sidebar: #f6f8fa !important;
+  --background: #ffffff !important;
+  --content: #ffffff !important;
+  --shell: #f6f8fa !important;
+  --foreground: #1f2328 !important;
+  --sidebar: #f6f8fa !important;
+  --sidebar-secondary: #f6f8fa !important;
+  --sidebar-muted: #f6f8fa !important;
+  --sidebar-border: #d0d7de !important;
+  --border: #d0d7de !important;
+  --vscode-sideBar-background: #f6f8fa !important;
+  --card: #ffffff !important;
+  --card-border: #d0d7de !important;
+  --secondary: rgba(9, 105, 218, 0.11) !important;
+  --secondary-foreground: #57606a !important;
+  --muted: #f6f8fa !important;
+  --muted-foreground: #6e7781 !important;
+  --primary: #0969da !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #8250df !important;
+  --link: #0969da !important;
+  --success: #1a7f37 !important;
+  --warning: #9a6700 !important;
+  --error: #cf222e !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：IDEA IntelliJ Light (idea-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="idea-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="idea-light"] body {
+  --ag-theme-sidebar: #ebecf0 !important;
+  --background: #f7f8fa !important;
+  --content: #f7f8fa !important;
+  --shell: #ebecf0 !important;
+  --foreground: #1e1f22 !important;
+  --sidebar: #ebecf0 !important;
+  --sidebar-secondary: #eff1f5 !important;
+  --sidebar-muted: #ebecf0 !important;
+  --sidebar-border: #d3d5db !important;
+  --border: #d3d5db !important;
+  --vscode-sideBar-background: #ebecf0 !important;
+  --card: #ffffff !important;
+  --card-border: #d3d5db !important;
+  --secondary: rgba(53, 116, 240, 0.12) !important;
+  --secondary-foreground: #4e5157 !important;
+  --muted: #eff1f5 !important;
+  --muted-foreground: #6c707e !important;
+  --primary: #3574f0 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #c27d0e !important;
+  --link: #3574f0 !important;
+  --success: #208a3c !important;
+  --warning: #c27d0e !important;
+  --error: #db3b4b !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Solarized Light (solarized-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"] body {
+  --ag-theme-sidebar: #eee8d5 !important;
+  --background: #fdf6e3 !important;
+  --content: #fdf6e3 !important;
+  --shell: #eee8d5 !important;
+  --foreground: #073642 !important;
+  --sidebar: #eee8d5 !important;
+  --sidebar-secondary: #f5eedb !important;
+  --sidebar-muted: #eee8d5 !important;
+  --sidebar-border: rgba(88, 110, 117, 0.18) !important;
+  --border: rgba(88, 110, 117, 0.18) !important;
+  --vscode-sideBar-background: #eee8d5 !important;
+  --card: #fffdf6 !important;
+  --card-border: rgba(88, 110, 117, 0.18) !important;
+  --secondary: rgba(38, 139, 210, 0.13) !important;
+  --secondary-foreground: #586e75 !important;
+  --muted: #f5eedb !important;
+  --muted-foreground: #839496 !important;
+  --primary: #268bd2 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #6c71c4 !important;
+  --link: #268bd2 !important;
+  --success: #2aa198 !important;
+  --warning: #b58900 !important;
+  --error: #dc322f !important;
+  --nb-composer-bg-light: #fffdf6;
+}
+
+/* --- 日间预设：Atom One Light (one-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="one-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="one-light"] body {
+  --ag-theme-sidebar: #eaeaea !important;
+  --background: #fafafa !important;
+  --content: #fafafa !important;
+  --shell: #eaeaea !important;
+  --foreground: #282c34 !important;
+  --sidebar: #eaeaea !important;
+  --sidebar-secondary: #f0f0f1 !important;
+  --sidebar-muted: #eaeaea !important;
+  --sidebar-border: #dbdbdc !important;
+  --border: #dbdbdc !important;
+  --vscode-sideBar-background: #eaeaea !important;
+  --card: #ffffff !important;
+  --card-border: #dbdbdc !important;
+  --secondary: rgba(64, 120, 242, 0.12) !important;
+  --secondary-foreground: #525660 !important;
+  --muted: #f0f0f1 !important;
+  --muted-foreground: #7a7f8a !important;
+  --primary: #4078f2 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #c18401 !important;
+  --link: #4078f2 !important;
+  --success: #50a14f !important;
+  --warning: #c18401 !important;
+  --error: #e45649 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Catppuccin Latte (catppuccin-latte) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] body {
+  --ag-theme-sidebar: #e6e9ef !important;
+  --background: #eff1f5 !important;
+  --content: #eff1f5 !important;
+  --shell: #e6e9ef !important;
+  --foreground: #4c4f69 !important;
+  --sidebar: #e6e9ef !important;
+  --sidebar-secondary: #e6e9ef !important;
+  --sidebar-muted: #e6e9ef !important;
+  --sidebar-border: rgba(76, 79, 105, 0.13) !important;
+  --border: rgba(76, 79, 105, 0.13) !important;
+  --vscode-sideBar-background: #e6e9ef !important;
+  --card: #fafbfe !important;
+  --card-border: rgba(76, 79, 105, 0.13) !important;
+  --secondary: rgba(30, 102, 245, 0.12) !important;
+  --secondary-foreground: #5c5f77 !important;
+  --muted: #e6e9ef !important;
+  --muted-foreground: #7c7f93 !important;
+  --primary: #1e66f5 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #8839ef !important;
+  --link: #1e66f5 !important;
+  --success: #40a02b !important;
+  --warning: #df8e1d !important;
+  --error: #d20f39 !important;
+  --nb-composer-bg-light: #fafbfe;
+}
+
+/* --- 日间预设：Tokyo Night Day (tokyo-night-day) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-night-day"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-night-day"] body,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] body {
+  --ag-theme-sidebar: #d5d6db !important;
+  --background: #e1e2e7 !important;
+  --content: #e1e2e7 !important;
+  --shell: #d5d6db !important;
+  --foreground: #3760bf !important;
+  --sidebar: #d5d6db !important;
+  --sidebar-secondary: #d8dae2 !important;
+  --sidebar-muted: #d5d6db !important;
+  --sidebar-border: rgba(55, 96, 191, 0.14) !important;
+  --border: rgba(55, 96, 191, 0.14) !important;
+  --vscode-sideBar-background: #d5d6db !important;
+  --card: #eef0f5 !important;
+  --card-border: rgba(55, 96, 191, 0.14) !important;
+  --secondary: rgba(46, 125, 233, 0.13) !important;
+  --secondary-foreground: #4c5a7a !important;
+  --muted: #d8dae2 !important;
+  --muted-foreground: #6e7a99 !important;
+  --primary: #2e7de9 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #7847bd !important;
+  --link: #2e7de9 !important;
+  --success: #587539 !important;
+  --warning: #8c6c3e !important;
+  --error: #f52a65 !important;
+  --nb-composer-bg-light: #eef0f5;
+}
+
+/* --- 日间预设：Nord Snow Storm (nord-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-light"] body,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] body {
+  --ag-theme-sidebar: #e5e9f0 !important;
+  --background: #eceff4 !important;
+  --content: #eceff4 !important;
+  --shell: #e5e9f0 !important;
+  --foreground: #2e3440 !important;
+  --sidebar: #e5e9f0 !important;
+  --sidebar-secondary: #e5e9f0 !important;
+  --sidebar-muted: #e5e9f0 !important;
+  --sidebar-border: rgba(46, 52, 64, 0.12) !important;
+  --border: rgba(46, 52, 64, 0.12) !important;
+  --vscode-sideBar-background: #e5e9f0 !important;
+  --card: #f7f9fc !important;
+  --card-border: rgba(46, 52, 64, 0.12) !important;
+  --secondary: rgba(94, 129, 172, 0.14) !important;
+  --secondary-foreground: #4c566a !important;
+  --muted: #e5e9f0 !important;
+  --muted-foreground: #6c788e !important;
+  --primary: #5e81ac !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #81a1c1 !important;
+  --link: #5e81ac !important;
+  --success: #4f8a5b !important;
+  --warning: #b8842d !important;
+  --error: #bf616a !important;
+  --nb-composer-bg-light: #f7f9fc;
+}
+
+/* --- 日间预设：Gruvbox Light (gruvbox-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="gruvbox-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="gruvbox-light"] body {
+  --ag-theme-sidebar: #ebdbb2 !important;
+  --background: #fbf1c7 !important;
+  --content: #fbf1c7 !important;
+  --shell: #ebdbb2 !important;
+  --foreground: #3c3836 !important;
+  --sidebar: #ebdbb2 !important;
+  --sidebar-secondary: #f2e5bc !important;
+  --sidebar-muted: #ebdbb2 !important;
+  --sidebar-border: rgba(60, 56, 54, 0.15) !important;
+  --border: rgba(60, 56, 54, 0.15) !important;
+  --vscode-sideBar-background: #ebdbb2 !important;
+  --card: #fdf6dc !important;
+  --card-border: rgba(60, 56, 54, 0.15) !important;
+  --secondary: rgba(7, 102, 120, 0.13) !important;
+  --secondary-foreground: #504945 !important;
+  --muted: #f2e5bc !important;
+  --muted-foreground: #7c6f64 !important;
+  --primary: #076678 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #b57614 !important;
+  --link: #076678 !important;
+  --success: #79740e !important;
+  --warning: #b57614 !important;
+  --error: #9d0006 !important;
+  --nb-composer-bg-light: #fdf6dc;
+}
+
+/* --- 日间预设：Rosé Pine Dawn (rose-pine-dawn) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] body {
+  --ag-theme-sidebar: #f2e9e1 !important;
+  --background: #faf4ed !important;
+  --content: #faf4ed !important;
+  --shell: #f2e9e1 !important;
+  --foreground: #575279 !important;
+  --sidebar: #f2e9e1 !important;
+  --sidebar-secondary: #f4ede8 !important;
+  --sidebar-muted: #f2e9e1 !important;
+  --sidebar-border: rgba(87, 82, 121, 0.14) !important;
+  --border: rgba(87, 82, 121, 0.14) !important;
+  --vscode-sideBar-background: #f2e9e1 !important;
+  --card: #fffaf3 !important;
+  --card-border: rgba(87, 82, 121, 0.14) !important;
+  --secondary: rgba(144, 122, 169, 0.14) !important;
+  --secondary-foreground: #6e6a86 !important;
+  --muted: #f4ede8 !important;
+  --muted-foreground: #9893a5 !important;
+  --primary: #907aa9 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #907aa9 !important;
+  --link: #907aa9 !important;
+  --success: #286983 !important;
+  --warning: #d7827e !important;
+  --error: #b4637a !important;
+  --nb-composer-bg-light: #fffaf3;
+}
+
+/* --- 日间预设：Everforest 晨林 (everforest-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] body {
+  --ag-theme-sidebar: #efebd4 !important;
+  --background: #fdf6e3 !important;
+  --content: #fdf6e3 !important;
+  --shell: #efebd4 !important;
+  --foreground: #4b565c !important;
+  --sidebar: #efebd4 !important;
+  --sidebar-secondary: #f4f0d9 !important;
+  --sidebar-muted: #efebd4 !important;
+  --sidebar-border: rgba(92, 106, 114, 0.16) !important;
+  --border: rgba(92, 106, 114, 0.16) !important;
+  --vscode-sideBar-background: #efebd4 !important;
+  --card: #fffbf0 !important;
+  --card-border: rgba(92, 106, 114, 0.16) !important;
+  --secondary: rgba(58, 148, 197, 0.13) !important;
+  --secondary-foreground: #5c6a72 !important;
+  --muted: #f4f0d9 !important;
+  --muted-foreground: #829181 !important;
+  --primary: #3a94c5 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #3a94c5 !important;
+  --link: #3a94c5 !important;
+  --success: #8da101 !important;
+  --warning: #dfa000 !important;
+  --error: #f85552 !important;
+  --nb-composer-bg-light: #fffbf0;
+}
+
+/* --- 日间预设：Kanagawa 莲纸 (kanagawa-lotus) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="kanagawa-lotus"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="kanagawa-lotus"] body {
+  --ag-theme-sidebar: #e7dba0 !important;
+  --background: #f2ecbc !important;
+  --content: #f2ecbc !important;
+  --shell: #e7dba0 !important;
+  --foreground: #434357 !important;
+  --sidebar: #e7dba0 !important;
+  --sidebar-secondary: #ebe3af !important;
+  --sidebar-muted: #e7dba0 !important;
+  --sidebar-border: rgba(84, 84, 100, 0.16) !important;
+  --border: rgba(84, 84, 100, 0.16) !important;
+  --vscode-sideBar-background: #e7dba0 !important;
+  --card: #faf5d7 !important;
+  --card-border: rgba(84, 84, 100, 0.16) !important;
+  --secondary: rgba(77, 105, 155, 0.13) !important;
+  --secondary-foreground: #545464 !important;
+  --muted: #ebe3af !important;
+  --muted-foreground: #8a8980 !important;
+  --primary: #4d699b !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #de9800 !important;
+  --link: #4d699b !important;
+  --success: #6f894e !important;
+  --warning: #de9800 !important;
+  --error: #c84053 !important;
+  --nb-composer-bg-light: #faf5d7;
+}
+
+/* --- 日间预设：Ayu Light 晴空 (ayu-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="ayu-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="ayu-light"] body {
+  --ag-theme-sidebar: #f3f4f5 !important;
+  --background: #fafafa !important;
+  --content: #fafafa !important;
+  --shell: #f3f4f5 !important;
+  --foreground: #444b54 !important;
+  --sidebar: #f3f4f5 !important;
+  --sidebar-secondary: #f1f3f5 !important;
+  --sidebar-muted: #f3f4f5 !important;
+  --sidebar-border: #e0e3e7 !important;
+  --border: #e0e3e7 !important;
+  --vscode-sideBar-background: #f3f4f5 !important;
+  --card: #ffffff !important;
+  --card-border: #e0e3e7 !important;
+  --secondary: rgba(57, 158, 230, 0.13) !important;
+  --secondary-foreground: #68707a !important;
+  --muted: #f1f3f5 !important;
+  --muted-foreground: #8a9199 !important;
+  --primary: #399ee6 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #f2ae49 !important;
+  --link: #399ee6 !important;
+  --success: #6cbf43 !important;
+  --warning: #f2ae49 !important;
+  --error: #f07171 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Night Owl Light (night-owl-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="night-owl-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="night-owl-light"] body {
+  --ag-theme-sidebar: #f0f0f0 !important;
+  --background: #fbfbfb !important;
+  --content: #fbfbfb !important;
+  --shell: #f0f0f0 !important;
+  --foreground: #303a4c !important;
+  --sidebar: #f0f0f0 !important;
+  --sidebar-secondary: #f2f4f7 !important;
+  --sidebar-muted: #f0f0f0 !important;
+  --sidebar-border: #dce0e6 !important;
+  --border: #dce0e6 !important;
+  --vscode-sideBar-background: #f0f0f0 !important;
+  --card: #ffffff !important;
+  --card-border: #dce0e6 !important;
+  --secondary: rgba(72, 118, 214, 0.12) !important;
+  --secondary-foreground: #526074 !important;
+  --muted: #f2f4f7 !important;
+  --muted-foreground: #7a869a !important;
+  --primary: #4876d6 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #c96765 !important;
+  --link: #4876d6 !important;
+  --success: #2aa298 !important;
+  --warning: #c96765 !important;
+  --error: #de3d3b !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Material Lighter (material-lighter) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="material-lighter"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="material-lighter"] body {
+  --ag-theme-sidebar: #eef0f2 !important;
+  --background: #fafafa !important;
+  --content: #fafafa !important;
+  --shell: #eef0f2 !important;
+  --foreground: #3f535d !important;
+  --sidebar: #eef0f2 !important;
+  --sidebar-secondary: #f2f4f6 !important;
+  --sidebar-muted: #eef0f2 !important;
+  --sidebar-border: #dfe3e6 !important;
+  --border: #dfe3e6 !important;
+  --vscode-sideBar-background: #eef0f2 !important;
+  --card: #ffffff !important;
+  --card-border: #dfe3e6 !important;
+  --secondary: rgba(97, 130, 184, 0.14) !important;
+  --secondary-foreground: #607580 !important;
+  --muted: #f2f4f6 !important;
+  --muted-foreground: #90a4ae !important;
+  --primary: #6182b8 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #f6a434 !important;
+  --link: #6182b8 !important;
+  --success: #91b859 !important;
+  --warning: #f6a434 !important;
+  --error: #e53935 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：GitHub 柔灰浅色 (github-soft-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-soft-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-soft-light"] body {
+  --ag-theme-sidebar: #eaedf1 !important;
+  --background: #f3f5f8 !important;
+  --content: #f3f5f8 !important;
+  --shell: #eaedf1 !important;
+  --foreground: #1f2328 !important;
+  --sidebar: #eaedf1 !important;
+  --sidebar-secondary: #ebeff4 !important;
+  --sidebar-muted: #eaedf1 !important;
+  --sidebar-border: #cfd6df !important;
+  --border: #cfd6df !important;
+  --vscode-sideBar-background: #eaedf1 !important;
+  --card: #fbfcfd !important;
+  --card-border: #cfd6df !important;
+  --secondary: rgba(9, 105, 218, 0.11) !important;
+  --secondary-foreground: #535c66 !important;
+  --muted: #ebeff4 !important;
+  --muted-foreground: #6e7781 !important;
+  --primary: #0969da !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #8250df !important;
+  --link: #0969da !important;
+  --success: #1a7f37 !important;
+  --warning: #9a6700 !important;
+  --error: #cf222e !important;
+  --nb-composer-bg-light: #fbfcfd;
+}
+
+/* --- 日间预设：Quiet Light 静谧紫白 (quiet-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="quiet-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="quiet-light"] body {
+  --ag-theme-sidebar: #edeaf2 !important;
+  --background: #f5f5f5 !important;
+  --content: #f5f5f5 !important;
+  --shell: #edeaf2 !important;
+  --foreground: #333333 !important;
+  --sidebar: #edeaf2 !important;
+  --sidebar-secondary: #efedf4 !important;
+  --sidebar-muted: #edeaf2 !important;
+  --sidebar-border: rgba(122, 62, 157, 0.14) !important;
+  --border: rgba(122, 62, 157, 0.14) !important;
+  --vscode-sideBar-background: #edeaf2 !important;
+  --card: #ffffff !important;
+  --card-border: rgba(122, 62, 157, 0.14) !important;
+  --secondary: rgba(122, 62, 157, 0.13) !important;
+  --secondary-foreground: #5c5866 !important;
+  --muted: #efedf4 !important;
+  --muted-foreground: #8b8596 !important;
+  --primary: #7a3e9d !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #aa3731 !important;
+  --link: #7a3e9d !important;
+  --success: #448c27 !important;
+  --warning: #ab6526 !important;
+  --error: #aa3731 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Flexoki 纸墨 (flexoki-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="flexoki-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="flexoki-light"] body {
+  --ag-theme-sidebar: #f2f0e5 !important;
+  --background: #fffcf0 !important;
+  --content: #fffcf0 !important;
+  --shell: #f2f0e5 !important;
+  --foreground: #100f0f !important;
+  --sidebar: #f2f0e5 !important;
+  --sidebar-secondary: #f5f2e6 !important;
+  --sidebar-muted: #f2f0e5 !important;
+  --sidebar-border: rgba(16, 15, 15, 0.12) !important;
+  --border: rgba(16, 15, 15, 0.12) !important;
+  --vscode-sideBar-background: #f2f0e5 !important;
+  --card: #ffffff !important;
+  --card-border: rgba(16, 15, 15, 0.12) !important;
+  --secondary: rgba(32, 94, 166, 0.12) !important;
+  --secondary-foreground: #575653 !important;
+  --muted: #f5f2e6 !important;
+  --muted-foreground: #878580 !important;
+  --primary: #205ea6 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #ad8301 !important;
+  --link: #205ea6 !important;
+  --success: #66800b !important;
+  --warning: #ad8301 !important;
+  --error: #af3029 !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Sakura 樱雪浅色 (blossom-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="blossom-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="blossom-light"] body {
+  --ag-theme-sidebar: #f6edf2 !important;
+  --background: #fdf8fa !important;
+  --content: #fdf8fa !important;
+  --shell: #f6edf2 !important;
+  --foreground: #3b2d38 !important;
+  --sidebar: #f6edf2 !important;
+  --sidebar-secondary: #f8eff4 !important;
+  --sidebar-muted: #f6edf2 !important;
+  --sidebar-border: rgba(128, 90, 213, 0.13) !important;
+  --border: rgba(128, 90, 213, 0.13) !important;
+  --vscode-sideBar-background: #f6edf2 !important;
+  --card: #ffffff !important;
+  --card-border: rgba(128, 90, 213, 0.13) !important;
+  --secondary: rgba(128, 90, 213, 0.13) !important;
+  --secondary-foreground: #685565 !important;
+  --muted: #f8eff4 !important;
+  --muted-foreground: #998295 !important;
+  --primary: #805ad5 !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #d53f8c !important;
+  --link: #805ad5 !important;
+  --success: #2f855a !important;
+  --warning: #c05621 !important;
+  --error: #d53f8c !important;
+  --nb-composer-bg-light: #ffffff;
+}
+
+/* --- 日间预设：Iceberg 冰川浅蓝 (iceberg-light) --- */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="iceberg-light"],
+html:not([data-ag-color-scheme="dark"])[data-ag-preset="iceberg-light"] body {
+  --ag-theme-sidebar: #dfe3ed !important;
+  --background: #e8e9ec !important;
+  --content: #e8e9ec !important;
+  --shell: #dfe3ed !important;
+  --foreground: #2d3448 !important;
+  --sidebar: #dfe3ed !important;
+  --sidebar-secondary: #dde1eb !important;
+  --sidebar-muted: #dfe3ed !important;
+  --sidebar-border: rgba(45, 83, 158, 0.14) !important;
+  --border: rgba(45, 83, 158, 0.14) !important;
+  --vscode-sideBar-background: #dfe3ed !important;
+  --card: #f5f6f9 !important;
+  --card-border: rgba(45, 83, 158, 0.14) !important;
+  --secondary: rgba(45, 83, 158, 0.13) !important;
+  --secondary-foreground: #4e5772 !important;
+  --muted: #dde1eb !important;
+  --muted-foreground: #78829e !important;
+  --primary: #2d539e !important;
+  --primary-foreground: #ffffff !important;
+  --nb-sb-accent-2: #c57339 !important;
+  --link: #2d539e !important;
+  --success: #668e3d !important;
+  --warning: #c57339 !important;
+  --error: #cc517a !important;
+  --nb-composer-bg-light: #f5f6f9;
+}
+
+/* 日间全部预设侧边栏与宿主背景统一绑定（排除 main.mjs 自管的 high-contrast / claude-desktop-purewhite） */
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]),
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]) body {
+  background-color: var(--background) !important;
+  color: var(--foreground) !important;
+}
+
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]) .bg-sidebar,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]) aside,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]) .agy-shell,
+html:not([data-ag-color-scheme="dark"])[data-ag-preset]:not([data-ag-preset="high-contrast"]):not([data-ag-preset="claude-desktop-purewhite"]) .agy-inset-shell {
+  --color-sidebar: var(--ag-theme-sidebar) !important;
+  --shell-canvas: var(--ag-theme-sidebar) !important;
+  --sidebar: var(--ag-theme-sidebar) !important;
   background-color: var(--ag-theme-sidebar) !important;
 }
 
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .bg-sidebar,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] aside,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .agy-shell,
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .agy-inset-shell,
 html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .contents:has(>.bg-sidebar) {
   --color-sidebar: var(--ag-theme-sidebar) !important;
   --shell-canvas: var(--ag-theme-sidebar) !important;
@@ -2834,28 +3651,8 @@ html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] .contents:
   background-color: var(--ag-theme-sidebar) !important;
 }
 
-/* 22 套预设副强调色精确协同（消除纯蓝紫硬编码导致的色系冲突） */
-html[data-ag-color-scheme="dark"][data-ag-preset="tokyo-night"] { --nb-sb-accent-2: #bb9af7 !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="catppuccin-mocha"] { --nb-sb-accent-2: #89b4fa !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="dracula"] { --nb-sb-accent-2: #ff79c6 !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="one-dark-pro"] { --nb-sb-accent-2: #c678dd !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="nord"] { --nb-sb-accent-2: #81a1c1 !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="github-dark"] { --nb-sb-accent-2: #a371f7 !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="gruvbox-dark"] { --nb-sb-accent-2: #d3869b !important; }
-html[data-ag-color-scheme="dark"][data-ag-preset="codex-dark"] { --nb-sb-accent-2: #ad7bf9 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="high-contrast"] { --primary: #8a5a2b !important; --nb-sb-accent-2: #6e4526 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="claude-desktop-purewhite"] { --primary: #1a73e8 !important; --nb-sb-accent-2: #6e40c9 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="catppuccin-latte"] { --nb-sb-accent-2: #8839ef !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="github-light"] { --nb-sb-accent-2: #8250df !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="solarized-light"] { --nb-sb-accent-2: #6c71c4 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="tokyo-day"] { --nb-sb-accent-2: #7847bd !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="rose-pine-dawn"] { --nb-sb-accent-2: #907aa9 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="nord-snow"] { --nb-sb-accent-2: #81a1c1 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="everforest-light"] { --nb-sb-accent-2: #3a94c5 !important; }
-html:not([data-ag-color-scheme="dark"])[data-ag-preset="codex-light"] { --nb-sb-accent-2: #924ff7 !important; }
-
 /* ============================================================================
- * 13. 左侧导航系统重构（与引力中枢统一 Token 体系 + 22 套预设自适应 + 三级特效开关）
+ * 13. 左侧导航系统重构（与引力中枢统一 Token 体系 + 48 套预设自适应 + 三级特效开关）
  *     - 消除上下两截背景色与右边缘裁切，侧栏 / 中央 / 右侧中枢三栏浑然一体
  * ============================================================================ */
 html:not([data-ag-color-scheme="dark"]) {
@@ -3256,7 +4053,7 @@ html:not([data-ag-color-scheme="dark"]) [data-nb-sidebar="1"] [data-nb-sb-role="
   transition: none !important;
 }
 
-/* 13.5 宿主提示气泡 & 悬停详情卡片统一跟随 22 套模式预设配色（覆盖侧栏悬停卡与对话时间轴悬停卡） */
+/* 13.5 宿主提示气泡 & 悬停详情卡片统一跟随 48 套模式预设配色（覆盖侧栏悬停卡与对话时间轴悬停卡） */
 html body [data-nb-popover="tooltip"][data-nb-popover],
 html body [data-nb-popover="hover-card"][data-nb-popover] {
   --card: color-mix(in srgb, var(--nb-sb-bg) 88%, var(--primary, #8ab4f8) 12%) !important;
@@ -3481,7 +4278,7 @@ html[data-nb-fx-brand="off"] #ag-suite-update-toast {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45) !important;
 }
 
-/* 14.4 模型/用量/子菜单统一 22 套预设主题基底 & Gemini 五色流光开关 (--nb-fx-popovers，默认开启)
+/* 14.4 模型/用量/子菜单统一 48 套预设主题基底 & Gemini 五色流光开关 (--nb-fx-popovers，默认开启)
  * 注意：
  * 1) 使用高权重重复属性选择器覆盖原生 [role="menu"] / [data-radix-menu-content] / [data-mention-menu]，悬停展开任何二级子菜单都不会回退到原生暖灰；
  * 2) 仅对 [data-radix-popper-content-wrapper] 子节点或 JS 确认 static 后标记 [data-nb-pos-rel="1"] 的节点设 relative，绝不覆盖通用 [role="menu"] 原生 fixed/absolute 定位；
@@ -3704,7 +4501,7 @@ html[data-nb-fx-perf-mode="static"] body [data-nb-popover="hover-card"][data-nb-
 }
 
 /* ============================================================================
- * 15. 中央对话流主题沉浸分层布局（跟随 22 套日夜预设主副强调色 · 零常驻动效护栏）
+ * 15. 中央对话流主题沉浸分层布局（跟随 48 套日夜预设主副强调色 · 零常驻动效护栏）
  * ============================================================================ */
 html:is([data-nb-fx-chat="on"], [data-nb-fx-reply-cards="on"]) {
   --nb-chat-user-bg-solid: color-mix(in srgb, var(--primary, #8ab4f8) 11%, var(--nb-composer-bg, #1b1c1f));

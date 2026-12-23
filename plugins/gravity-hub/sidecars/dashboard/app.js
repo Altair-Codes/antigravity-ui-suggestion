@@ -176,11 +176,16 @@
     } catch {}
   }
 
-  // 0. 面板亮暗外观 & 22 套模式预设联动（跟随系统 / 深空暗夜 / 极光浅色）
+  // 0. 面板亮暗外观 & 48 套模式预设联动（跟随系统 / 深空暗夜 / 极光浅色；8 款引力/Codex + 40 套 GitPulse）
+  const DARK_PRESET_ALIAS = { nord: "nord-dark" };
+  const LIGHT_PRESET_ALIAS = { "tokyo-day": "tokyo-night-day", "nord-snow": "nord-light" };
+  const normalizeDarkPreset = (p) => DARK_PRESET_ALIAS[p] || p || "default";
+  const normalizeLightPreset = (p) => LIGHT_PRESET_ALIAS[p] || p || "default";
+
   const sysLightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
   let panelThemePref = lsGet("nb.panel.theme", "auto");
-  let activeDarkPreset = lsGet("nb.panel.darkPreset", "default");
-  let activeLightPreset = lsGet("nb.panel.lightPreset", "default");
+  let activeDarkPreset = normalizeDarkPreset(lsGet("nb.panel.darkPreset", "default"));
+  let activeLightPreset = normalizeLightPreset(lsGet("nb.panel.lightPreset", "default"));
 
   function applyPanelTheme(pref) {
     panelThemePref = pref || "auto";
@@ -3377,8 +3382,8 @@
         const langSeg = document.getElementById("nb-cfg-lang-seg");
         langSeg?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.val === (c.language || "zh-CN")));
 
-        const darkPreset = c.presets?.dark || "default";
-        const lightPreset = c.presets?.light || "default";
+        const darkPreset = normalizeDarkPreset(c.presets?.dark);
+        const lightPreset = normalizeLightPreset(c.presets?.light);
         activeDarkPreset = darkPreset;
         activeLightPreset = lightPreset;
         lsSet("nb.panel.darkPreset", darkPreset);
@@ -3701,7 +3706,7 @@
 
   document.querySelectorAll("#nb-preset-dark-grid .nb-preset-card").forEach((card) => {
     card.addEventListener("click", () => {
-      const preset = card.dataset.preset || "default";
+      const preset = normalizeDarkPreset(card.dataset.preset);
       activeDarkPreset = preset;
       lsSet("nb.panel.darkPreset", preset);
       applyPanelTheme(panelThemePref);
@@ -3715,7 +3720,7 @@
 
   document.querySelectorAll("#nb-preset-light-grid .nb-preset-card").forEach((card) => {
     card.addEventListener("click", () => {
-      const preset = card.dataset.preset || "default";
+      const preset = normalizeLightPreset(card.dataset.preset);
       activeLightPreset = preset;
       lsSet("nb.panel.lightPreset", preset);
       applyPanelTheme(panelThemePref);

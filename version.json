@@ -1,14 +1,24 @@
 {
-  "version": "2.2.34",
-  "publishedAt": "2026-12-22T17:26:00+08:00",
+  "version": "2.2.35",
+  "publishedAt": "2026-12-23T11:13:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "作业实时状态栏与复合耗时全量汉化：支持将 Preparing tool calls (3) 2m 30s、Running/Executing tool calls、Calling tools、Planning、Generating response 等进行中状态及 Worked for / Thought for 复合耗时统一译为中文（如「正在准备工具调用 (3) 2分30秒」「已工作 2分30秒」「已思考 <1秒」）",
-    "新增对话流轻量实时汉化观察器（ensureChatLiveI18nObserver），安全原地更新单节点与 React 拆分多文本节点，每秒计时跳动零闪屏、关闭对话流特效开关时依然生效，且严格排除 .prose / .markdown / 代码块 / 用户消息与遥测舱",
-    "补齐设置页两处未汉化词条：左侧分组（PREFERENCES / AGENT / SYSTEM）、快捷键导航与搜索框（Keyboard Shortcuts / Search shortcuts...），以及内置浏览器「浏览数据（Browsing data / Manage / 清除说明与 Cookie 管理弹窗）」全套中文译文"
+    "完整集成 GitPulse 全部 40 套主题（20 款暗夜 + 20 款浅色），叠加原有 8 款引力/Codex 专属主题升级为 48 套日夜联动预设，并升级双区三点微缩色卡预览（.nb-preset-swatch）与 14 寸窄屏防挤压网格",
+    "保持 100% 向下兼容旧预设 ID（nord ↔ nord-dark、tokyo-day ↔ tokyo-night-day、nord-snow ↔ nord-light）及宿主体感三栏/气泡/菜单色板同步",
+    "加固 macOS 安装与热更新脚本（install-mac.sh）的 Node.js 探测逻辑：多源扫描（nvm / fnm / volta / asdf / mise / nodenv / Homebrew）优先择优 v22+，自动解引用 shim 与 fnm 临时软链为真实可执行文件，含空格路径自动映射无空格软链 ~/.gemini/antigravity/bin/gravity-node，并在极简 macOS GUI 环境下预检通过后再写入 sidecar.json"
   ],
   "releases": [
+    {
+      "version": "2.2.35",
+      "publishedAt": "2026-12-23T11:13:00+08:00",
+      "title": "新增 GitPulse 40 套主题升级至 48 套日夜预设，加固 macOS Sidecar Node 路径探测",
+      "highlights": [
+        "完整集成 GitPulse 全部 40 套主题（20 款暗夜 + 20 款浅色），叠加原有 8 款引力/Codex 专属主题升级为 48 套日夜联动预设，并升级双区三点微缩色卡预览（.nb-preset-swatch）与 14 寸窄屏防挤压网格",
+        "保持 100% 向下兼容旧预设 ID（nord ↔ nord-dark、tokyo-day ↔ tokyo-night-day、nord-snow ↔ nord-light）及宿主体感三栏/气泡/菜单色板同步",
+        "加固 macOS 安装与热更新脚本（install-mac.sh）的 Node.js 探测逻辑：多源扫描（nvm / fnm / volta / asdf / mise / nodenv / Homebrew）优先择优 v22+，自动解引用 shim 与 fnm 临时软链为真实可执行文件，含空格路径自动映射无空格软链 ~/.gemini/antigravity/bin/gravity-node，并在极简 macOS GUI 环境下预检通过后再写入 sidecar.json"
+      ]
+    },
     {
       "version": "2.2.34",
       "publishedAt": "2026-12-22T17:26:00+08:00",
