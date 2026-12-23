@@ -10,22 +10,39 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.35)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.36)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.35 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.36 · 纯 Node.js 全中文三扩展)..."
 fi
 
 NODE_BIN=""
 NODE_VER=""
 NODE_MAJOR=0
+SIDECAR_CMD="node"
+
+is_electron_runtime_path() {
+  case "$1" in
+    *.app/Contents/*|*Antigravity*Helper*|*Electron*) return 0 ;;
+  esac
+  return 1
+}
 
 resolve_node_candidate() {
   local cand="$1"
   [ -n "$cand" ] && [ -x "$cand" ] || return 1
-  local info ver exec_p real_p target major
-  info="$("$cand" -e 'const fs=require("fs");const p=process.execPath;let r=p;try{r=fs.realpathSync(p)}catch{};process.stdout.write(process.versions.node+"\t"+p+"\t"+r)' 2>/dev/null)" || return 1
-  IFS=$'\t' read -r ver exec_p real_p <<< "$info"
+  is_electron_runtime_path "$cand" && return 1
+  local info ver electron_ver exec_p real_p target major
+  info="$(env -u ELECTRON_RUN_AS_NODE "$cand" -e 'const fs=require("fs");const p=process.execPath;let r=p;try{r=fs.realpathSync(p)}catch{};process.stdout.write(process.versions.node+"\n"+(process.versions.electron?"1":"0")+"\n"+p+"\n"+r)' 2>/dev/null)" || return 1
+  {
+    IFS= read -r ver
+    IFS= read -r is_electron
+    IFS= read -r exec_p
+    IFS= read -r real_p
+  } <<< "$info"
   [ -n "$ver" ] && [ -n "$real_p" ] || return 1
+  [ "$is_electron" = "1" ] && return 1
+  is_electron_runtime_path "$exec_p" && return 1
+  is_electron_runtime_path "$real_p" && return 1
   major="${ver%%.*}"
   case "$major" in ''|*[!0-9]*) return 1 ;; esac
 
@@ -108,24 +125,24 @@ if [ -z "$NODE_BIN" ]; then
 fi
 
 if [ -z "$NODE_BIN" ]; then
-  echo "❌ 未检测到可用 Node.js (>=18，推荐 v22+)，请先安装后重试。"
-  exit 1
-fi
-
-case "$NODE_BIN" in
-  *[[:space:]]*)
-    SAFE_NODE_LINK="$HOME/.gemini/antigravity/bin/gravity-node"
-    mkdir -p "$(dirname "$SAFE_NODE_LINK")"
-    ln -sf "$NODE_BIN" "$SAFE_NODE_LINK"
-    if env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$SAFE_NODE_LINK" -e 'process.exit(0)' >/dev/null 2>&1; then
-      NODE_BIN="$SAFE_NODE_LINK"
-    fi
-    ;;
-esac
-
-echo "  • Node.js: $NODE_BIN (v${NODE_VER})"
-if [ "$NODE_MAJOR" -lt 22 ]; then
-  echo "  • 提示：检测到 Node v${NODE_VER}，建议升级至 Node.js v22+ 以启用原生 node:sqlite 增量索引加速。"
+  SIDECAR_CMD="node"
+  echo '  • 未检测到独立 Node.js，已设为 "node"（由 Antigravity 内置 Node 24 原生启动；安装独立 Node v22+ 可进一步加速本地索引）'
+else
+  case "$NODE_BIN" in
+    *[[:space:]]*)
+      SAFE_NODE_LINK="$HOME/.gemini/antigravity/bin/gravity-node"
+      mkdir -p "$(dirname "$SAFE_NODE_LINK")"
+      ln -sf "$NODE_BIN" "$SAFE_NODE_LINK"
+      if env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" "$SAFE_NODE_LINK" -e 'process.exit(0)' >/dev/null 2>&1; then
+        NODE_BIN="$SAFE_NODE_LINK"
+      fi
+      ;;
+  esac
+  SIDECAR_CMD="$NODE_BIN"
+  echo "  • Node.js: $NODE_BIN (v${NODE_VER})"
+  if [ "$NODE_MAJOR" -lt 22 ]; then
+    echo "  • 提示：检测到 Node v${NODE_VER}，建议升级至 Node.js v22+ 以启用原生 node:sqlite 增量索引加速。"
+  fi
 fi
 
 PLUGINS_DST="$HOME/.gemini/config/plugins"
@@ -191,13 +208,13 @@ for cfg_dst in "$GRAVITY_DATA_DST/config.json" "$GRAVITY_SIDECAR_DATA_DST/config
   fi
 done
 
-# 3. 原子合并源端 sidecar.json 元数据与当前 Node 绝对路径（.tmp -> rename 零竞争窗口），最后原子同步 suite-version.json
-"$NODE_BIN" -e '
+# 3. 原子合并源端 sidecar.json 元数据与 Sidecar 启动命令（.tmp -> rename 零竞争窗口），严禁写入 Antigravity Helper
+write_sidecar_manifests_js='
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const here = process.argv[1];
-const nodeBin = process.argv[2];
+const sidecarCmd = process.argv[2];
 const home = os.homedir();
 const pairs = [
   ["plugins/gravity-hub/sidecars/dashboard/sidecar.json", ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"],
@@ -208,14 +225,55 @@ for (const [srcRel, dstRel] of pairs) {
   const srcPath = path.join(here, srcRel);
   const dstPath = path.join(home, dstRel);
   const data = JSON.parse(fs.readFileSync(srcPath, "utf8"));
-  data.command = nodeBin;
+  data.command = sidecarCmd;
   fs.mkdirSync(path.dirname(dstPath), { recursive: true });
   const tmpPath = `${dstPath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
   fs.renameSync(tmpPath, dstPath);
 }
-console.log("  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配");
-' "$HERE" "$NODE_BIN"
+console.log("  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配（command=" + sidecarCmd + "）");
+'
+if [ -n "$NODE_BIN" ]; then
+  "$NODE_BIN" -e "$write_sidecar_manifests_js" "$HERE" "$SIDECAR_CMD"
+elif [ -x "/usr/bin/python3" ]; then
+  /usr/bin/python3 - "$HERE" "$SIDECAR_CMD" <<'PY'
+import json, os, sys
+here, sidecar_cmd = sys.argv[1], sys.argv[2]
+home = os.path.expanduser("~")
+pairs = [
+  ("plugins/gravity-hub/sidecars/dashboard/sidecar.json", ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"),
+  ("plugins/gravity-explorer/sidecars/panel/sidecar.json", ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json"),
+  ("plugins/gravity-vault/sidecars/dock/sidecar.json", ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"),
+]
+for src_rel, dst_rel in pairs:
+    src_path = os.path.join(here, src_rel)
+    dst_path = os.path.join(home, dst_rel)
+    with open(src_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    data["command"] = sidecar_cmd
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    tmp_path = dst_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp_path, dst_path)
+print(f"  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配（command={sidecar_cmd}）")
+PY
+else
+  HELPER_BIN=""
+  for hb in \
+    "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper" \
+    "$HOME/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper"
+  do
+    if [ -x "$hb" ]; then HELPER_BIN="$hb"; break; fi
+  done
+  if [ -n "$HELPER_BIN" ]; then
+    ELECTRON_RUN_AS_NODE=1 "$HELPER_BIN" -e "$write_sidecar_manifests_js" "$HERE" "node"
+  else
+    echo "❌ 未检测到可用 Node.js 或 python3，无法写入 sidecar.json。"
+    exit 1
+  fi
+fi
 
 if [ -f "$HERE/version.json" ]; then
   cp "$HERE/version.json" "$GRAVITY_DATA_DST/suite-version.json"
@@ -224,7 +282,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.35) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.36) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
   exit 0
 fi
 
@@ -261,7 +319,7 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.35</string>
+  <string>2.2.36</string>
   <key>CFBundleVersion</key>
   <string>20</string>
   <key>LSMinimumSystemVersion</key>
@@ -361,4 +419,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.35) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.36) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"

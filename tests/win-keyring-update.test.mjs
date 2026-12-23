@@ -3412,8 +3412,19 @@ test("All 48 theme presets (8 Gravity/Codex + 40 GitPulse) stay wired across ind
 
 test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoids shim/space paths in sidecar.json", () => {
   const shSrc = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  for (const needle of [
+    "process.versions?.electron",
+    "delete childEnv.ELECTRON_RUN_AS_NODE",
+    "delete childEnv.GRAVITY_NODE_BIN"
+  ]) {
+    assert.ok(extSrc.includes(needle), `suite-extensions.mjs missing ${needle}`);
+  }
   for (const needle of [
     "fs.realpathSync(p)",
+    "env -u ELECTRON_RUN_AS_NODE",
+    "*.app/Contents/*",
+    'SIDECAR_CMD="node"',
     'env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin"',
     "gravity-node",
     ".volta/tools/image/node",
@@ -3453,6 +3464,36 @@ test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoid
       const realExec = fs.realpathSync(process.execPath);
       assert.equal(hubSidecar.command, realExec, "sidecar.json command must dereference shell shim to real Node binary");
       assert.ok(!/\s/.test(hubSidecar.command), "sidecar.json command must not contain whitespace");
+
+      // 模拟 Antigravity 内置 Electron Helper + 无独立 Node 环境，断言绝不写入 Helper 且自动回退 "node"
+      const tmpHomeHelper = fs.mkdtempSync(path.join(os.tmpdir(), "ag-mac-helper-test-"));
+      try {
+        const helperDir = path.join(tmpHomeHelper, "Applications", "Antigravity.app", "Contents", "Frameworks", "Antigravity Helper.app", "Contents", "MacOS");
+        fs.mkdirSync(helperDir, { recursive: true });
+        const fakeHelper = path.join(helperDir, "Antigravity Helper");
+        fs.writeFileSync(fakeHelper, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+
+        const helperRes = execFileSync("bash", [path.resolve("install-mac.sh"), "--update-only"], {
+          env: {
+            HOME: tmpHomeHelper,
+            PATH: "/usr/bin:/bin",
+            GRAVITY_NODE_BIN: fakeHelper,
+            ELECTRON_RUN_AS_NODE: "1"
+          },
+          encoding: "utf8"
+        });
+        assert.ok(helperRes.includes("热更新完成"), "no-node fallback --update-only must complete");
+        for (const rel of [
+          ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json",
+          ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json",
+          ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"
+        ]) {
+          const data = JSON.parse(fs.readFileSync(path.join(tmpHomeHelper, rel), "utf8"));
+          assert.equal(data.command, "node", `${rel} must fall back to "node" instead of Antigravity Helper`);
+        }
+      } finally {
+        fs.rmSync(tmpHomeHelper, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }

@@ -2521,7 +2521,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.35", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.36", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const base = fromData && fromData.version
@@ -2588,7 +2588,13 @@ export function initSuiteExtensions({
     const branch = String(local.branch || DEFAULT_UPDATE_BRANCH).trim() || DEFAULT_UPDATE_BRANCH;
     const tmpDir = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}`);
     const archivePath = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}.${process.platform === "win32" ? "zip" : "tar.gz"}`);
-    const childEnv = buildProxyChildEnv({ GRAVITY_NODE_BIN: process.execPath });
+    const isElectronExec = Boolean(
+      process.versions?.electron ||
+      /\.app\/Contents\/|Antigravity(?:\s+Helper)?(?:\.exe)?$|Electron(?:\.exe)?$/i.test(process.execPath || "")
+    );
+    const childEnv = buildProxyChildEnv(isElectronExec ? {} : { GRAVITY_NODE_BIN: process.execPath });
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    if (isElectronExec) delete childEnv.GRAVITY_NODE_BIN;
 
     const execAsync = (bin, args, opts) =>
       new Promise((resolve, reject) => {

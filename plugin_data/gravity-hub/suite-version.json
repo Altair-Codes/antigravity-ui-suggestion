@@ -1,14 +1,24 @@
 {
-  "version": "2.2.35",
-  "publishedAt": "2026-12-23T11:13:00+08:00",
+  "version": "2.2.36",
+  "publishedAt": "2026-12-23T11:22:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "完整集成 GitPulse 全部 40 套主题（20 款暗夜 + 20 款浅色），叠加原有 8 款引力/Codex 专属主题升级为 48 套日夜联动预设，并升级双区三点微缩色卡预览（.nb-preset-swatch）与 14 寸窄屏防挤压网格",
-    "保持 100% 向下兼容旧预设 ID（nord ↔ nord-dark、tokyo-day ↔ tokyo-night-day、nord-snow ↔ nord-light）及宿主体感三栏/气泡/菜单色板同步",
-    "加固 macOS 安装与热更新脚本（install-mac.sh）的 Node.js 探测逻辑：多源扫描（nvm / fnm / volta / asdf / mise / nodenv / Homebrew）优先择优 v22+，自动解引用 shim 与 fnm 临时软链为真实可执行文件，含空格路径自动映射无空格软链 ~/.gemini/antigravity/bin/gravity-node，并在极简 macOS GUI 环境下预检通过后再写入 sidecar.json"
+    "根治 macOS 用户打开引力中枢报 exit status 64 的根因：修复一键更新（suite-extensions.mjs）透传 Electron process.execPath（Antigravity Helper）与 ELECTRON_RUN_AS_NODE=1 导致 sidecar.json 被污染、宿主重启时以非 Node 模式启动报错的问题",
+    "加固 install-mac.sh 探测与写入防线：在探测与写盘前严禁接收 *.app/Contents/*、Antigravity Helper 与 Electron 运行时，并在无独立 Node.js 的 macOS 机器上自动回退写入 \"command\": \"node\"（由 Antigravity 内置 Node 24 原生启动，借助系统 /usr/bin/python3 原子合并配置）",
+    "补齐 Electron Helper + 无独立 Node 场景的隔离回归测试，确保全部 3 个扩展 sidecar.json 永不被写入 Helper 路径"
   ],
   "releases": [
+    {
+      "version": "2.2.36",
+      "publishedAt": "2026-12-23T11:22:00+08:00",
+      "title": "根治 macOS 引力中枢 exit status 64 报错（严禁写入 Antigravity Helper，无独立 Node 自动回退内置运行时）",
+      "highlights": [
+        "根治 macOS 用户打开引力中枢报 exit status 64 的根因：修复一键更新（suite-extensions.mjs）透传 Electron process.execPath（Antigravity Helper）与 ELECTRON_RUN_AS_NODE=1 导致 sidecar.json 被污染、宿主重启时以非 Node 模式启动报错的问题",
+        "加固 install-mac.sh 探测与写入防线：在探测与写盘前严禁接收 *.app/Contents/*、Antigravity Helper 与 Electron 运行时，并在无独立 Node.js 的 macOS 机器上自动回退写入 \"command\": \"node\"（由 Antigravity 内置 Node 24 原生启动，借助系统 /usr/bin/python3 原子合并配置）",
+        "补齐 Electron Helper + 无独立 Node 场景的隔离回归测试，确保全部 3 个扩展 sidecar.json 永不被写入 Helper 路径"
+      ]
+    },
     {
       "version": "2.2.35",
       "publishedAt": "2026-12-23T11:13:00+08:00",
