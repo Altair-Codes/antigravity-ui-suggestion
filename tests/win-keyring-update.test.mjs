@@ -3436,6 +3436,8 @@ test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoid
   ]) {
     assert.ok(shSrc.includes(needle), `install-mac.sh missing ${needle}`);
   }
+  assert.ok(!shSrc.includes("/usr/bin/python3"), "install-mac.sh must not depend on /usr/bin/python3 to write sidecar.json");
+  assert.ok(!shSrc.includes('ELECTRON_RUN_AS_NODE=1 "$HELPER_BIN"'), "install-mac.sh must not invoke Electron Helper to write sidecar.json");
 
   if (process.platform === "darwin") {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ag-mac-node-test-"));
@@ -3473,6 +3475,24 @@ test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoid
         const fakeHelper = path.join(helperDir, "Antigravity Helper");
         fs.writeFileSync(fakeHelper, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
 
+        const sidecarRels = [
+          ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json",
+          ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json",
+          ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"
+        ];
+        for (const rel of sidecarRels) {
+          const targetPath = path.join(tmpHomeHelper, rel);
+          fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+          fs.writeFileSync(
+            targetPath,
+            JSON.stringify({
+              command: "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
+              args: ["main.mjs"]
+            }, null, 2) + "\n",
+            "utf8"
+          );
+        }
+
         const helperRes = execFileSync("bash", [path.resolve("install-mac.sh"), "--update-only"], {
           env: {
             HOME: tmpHomeHelper,
@@ -3483,11 +3503,7 @@ test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoid
           encoding: "utf8"
         });
         assert.ok(helperRes.includes("热更新完成"), "no-node fallback --update-only must complete");
-        for (const rel of [
-          ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json",
-          ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json",
-          ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"
-        ]) {
+        for (const rel of sidecarRels) {
           const data = JSON.parse(fs.readFileSync(path.join(tmpHomeHelper, rel), "utf8"));
           assert.equal(data.command, "node", `${rel} must fall back to "node" instead of Antigravity Helper`);
         }
@@ -3497,6 +3513,273 @@ test("install-mac.sh resolves real GUI-safe Node binary, prefers v22+, and avoid
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }
+  }
+});
+
+test("Sidebar settings gear button never receives folder icon and self-heals stale data-nb-sb-ico", () => {
+  const rootCustomJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const mirrorCustomJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  assert.equal(Buffer.compare(rootCustomJsBuf, mirrorCustomJsBuf), 0, "custom.js mirror must stay byte-identical");
+  const customJs = rootCustomJsBuf.toString("utf8");
+
+  for (const needle of [
+    "function isSidebarSettingsControl(",
+    "function isSidebarAccountOrSettingsEl(",
+    "function clearSidebarIcoAttrs(",
+    "settings|cog|gear|sliders",
+    'sb.querySelectorAll(\'svg[data-nb-sb-ico="folder"]\')'
+  ]) {
+    assert.ok(customJs.includes(needle), `custom.js missing ${needle}`);
+  }
+
+  const startIdx = customJs.indexOf("const SB_NON_FOLDER_ICO_RE =");
+  const endIdx = customJs.indexOf("function decorateSidebarIncremental(");
+  assert.ok(startIdx > 0 && endIdx > startIdx, "failed to slice sidebar decoration helpers from custom.js");
+  const helpersSrc = customJs.slice(startIdx, endIdx);
+
+  // 极简内存 DOM（支持基础选择器、树关系、属性读写与文档顺序比较）
+  const matchesSimple = (el, sel) => {
+    const s = sel.trim();
+    if (!s) return false;
+    if (s.includes(",")) return s.split(",").some((part) => matchesSimple(el, part));
+    let rest = s;
+    const tagMatch = rest.match(/^([a-z][a-z0-9-]*)/i);
+    if (tagMatch) {
+      if (el.tagName.toLowerCase() !== tagMatch[1].toLowerCase()) return false;
+      rest = rest.slice(tagMatch[0].length);
+    }
+    const idRe = /#([a-z0-9_-]+)/gi;
+    let m;
+    while ((m = idRe.exec(rest))) {
+      if (el.id !== m[1]) return false;
+    }
+    rest = rest.replace(idRe, "");
+    const clsRe = /\.([a-z0-9_-]+)/gi;
+    while ((m = clsRe.exec(rest))) {
+      const classes = String(el.getAttribute("class") || "").split(/\s+/).filter(Boolean);
+      if (!classes.includes(m[1])) return false;
+    }
+    rest = rest.replace(clsRe, "");
+    const attrRe = /\[([a-z0-9_-]+)(?:(\*?=)"([^"]*)"(?:\s+(i))?)?\]/gi;
+    while ((m = attrRe.exec(rest))) {
+      const [, attrName, op, expected, flag] = m;
+      if (!el.hasAttribute(attrName)) return false;
+      if (op) {
+        const raw = String(el.getAttribute(attrName) || "");
+        const a = flag === "i" ? raw.toLowerCase() : raw;
+        const b = flag === "i" ? expected.toLowerCase() : expected;
+        if (op === "=" && a !== b) return false;
+        if (op === "*=" && !a.includes(b)) return false;
+      }
+    }
+    rest = rest.replace(attrRe, "").trim();
+    return rest === "";
+  };
+
+  class MockElement {
+    constructor(tagName, attrs = {}, children = []) {
+      this.tagName = tagName.toUpperCase();
+      this.attrs = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+      this.children = [];
+      this.parentElement = null;
+      this.isConnected = true;
+      this._text = "";
+      for (const ch of children) {
+        if (typeof ch === "string") {
+          this._text += ch;
+        } else {
+          this.appendChild(ch);
+        }
+      }
+    }
+    get id() { return this.attrs.get("id") || ""; }
+    set id(v) { this.attrs.set("id", String(v)); }
+    get className() { return this.attrs.get("class") || ""; }
+    get textContent() {
+      return this._text + this.children.map((c) => c.textContent).join("");
+    }
+    set textContent(v) {
+      this._text = String(v);
+      this.children = [];
+    }
+    appendChild(child) {
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    matches(sel) { return matchesSimple(this, sel); }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (matchesSimple(cur, sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    getDescendants() {
+      const out = [];
+      const walk = (n) => {
+        for (const ch of n.children) {
+          out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelectorAll(sel) {
+      return this.getDescendants().filter((el) => matchesSimple(el, sel));
+    }
+    querySelector(sel) {
+      return this.querySelectorAll(sel)[0] || null;
+    }
+    getBoundingClientRect() {
+      return { left: 0, width: 280, height: 800 };
+    }
+    compareDocumentPosition(other) {
+      if (this === other) return 0;
+      let root = this;
+      while (root.parentElement) root = root.parentElement;
+      const flat = [root, ...root.getDescendants()];
+      const a = flat.indexOf(this);
+      const b = flat.indexOf(other);
+      if (a < 0 || b < 0) return 0;
+      return a < b ? 4 : 2;
+    }
+  }
+
+  const runDecorate = (sidebar) => {
+    const doc = {
+      body: sidebar,
+      querySelectorAll: (sel) => (matchesSimple(sidebar, sel) ? [sidebar, ...sidebar.querySelectorAll(sel)] : sidebar.querySelectorAll(sel)),
+      querySelector: (sel) => doc.querySelectorAll(sel)[0] || null
+    };
+    const fn = new Function(
+      "Element",
+      "document",
+      "window",
+      "isSuiteActive",
+      "queueMicrotask",
+      "ensureSidebarObserver",
+      `${helpersSrc}\nreturn { decorateLeftSidebarDom, findSidebarAccountFooter, isSidebarSettingsControl };`
+    );
+    const api = fn(MockElement, doc, {}, () => true, () => {}, () => {});
+    api.decorateLeftSidebarDom();
+    return api;
+  };
+
+  // 场景 1：启动竞态无账号按钮，仅存在 settings-button（含隐藏文本「系统设置」和 lucide-settings）
+  {
+    const gearSvg = new MockElement("svg", { class: "lucide lucide-settings" });
+    const settingsBtn = new MockElement(
+      "button",
+      { "data-testid": "settings-button", title: "系统设置" },
+      [gearSvg, new MockElement("span", { class: "truncate" }, ["系统设置"])]
+    );
+    const footer = new MockElement("div", {}, [settingsBtn]);
+    const header = new MockElement("div", {}, [new MockElement("span", {}, ["项目管理"])]);
+    const sb = new MockElement("aside", { "data-nb-sidebar": "1" }, [header, footer]);
+    runDecorate(sb);
+    assert.equal(footer.getAttribute("data-nb-sb-role"), "account-footer");
+    assert.equal(settingsBtn.getAttribute("data-nb-sb-role"), "account-settings");
+    assert.equal(gearSvg.hasAttribute("data-nb-sb-ico"), false);
+  }
+
+  // 场景 2：启动占位态（#ag-sidebar-account-btn 显示 Loading... / ...，无 @ 且无 img）
+  {
+    const gearSvg = new MockElement("svg", { class: "lucide lucide-settings" });
+    const settingsBtn = new MockElement(
+      "button",
+      { "data-testid": "settings-button" },
+      [gearSvg, new MockElement("span", { class: "truncate" }, ["Settings"])]
+    );
+    const accountBtn = new MockElement(
+      "button",
+      { id: "ag-sidebar-account-btn", type: "button" },
+      [new MockElement("div", {}, ["Loading... ..."])]
+    );
+    const footer = new MockElement("div", {}, [accountBtn, settingsBtn]);
+    const header = new MockElement("div", {}, [new MockElement("span", {}, ["项目管理"])]);
+    const sb = new MockElement("aside", { "data-nb-sidebar": "1" }, [header, footer]);
+    runDecorate(sb);
+    assert.equal(footer.getAttribute("data-nb-sb-role"), "account-footer");
+    assert.equal(accountBtn.getAttribute("data-nb-sb-role"), "account-profile");
+    assert.equal(settingsBtn.getAttribute("data-nb-sb-role"), "account-settings");
+    assert.equal(gearSvg.hasAttribute("data-nb-sb-ico"), false);
+  }
+
+  // 场景 3：热更新自愈（预置脏状态：account-footer 落在 #ag-sidebar-account-btn、settings-button 被误标 project-row 与 folder）
+  {
+    const gearSvg = new MockElement("svg", { class: "lucide lucide-cog", "data-nb-sb-ico": "folder" });
+    const settingsBtn = new MockElement(
+      "button",
+      {
+        "data-testid": "settings-button",
+        "data-nb-sb-role": "project-row",
+        "data-nb-sb-open": "1",
+        "data-nb-sb-current-project": "1"
+      },
+      [gearSvg, new MockElement("span", {}, ["系统设置"])]
+    );
+    const accountBtn = new MockElement(
+      "button",
+      { id: "ag-sidebar-account-btn", "data-nb-sb-role": "account-footer" },
+      [new MockElement("img", { src: "avatar.png" }), new MockElement("span", {}, ["user@example.com"])]
+    );
+    const footer = new MockElement("div", {}, [accountBtn, settingsBtn]);
+    const header = new MockElement("div", {}, [new MockElement("span", {}, ["项目管理"])]);
+    const sb = new MockElement("aside", { "data-nb-sidebar": "1" }, [header, footer]);
+    runDecorate(sb);
+    assert.equal(footer.getAttribute("data-nb-sb-role"), "account-footer");
+    assert.equal(accountBtn.getAttribute("data-nb-sb-role"), "account-profile");
+    assert.equal(settingsBtn.getAttribute("data-nb-sb-role"), "account-settings");
+    assert.equal(settingsBtn.hasAttribute("data-nb-sb-open"), false);
+    assert.equal(settingsBtn.hasAttribute("data-nb-sb-current-project"), false);
+    assert.equal(gearSvg.hasAttribute("data-nb-sb-ico"), false);
+  }
+
+  // 场景 4：真实项目行（含名为 settings 的文件夹项目）仍正常获得 project-row 与 folder 图标
+  {
+    const projFolderSvg1 = new MockElement("svg", { class: "lucide lucide-folder" });
+    const projRow1 = new MockElement(
+      "button",
+      { "aria-expanded": "true" },
+      [projFolderSvg1, new MockElement("span", {}, ["antigravity-ui-suggestion"])]
+    );
+    const projFolderSvg2 = new MockElement("svg", { class: "lucide lucide-folder" });
+    const projRow2 = new MockElement(
+      "button",
+      { "aria-expanded": "false" },
+      [projFolderSvg2, new MockElement("span", {}, ["settings"])]
+    );
+    const gearSvg = new MockElement("svg", { class: "lucide lucide-settings" });
+    const settingsBtn = new MockElement(
+      "button",
+      { "data-testid": "settings-button" },
+      [gearSvg, new MockElement("span", {}, ["系统设置"])]
+    );
+    const footer = new MockElement("div", {}, [settingsBtn]);
+    const header = new MockElement("div", {}, [new MockElement("span", {}, ["项目管理"])]);
+    const sb = new MockElement("aside", { "data-nb-sidebar": "1" }, [header, projRow1, projRow2, footer]);
+    runDecorate(sb);
+    assert.equal(projRow1.getAttribute("data-nb-sb-role"), "project-row");
+    assert.equal(projFolderSvg1.getAttribute("data-nb-sb-ico"), "folder");
+    assert.equal(projRow2.getAttribute("data-nb-sb-role"), "project-row");
+    assert.equal(projFolderSvg2.getAttribute("data-nb-sb-ico"), "folder");
+    assert.equal(settingsBtn.getAttribute("data-nb-sb-role"), "account-settings");
+    assert.equal(gearSvg.hasAttribute("data-nb-sb-ico"), false);
   }
 });
 

@@ -2930,7 +2930,7 @@ try {
     } catch {}
   }
 
-  const SB_NON_FOLDER_ICO_RE = /\b(chevron|caret|ellipsis|more|plus|trash|pin|archive|spinner|loader)\b/i;
+  const SB_NON_FOLDER_ICO_RE = /\b(chevron|caret|ellipsis|more|plus|trash|pin|archive|spinner|loader|settings|cog|gear|sliders|wrench|user|users|log-out|logout|help|feedback|message|bell|search|filter|sort|refresh|rotate|check|x|close|edit|pencil|copy|external-link|globe|terminal|shield|sparkles|plug|puzzle|clock|calendar|sun|moon|monitor|menu|panel|sidebar|arrow|info|alert)\b/i;
 
   const isAfterNode = (ref, node) =>
     Boolean(ref && node && ref !== node && !ref.contains(node) && (ref.compareDocumentPosition(node) & 4));
@@ -3007,11 +3007,55 @@ try {
     }
   }
 
+  const SB_SETTINGS_LABEL_RE = /^(?:settings|系统设置|设置|preferences|偏好设置)$/i;
+
+  function isSidebarSettingsControl(el) {
+    if (!el || typeof el.matches !== "function") return false;
+    if (el.matches('[data-testid="settings-button"], [data-nb-sb-role="account-settings"], a[href*="settings" i]')) {
+      return true;
+    }
+    const tid = (el.getAttribute?.("data-testid") || "").toLowerCase();
+    if (tid.includes("settings")) return true;
+    const hasFolderSvg = Boolean(el.querySelector?.('svg[class*="folder" i]'));
+    if (hasFolderSvg) return false;
+    const aria = (el.getAttribute?.("aria-label") || "").trim();
+    const title = (el.getAttribute?.("title") || "").trim();
+    if (SB_SETTINGS_LABEL_RE.test(aria) || SB_SETTINGS_LABEL_RE.test(title)) {
+      return true;
+    }
+    if (el.querySelector?.('svg[class*="settings" i], svg[class*="cog" i], svg[class*="gear" i]')) {
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (!txt || SB_SETTINGS_LABEL_RE.test(txt)) return true;
+    }
+    return false;
+  }
+
+  function isSidebarAccountOrSettingsEl(el) {
+    if (!el) return false;
+    if (el.id === "ag-sidebar-account-btn") return true;
+    if (el.closest?.('#ag-sidebar-account-btn, [data-testid="settings-button"], [data-nb-sb-role="account-footer"], [data-nb-sb-role="account-profile"], [data-nb-sb-role="account-settings"]')) {
+      return true;
+    }
+    return isSidebarSettingsControl(el);
+  }
+
+  function clearSidebarIcoAttrs(rootEl) {
+    if (!rootEl) return;
+    if (rootEl.tagName?.toLowerCase() === "svg") {
+      if (rootEl.hasAttribute?.("data-nb-sb-ico")) rootEl.removeAttribute("data-nb-sb-ico");
+      return;
+    }
+    rootEl.querySelectorAll?.("svg[data-nb-sb-ico]")?.forEach((sv) => {
+      sv.removeAttribute("data-nb-sb-ico");
+    });
+  }
+
   function tagFolderSvgInProjectRow(pr) {
-    if (!pr) return;
+    if (!pr || isSidebarAccountOrSettingsEl(pr)) return;
     const svgs = pr.querySelectorAll("svg");
     for (let s = 0; s < svgs.length; s++) {
       const sv = svgs[s];
+      if (isSidebarAccountOrSettingsEl(sv)) continue;
       const innerBtn = sv.closest("button");
       if (innerBtn && innerBtn !== pr) continue;
       const cls = String(sv.getAttribute("class") || "");
@@ -3059,26 +3103,60 @@ try {
   }
 
   function findSidebarAccountFooter(sb, sectionHeaderEl) {
+    const settingsBtn = sb.querySelector('[data-testid="settings-button"]');
+    const accountBtn = sb.querySelector("#ag-sidebar-account-btn");
+    const isSafeFooterBox = (el) =>
+      Boolean(
+        el &&
+        el !== sb &&
+        el !== settingsBtn &&
+        el !== accountBtn &&
+        (!sectionHeaderEl || !el.contains(sectionHeaderEl)) &&
+        !el.querySelector('[data-testid="conversation-row-sidebar"], a[href^="/c/"]')
+      );
     const cached = sb.querySelector('[data-nb-sb-role="account-footer"]');
-    if (cached && cached.isConnected && sb.contains(cached)) return cached;
-    const anchor = sb.querySelector('[data-testid="settings-button"], #ag-sidebar-account-btn');
+    if (cached) {
+      if (
+        cached.isConnected &&
+        sb.contains(cached) &&
+        isSafeFooterBox(cached) &&
+        (!settingsBtn || cached.contains(settingsBtn)) &&
+        (!accountBtn || cached.contains(accountBtn))
+      ) {
+        return cached;
+      }
+      cached.removeAttribute("data-nb-sb-role");
+    }
+    if (settingsBtn && accountBtn) {
+      let cur = settingsBtn.parentElement;
+      for (let step = 0; step < 4 && cur && cur !== sb; step++) {
+        if (isSafeFooterBox(cur) && cur.contains(accountBtn)) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+    }
+    const anchor = settingsBtn || accountBtn;
     if (anchor) {
       let cur = anchor.parentElement;
       for (let step = 0; step < 3 && cur && cur !== sb; step++) {
-        if ((!sectionHeaderEl || !cur.contains(sectionHeaderEl)) && !cur.querySelector('[data-testid="conversation-row-sidebar"]')) {
+        if (isSafeFooterBox(cur)) {
           const ft = cur.textContent || "";
-          if (ft.includes("@") || cur.querySelector("img")) {
+          if (ft.includes("@") || Boolean(cur.querySelector("img"))) {
             return cur;
           }
         }
         cur = cur.parentElement;
+      }
+      if (isSafeFooterBox(anchor.parentElement)) {
+        return anchor.parentElement;
       }
     }
     const imgs = sb.querySelectorAll("img");
     for (let i = imgs.length - 1; i >= 0; i--) {
       let cur = imgs[i].parentElement;
       for (let step = 0; step < 3 && cur && cur !== sb; step++) {
-        if ((!sectionHeaderEl || !cur.contains(sectionHeaderEl)) && !cur.querySelector('[data-testid="conversation-row-sidebar"]')) {
+        if (isSafeFooterBox(cur)) {
           const ft = cur.textContent || "";
           if (ft.includes("@") || cur.querySelector("button")) {
             return cur;
@@ -3090,20 +3168,38 @@ try {
     return null;
   }
 
-  function tagAccountFooterControls(accountFooter) {
-    if (!accountFooter) return;
-    setSbRoleAttr(accountFooter, "account-footer");
-    accountFooter.querySelectorAll("button, a").forEach((b) => {
-      const aria = `${b.getAttribute("aria-label") || ""} ${b.getAttribute("title") || ""}`.trim();
-      const tid = (b.getAttribute("data-testid") || "").toLowerCase();
-      const bTxt = (b.textContent || "").trim();
-      const isProfile = bTxt.includes("@") || Boolean(b.querySelector("img"));
-      if (isProfile) {
-        setSbRoleAttr(b, "account-profile");
-      } else if (tid.includes("settings") || /settings|设置/i.test(aria) || (!bTxt && Boolean(b.querySelector("svg")))) {
-        setSbRoleAttr(b, "account-settings");
-      }
-    });
+  function tagAccountFooterControls(accountFooter, sb) {
+    if (accountFooter) {
+      setSbRoleAttr(accountFooter, "account-footer");
+      clearSidebarIcoAttrs(accountFooter);
+      accountFooter.querySelectorAll("button, a").forEach((b) => {
+        const bTxt = (b.textContent || "").trim();
+        const isProfile = b.id === "ag-sidebar-account-btn" || bTxt.includes("@") || Boolean(b.querySelector("img"));
+        if (isProfile) {
+          setSbRoleAttr(b, "account-profile");
+          b.removeAttribute("data-nb-sb-open");
+          b.removeAttribute("data-nb-sb-current-project");
+          clearSidebarIcoAttrs(b);
+        } else if (isSidebarSettingsControl(b) || (!bTxt && Boolean(b.querySelector("svg")))) {
+          setSbRoleAttr(b, "account-settings");
+          b.removeAttribute("data-nb-sb-open");
+          b.removeAttribute("data-nb-sb-current-project");
+          clearSidebarIcoAttrs(b);
+        }
+      });
+    }
+    if (sb) {
+      sb.querySelectorAll('[data-testid="settings-button"], [data-nb-sb-role="account-settings"], [data-nb-sb-role="account-profile"], #ag-sidebar-account-btn').forEach((el) => {
+        if (el.id === "ag-sidebar-account-btn") {
+          setSbRoleAttr(el, "account-profile");
+        } else if (isSidebarSettingsControl(el)) {
+          setSbRoleAttr(el, "account-settings");
+        }
+        el.removeAttribute("data-nb-sb-open");
+        el.removeAttribute("data-nb-sb-current-project");
+        clearSidebarIcoAttrs(el);
+      });
+    }
   }
 
   const setRole = setSbRoleAttr;
@@ -3113,6 +3209,19 @@ try {
     const { sectionHeaderEl, accountFooter } = sbCtx;
     if (sectionHeaderEl && sectionHeaderEl.contains(row) && row !== accountFooter) return null;
     if (accountFooter && (row === accountFooter || accountFooter.contains(row))) return null;
+    if (isSidebarAccountOrSettingsEl(row)) {
+      if (isSidebarSettingsControl(row)) {
+        setSbRoleAttr(row, "account-settings");
+        row.removeAttribute("data-nb-sb-open");
+        row.removeAttribute("data-nb-sb-current-project");
+      } else if (row.id === "ag-sidebar-account-btn") {
+        setSbRoleAttr(row, "account-profile");
+        row.removeAttribute("data-nb-sb-open");
+        row.removeAttribute("data-nb-sb-current-project");
+      }
+      clearSidebarIcoAttrs(row);
+      return "account-footer";
+    }
     if (row.closest('[data-nb-sb-role="conv-actions"]')) return null;
 
     const parentConv = row.closest('[data-testid="conversation-row-sidebar"], [data-nb-sb-role="conv-row"]');
@@ -3208,16 +3317,21 @@ try {
     for (let s = 0; s < svgs.length; s++) {
       const sv = svgs[s];
       if (sv.hasAttribute("data-nb-sb-ico")) continue;
-      if (sv.closest('[data-nb-sb-role="conv-row"], [data-nb-sb-role="section-header"], [data-nb-sb-role="toggle-more"], [data-nb-sb-role="new-chat"], [data-nb-sb-role="nav-item"], [data-nb-sb-role="account-footer"]')) continue;
+      if (sv.closest('[data-nb-sb-role="conv-row"], [data-nb-sb-role="section-header"], [data-nb-sb-role="toggle-more"], [data-nb-sb-role="new-chat"], [data-nb-sb-role="nav-item"], [data-nb-sb-role="account-footer"], [data-nb-sb-role="account-profile"], [data-nb-sb-role="account-settings"], [data-testid="settings-button"], #ag-sidebar-account-btn, a[href*="settings" i]')) continue;
+      if (isSidebarAccountOrSettingsEl(sv)) {
+        clearSidebarIcoAttrs(sv);
+        continue;
+      }
       const pRow = sv.closest('[data-nb-sb-role="project-row"]');
       if (pRow && pRow.querySelector('svg[data-nb-sb-ico="folder"]')) continue;
       if (sectionHeaderEl && !isAfterNode(sectionHeaderEl, sv)) continue;
       if (accountFooter && (accountFooter.contains(sv) || isAfterNode(accountFooter, sv))) continue;
       const cls = String(sv.getAttribute("class") || "");
       if (SB_NON_FOLDER_ICO_RE.test(cls)) continue;
-      const btnParent = sv.closest("button");
-      if (btnParent) {
-        const bTxt = (btnParent.textContent || "").trim();
+      const ctrlParent = sv.closest('button, a, [role="button"]');
+      if (ctrlParent) {
+        if (isSidebarAccountOrSettingsEl(ctrlParent)) continue;
+        const bTxt = (ctrlParent.textContent || "").trim();
         if (!bTxt || /^[\u00b7\u2022\u2026\u22ef+\-×✕✓]$/.test(bTxt)) continue;
       }
       const holder = sv.parentElement?.parentElement || sv.parentElement;
@@ -3297,7 +3411,7 @@ try {
           sectionHeaderEl.querySelectorAll("button").forEach((b) => setSbRoleAttr(b, "section-action"));
         }
         const accountFooter = findSidebarAccountFooter(sb, sectionHeaderEl);
-        tagAccountFooterControls(accountFooter);
+        tagAccountFooterControls(accountFooter, sb);
 
         const sbCtx = {
           sectionHeaderEl,
@@ -3336,6 +3450,12 @@ try {
 
         syncSidebarWorkspaceActiveDiff(sb, sbCtx.convRows, sectionHeaderEl, accountFooter);
         decorateSidebarFolderSvgs(sb, sbCtx);
+        sb.querySelectorAll('svg[data-nb-sb-ico="folder"]').forEach((sv) => {
+          const cls = String(sv.getAttribute("class") || "");
+          if (SB_NON_FOLDER_ICO_RE.test(cls) || isSidebarAccountOrSettingsEl(sv)) {
+            sv.removeAttribute("data-nb-sb-ico");
+          }
+        });
 
         if (!wasTagged && window.__ag_sidebar_obs_target !== sb) {
           queueMicrotask(() => ensureSidebarObserver());
@@ -3372,7 +3492,7 @@ try {
 
       for (const node of dirtyNodes) {
         if (!(node instanceof Element) || !node.isConnected || !sb.contains(node)) continue;
-        if (sectionHeaderEl.contains(node) || (accountFooter && accountFooter.contains(node))) {
+        if (sectionHeaderEl.contains(node) || (accountFooter && accountFooter.contains(node)) || isSidebarAccountOrSettingsEl(node)) {
           decorateLeftSidebarDom();
           return;
         }

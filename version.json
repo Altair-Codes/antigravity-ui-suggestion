@@ -1,14 +1,24 @@
 {
-  "version": "2.2.36",
-  "publishedAt": "2026-12-23T11:22:00+08:00",
+  "version": "2.2.37",
+  "publishedAt": "2026-12-23T12:45:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "根治 macOS 用户打开引力中枢报 exit status 64 的根因：修复一键更新（suite-extensions.mjs）透传 Electron process.execPath（Antigravity Helper）与 ELECTRON_RUN_AS_NODE=1 导致 sidecar.json 被污染、宿主重启时以非 Node 模式启动报错的问题",
-    "加固 install-mac.sh 探测与写入防线：在探测与写盘前严禁接收 *.app/Contents/*、Antigravity Helper 与 Electron 运行时，并在无独立 Node.js 的 macOS 机器上自动回退写入 \"command\": \"node\"（由 Antigravity 内置 Node 24 原生启动，借助系统 /usr/bin/python3 原子合并配置）",
-    "补齐 Electron Helper + 无独立 Node 场景的隔离回归测试，确保全部 3 个扩展 sidecar.json 永不被写入 Helper 路径"
+    "修复左侧栏左下角「系统设置」齿轮按钮在启动竞态（账号邮箱/头像未就绪）下被误归类为项目行并替换为文件夹图标（data-nb-sb-ico=folder）的问题，新增热重载自愈扫描自动清理残留脏图标与脏状态属性",
+    "加固 install-mac.sh 无独立 Node.js 场景下的 sidecar.json 写入链路：彻底移除对 macOS /usr/bin/python3（未装 Xcode CLT 时为空壳桩会导致脚本中止）与 Electron Helper 的依赖，直接纯 Shell 原子复制源端原生 \"command\": \"node\" 配置，覆盖旧版脏 Helper 路径零失败",
+    "补齐左侧栏设置按钮 4 场景防误标/自愈与脏 Helper 配置覆写回归测试，全量测试 100% 通过"
   ],
   "releases": [
+    {
+      "version": "2.2.37",
+      "publishedAt": "2026-12-23T12:45:00+08:00",
+      "title": "修复左侧栏设置齿轮误显为文件夹图标，加固 macOS 零外部依赖 sidecar.json 原子回退",
+      "highlights": [
+        "修复左侧栏左下角「系统设置」齿轮按钮在启动竞态（账号邮箱/头像未就绪）下被误归类为项目行并替换为文件夹图标（data-nb-sb-ico=folder）的问题，新增热重载自愈扫描自动清理残留脏图标与脏状态属性",
+        "加固 install-mac.sh 无独立 Node.js 场景下的 sidecar.json 写入链路：彻底移除对 macOS /usr/bin/python3（未装 Xcode CLT 时为空壳桩会导致脚本中止）与 Electron Helper 的依赖，直接纯 Shell 原子复制源端原生 \"command\": \"node\" 配置，覆盖旧版脏 Helper 路径零失败",
+        "补齐左侧栏设置按钮 4 场景防误标/自愈与脏 Helper 配置覆写回归测试，全量测试 100% 通过"
+      ]
+    },
     {
       "version": "2.2.36",
       "publishedAt": "2026-12-23T11:22:00+08:00",

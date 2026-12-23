@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.36)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.37)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.36 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.37 · 纯 Node.js 全中文三扩展)..."
 fi
 
 NODE_BIN=""
@@ -235,44 +235,20 @@ console.log("  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配
 '
 if [ -n "$NODE_BIN" ]; then
   "$NODE_BIN" -e "$write_sidecar_manifests_js" "$HERE" "$SIDECAR_CMD"
-elif [ -x "/usr/bin/python3" ]; then
-  /usr/bin/python3 - "$HERE" "$SIDECAR_CMD" <<'PY'
-import json, os, sys
-here, sidecar_cmd = sys.argv[1], sys.argv[2]
-home = os.path.expanduser("~")
-pairs = [
-  ("plugins/gravity-hub/sidecars/dashboard/sidecar.json", ".gemini/config/plugins/gravity-hub/sidecars/dashboard/sidecar.json"),
-  ("plugins/gravity-explorer/sidecars/panel/sidecar.json", ".gemini/config/plugins/gravity-explorer/sidecars/panel/sidecar.json"),
-  ("plugins/gravity-vault/sidecars/dock/sidecar.json", ".gemini/config/plugins/gravity-vault/sidecars/dock/sidecar.json"),
-]
-for src_rel, dst_rel in pairs:
-    src_path = os.path.join(here, src_rel)
-    dst_path = os.path.join(home, dst_rel)
-    with open(src_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-    data["command"] = sidecar_cmd
-    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-    tmp_path = dst_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
-        f.write("\n")
-    os.replace(tmp_path, dst_path)
-print(f"  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配（command={sidecar_cmd}）")
-PY
 else
-  HELPER_BIN=""
-  for hb in \
-    "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper" \
-    "$HOME/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper"
+  for rel in \
+    "gravity-hub/sidecars/dashboard/sidecar.json" \
+    "gravity-explorer/sidecars/panel/sidecar.json" \
+    "gravity-vault/sidecars/dock/sidecar.json"
   do
-    if [ -x "$hb" ]; then HELPER_BIN="$hb"; break; fi
+    src_path="$HERE/plugins/$rel"
+    dst_path="$PLUGINS_DST/$rel"
+    mkdir -p "$(dirname "$dst_path")"
+    tmp_path="${dst_path}.tmp"
+    cp "$src_path" "$tmp_path"
+    mv -f "$tmp_path" "$dst_path"
   done
-  if [ -n "$HELPER_BIN" ]; then
-    ELECTRON_RUN_AS_NODE=1 "$HELPER_BIN" -e "$write_sidecar_manifests_js" "$HERE" "node"
-  else
-    echo "❌ 未检测到可用 Node.js 或 python3，无法写入 sidecar.json。"
-    exit 1
-  fi
+  echo "  • 已完成 3 个纯 Node.js 扩展的 macOS 启动路径适配（command=node，零外部依赖原子写入）"
 fi
 
 if [ -f "$HERE/version.json" ]; then
@@ -282,7 +258,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.36) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.37) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
   exit 0
 fi
 
@@ -319,9 +295,9 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.36</string>
+  <string>2.2.37</string>
   <key>CFBundleVersion</key>
-  <string>20</string>
+  <string>21</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -419,4 +395,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.36) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.37) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
