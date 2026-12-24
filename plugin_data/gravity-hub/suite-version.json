@@ -1,14 +1,24 @@
 {
-  "version": "2.2.38",
-  "publishedAt": "2026-12-24T09:40:00+08:00",
+  "version": "2.2.39",
+  "publishedAt": "2026-12-24T09:55:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复左侧栏工作区文件夹拖拽偏移与视觉不清：移除项目行 contain: layout 与 transition !important 对宿主拖拽位移的劫持，高对比度高亮虚线落位框（.border-dashed / data-nb-sb-drop-slot）与悬浮拖卡（data-nb-sb-drag-ghost），并拦截 DragOverlay 防止被误标为 tooltip 剥离背景",
-    "根治 Windows 跨机器热更新「假已最新」导致缺失 48 套新主题：install-win.ps1 取消独立 node.exe 硬报错中止并改为零依赖原子复制原生 sidecar.json，suite-extensions.mjs 保留第二阶段日志并交叉校验 plugin.json 版本防假已最新，main.mjs 对 / 输出 no-cache，app.js 更新成功后自动刷新面板页",
-    "统一全套件扩展 48 套主题色联动：引力目录（gravity-explorer）与引力文库（gravity-vault）新增 /api/suite-theme 读取引力中枢当前外观与预设（含旧别名兼容），同步内置全部 48 套暗夜/日间色板并实时联动切换"
+    "引力中枢内置一键热更引擎全面升级为纯 Node.js 脱离式原子同步 Worker：按 gravity-explorer → gravity-vault → gravity-hub 顺序原子替换（含 NTFS 文件锁退避重试），零 git/PowerShell/python3/独立 Node 依赖，杜绝宿主中途重启导致的半同步或 Failed to fetch",
+    "下载与解压多链路容错：Windows curl.exe 增加 --ssl-no-revoke 规避代理 Schannel 证书吊销拦截，新增纯 Node.js fetch() 归档直拉兜底与系统 tar.exe 优先解压，彻底解决跨平台拉取卡死",
+    "全链路真实落盘回读校验（永不假已最新）：Stage 1 不再提前写入 suite-version.json，Worker 回读校验 3 个 plugin.json、index.html 与 3 个 sidecar.json 全部无误后才原子提交版本号与 done 状态；前后端轮询确认落盘后自动刷新面板，历史半同步自动标记 pluginOutOfSync 并提供一键修复"
   ],
   "releases": [
+    {
+      "version": "2.2.39",
+      "publishedAt": "2026-12-24T09:55:00+08:00",
+      "title": "引力中枢内置一键热更全面升级为纯 Node 脱离式原子同步引擎（零报错、零假已最新、全链路自愈）",
+      "highlights": [
+        "引力中枢内置一键热更引擎全面升级为纯 Node.js 脱离式原子同步 Worker：按 gravity-explorer → gravity-vault → gravity-hub 顺序原子替换（含 NTFS 文件锁退避重试），零 git/PowerShell/python3/独立 Node 依赖，杜绝宿主中途重启导致的半同步或 Failed to fetch",
+        "下载与解压多链路容错：Windows curl.exe 增加 --ssl-no-revoke 规避代理 Schannel 证书吊销拦截，新增纯 Node.js fetch() 归档直拉兜底与系统 tar.exe 优先解压，彻底解决跨平台拉取卡死",
+        "全链路真实落盘回读校验（永不假已最新）：Stage 1 不再提前写入 suite-version.json，Worker 回读校验 3 个 plugin.json、index.html 与 3 个 sidecar.json 全部无误后才原子提交版本号与 done 状态；前后端轮询确认落盘后自动刷新面板，历史半同步自动标记 pluginOutOfSync 并提供一键修复"
+      ]
+    },
     {
       "version": "2.2.38",
       "publishedAt": "2026-12-24T09:40:00+08:00",

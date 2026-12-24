@@ -4264,9 +4264,13 @@
       renderChangelogModal(info);
     }
     if (sysDesc) {
-      sysDesc.textContent = info.hasUpdate
-        ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），可一键同步更新（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`
-        : `当前已是最新版本 v${info.currentVersion} · Altair-Codes/antigravity-ui-suggestion`;
+      if (info.pluginOutOfSync) {
+        sysDesc.textContent = `检测到扩展文件未完整同步（当前扩展 v${info.syncedPluginVersion || info.currentVersion}，目标 v${info.latestVersion}），点击一键更新自动修复`;
+      } else {
+        sysDesc.textContent = info.hasUpdate
+          ? `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），可一键同步更新（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`
+          : `当前已是最新版本 v${info.currentVersion} · Altair-Codes/antigravity-ui-suggestion`;
+      }
     }
     if (sysUpdBtn) {
       sysUpdBtn.style.display = info.hasUpdate ? "inline-flex" : "none";
@@ -4322,12 +4326,42 @@
       });
       const j = await r.json();
       if (j.ok) {
-        showToast(`已同步至 v${j.updatedTo}，正在刷新面板以加载最新主题与功能...`);
-        setTimeout(() => {
-          try { window.location.reload(); } catch {}
-        }, 2200);
-        const fresh = await (await apiFetch("/api/suite-update", { method: "GET" })).json();
-        applyUpdateState(fresh);
+        const targetVer = j.updatedTo;
+        if (btn) btn.textContent = "校验落盘同步中...";
+        showToast(`样式已热生效，正在校验 3 个扩展落盘至 v${targetVer}...`);
+        if (timerId) { clearInterval(timerId); timerId = null; }
+        let verified = false;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((res) => setTimeout(res, 500));
+          try {
+            const chk = await apiFetch("/api/suite-update", { method: "GET" });
+            if (!chk.ok) continue;
+            const fresh = await chk.json();
+            if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
+              showToast(`插件同步未完成：${fresh.syncStatus.error || "请重试或执行安装脚本"}`);
+              applyUpdateState(fresh);
+              return;
+            }
+            if (
+              fresh &&
+              fresh.ok &&
+              (fresh.syncedPluginVersion === targetVer ||
+                (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer))
+            ) {
+              verified = true;
+              applyUpdateState(fresh);
+              break;
+            }
+          } catch {}
+        }
+        if (verified) {
+          showToast(`已完整同步至 v${targetVer}，正在刷新面板...`);
+          setTimeout(() => {
+            try { window.location.reload(); } catch {}
+          }, 300);
+        } else {
+          showToast(`已触发同步至 v${targetVer}，请稍候手动刷新或重启一次客户端核对`);
+        }
       } else {
         showToast(`更新失败：${j.error || ""}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
       }

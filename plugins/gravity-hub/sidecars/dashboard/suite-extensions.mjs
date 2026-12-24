@@ -107,6 +107,355 @@ function writeJsonSafe(filePath, obj) {
   fs.writeFileSync(filePath, JSON.stringify(obj, null, 2) + "\n", "utf8");
 }
 
+export function buildDetachedSyncWorkerSource() {
+  return `"use strict";
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+
+const jobPath = process.argv[2];
+if (!jobPath) process.exit(2);
+const job = JSON.parse(fs.readFileSync(jobPath, "utf8"));
+
+const BOOT_LOG = job.bootLogFile || path.join(job.appDataDir || path.join(os.homedir(), ".gemini", "antigravity"), "sidecar_data", "gravity-suite-boot.log");
+
+function appendLog(msg) {
+  try {
+    fs.mkdirSync(path.dirname(BOOT_LOG), { recursive: true });
+    fs.appendFileSync(BOOT_LOG, new Date().toISOString() + " [gravity-sync-worker] " + String(msg).replace(/\\r?\\n/g, " | ") + "\\n", "utf8");
+  } catch {}
+}
+
+function sleepSync(ms) {
+  if (!ms || ms <= 0) return;
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
+  }
+}
+
+function readJson(p, fb) {
+  try {
+    if (!fs.existsSync(p)) return fb;
+    return JSON.parse(fs.readFileSync(p, "utf8"));
+  } catch {
+    return fb;
+  }
+}
+
+function atomicWriteJson(p, obj) {
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  const tmp = p + ".tmp." + process.pid;
+  const content = JSON.stringify(obj, null, 2) + "\\n";
+  fs.writeFileSync(tmp, content, "utf8");
+  const waits = [0, 120, 260, 500];
+  let lastErr = null;
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i] > 0) sleepSync(waits[i]);
+    try {
+      fs.renameSync(tmp, p);
+      return;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  try { fs.copyFileSync(tmp, p); } catch (e) { lastErr = e; }
+  try { fs.rmSync(tmp, { force: true }); } catch {}
+  if (!fs.existsSync(p) && lastErr) throw lastErr;
+}
+
+function atomicCopyFile(src, dst) {
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  const tmp = dst + ".tmp." + process.pid;
+  fs.copyFileSync(src, tmp);
+  const waits = [0, 120, 260, 500];
+  let lastErr = null;
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i] > 0) sleepSync(waits[i]);
+    try {
+      fs.renameSync(tmp, dst);
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (e && e.code !== "EPERM" && e.code !== "EBUSY" && e.code !== "EACCES") break;
+    }
+  }
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i] > 0) sleepSync(waits[i]);
+    try {
+      fs.copyFileSync(src, dst);
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      return;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  try { fs.rmSync(tmp, { force: true }); } catch {}
+  throw lastErr || new Error("copy failed: " + dst);
+}
+
+function syncDirContents(srcDir, dstDir, opts) {
+  opts = opts || {};
+  fs.mkdirSync(dstDir, { recursive: true });
+  const srcEntries = fs.readdirSync(srcDir, { withFileTypes: true });
+  const srcNames = new Set(srcEntries.map((e) => e.name));
+  for (const ent of srcEntries) {
+    const sPath = path.join(srcDir, ent.name);
+    const dPath = path.join(dstDir, ent.name);
+    if (ent.isDirectory()) {
+      const isUserSeed = Boolean(opts.isHub && ent.name === "user" && path.basename(dstDir) === "dashboard");
+      syncDirContents(sPath, dPath, { ...opts, preserveUserFiles: opts.preserveUserFiles || isUserSeed });
+    } else if (ent.isFile()) {
+      if (ent.name === "sidecar.json") continue;
+      if (opts.preserveUserFiles && ent.name === "config.json" && fs.existsSync(dPath)) continue;
+      atomicCopyFile(sPath, dPath);
+    }
+  }
+  if (!opts.preserveUserFiles && fs.existsSync(dstDir)) {
+    const dstEntries = fs.readdirSync(dstDir, { withFileTypes: true });
+    for (const ent of dstEntries) {
+      if (ent.name === "sidecar.json" || ent.name.includes(".tmp.")) continue;
+      if (!srcNames.has(ent.name)) {
+        try { fs.rmSync(path.join(dstDir, ent.name), { recursive: true, force: true }); } catch {}
+      }
+    }
+  }
+}
+
+function isElectronPath(p) {
+  return /\\.app\\/Contents\\/|Antigravity(?:\\s+Helper)?(?:\\.exe)?$|Electron(?:\\.exe)?$/i.test(String(p || ""));
+}
+
+function probeMacNodeCandidate(cand, homeDir) {
+  if (!cand || cand === "node" || isElectronPath(cand)) return null;
+  try {
+    if (!fs.existsSync(cand)) return null;
+    const cleanEnv = { HOME: homeDir, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+    const info = execFileSync(
+      cand,
+      ["-e", "const fs=require('fs');const p=process.execPath;let r=p;try{r=fs.realpathSync(p)}catch{};process.stdout.write(process.versions.node+'\\n'+(process.versions.electron?'1':'0')+'\\n'+p+'\\n'+r)"],
+      { env: cleanEnv, encoding: "utf8", timeout: 4000, stdio: ["ignore", "pipe", "ignore"] }
+    ).trim().split(/\\r?\\n/);
+    const ver = info[0] || "";
+    const isEl = info[1] === "1";
+    const execP = info[2] || "";
+    const realP = info[3] || "";
+    if (!ver || isEl || isElectronPath(execP) || isElectronPath(realP)) return null;
+    const major = parseInt(ver.split(".")[0], 10) || 0;
+    if (major < 18) return null;
+    let target = realP;
+    if (/^(\\/opt\\/homebrew|\\/usr\\/local)\\/(opt\\/node[^/]*\\/)?bin\\/node$/.test(cand)) {
+      try {
+        execFileSync(cand, ["-e", "process.exit(0)"], { env: cleanEnv, timeout: 3000, stdio: "ignore" });
+        target = cand;
+      } catch {}
+    }
+    execFileSync(target, ["-e", "process.exit(0)"], { env: cleanEnv, timeout: 3000, stdio: "ignore" });
+    return { ver, major, bin: target };
+  } catch {
+    return null;
+  }
+}
+
+function compareNodeVer(a, b) {
+  const pa = String(a || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
+function globBinNodes(dir, subRel) {
+  const out = [];
+  try {
+    if (!fs.existsSync(dir)) return out;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const cand = path.join(dir, ent.name, subRel);
+      if (fs.existsSync(cand)) out.push(cand);
+    }
+  } catch {}
+  return out;
+}
+
+function resolveSafeSidecarCommand(existingCmd, homeDir, appDataDir) {
+  if (process.platform === "win32") return "node";
+  if (existingCmd === "node") return "node";
+  if (existingCmd && !isElectronPath(existingCmd)) {
+    const probed = probeMacNodeCandidate(existingCmd, homeDir);
+    if (probed) return probed.bin;
+  }
+  const cands = [
+    ...globBinNodes(path.join(homeDir, ".nvm", "versions", "node"), path.join("bin", "node")),
+    ...globBinNodes(path.join(homeDir, "Library", "Application Support", "fnm", "node-versions"), path.join("installation", "bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".local", "share", "fnm", "node-versions"), path.join("installation", "bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".fnm", "node-versions"), path.join("installation", "bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".volta", "tools", "image", "node"), path.join("bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".asdf", "installs", "nodejs"), path.join("bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".local", "share", "mise", "installs", "node"), path.join("bin", "node")),
+    ...globBinNodes(path.join(homeDir, ".nodenv", "versions"), path.join("bin", "node")),
+    "/opt/homebrew/opt/node@24/bin/node",
+    "/opt/homebrew/opt/node@22/bin/node",
+    "/opt/homebrew/opt/node@20/bin/node",
+    "/opt/homebrew/bin/node",
+    "/usr/local/opt/node@22/bin/node",
+    "/usr/local/bin/node"
+  ];
+  let best = null;
+  for (const c of cands) {
+    const p = probeMacNodeCandidate(c, homeDir);
+    if (!p) continue;
+    if (!best || compareNodeVer(p.ver, best.ver) > 0) best = p;
+  }
+  if (!best) return "node";
+  if (/\\s/.test(best.bin)) {
+    const safeLink = path.join(appDataDir || path.join(homeDir, ".gemini", "antigravity"), "bin", "gravity-node");
+    try {
+      fs.mkdirSync(path.dirname(safeLink), { recursive: true });
+      try { fs.unlinkSync(safeLink); } catch {}
+      fs.symlinkSync(best.bin, safeLink);
+      execFileSync(safeLink, ["-e", "process.exit(0)"], { env: { HOME: homeDir, PATH: "/usr/bin:/bin:/usr/sbin:/sbin" }, timeout: 3000, stdio: "ignore" });
+      return safeLink;
+    } catch {}
+  }
+  return best.bin;
+}
+
+const SIDECAR_RELS = [
+  ["gravity-hub", "sidecars/dashboard/sidecar.json"],
+  ["gravity-explorer", "sidecars/panel/sidecar.json"],
+  ["gravity-vault", "sidecars/dock/sidecar.json"]
+];
+
+function verifyInstalledSuite(pluginsDst, targetVersion) {
+  for (const p of ["gravity-hub", "gravity-explorer", "gravity-vault"]) {
+    const pj = readJson(path.join(pluginsDst, p, "plugin.json"), null);
+    if (!pj || pj.version !== targetVersion) {
+      throw new Error("plugin.json version mismatch for " + p + ": expected " + targetVersion + ", got " + (pj && pj.version));
+    }
+  }
+  const idxPath = path.join(pluginsDst, "gravity-hub", "sidecars", "dashboard", "index.html");
+  if (!fs.existsSync(idxPath)) throw new Error("missing index.html after sync");
+  const idxTxt = fs.readFileSync(idxPath, "utf8");
+  if (!idxTxt.includes("v" + targetVersion)) {
+    throw new Error("index.html does not contain v" + targetVersion + " after sync");
+  }
+  for (const [p, rel] of SIDECAR_RELS) {
+    const scPath = path.join(pluginsDst, p, rel);
+    const sc = readJson(scPath, null);
+    if (!sc || !sc.command) throw new Error("missing sidecar.json command for " + p);
+    if (isElectronPath(sc.command)) throw new Error("forbidden Electron/Helper command in " + p + " sidecar.json: " + sc.command);
+  }
+}
+
+function writeSyncStatus(statusFile, payload) {
+  if (!statusFile) return;
+  try { atomicWriteJson(statusFile, payload); } catch {}
+}
+
+function commitVersionFiles(job, newVer) {
+  const dirs = new Set([...(job.hotTargetDirs || []), path.join(job.pluginsDst, "gravity-hub", "sidecars", "dashboard", "user")]);
+  for (const d of dirs) {
+    try { atomicWriteJson(path.join(d, "suite-version.json"), newVer); } catch {}
+  }
+  if (job.versionFile) atomicWriteJson(job.versionFile, newVer);
+}
+
+function runPureNodeSync() {
+  const { tmpDir, pluginsDst, homeDir, appDataDir, hotTargetDirs, targetVersion, newVer } = job;
+  for (const p of ["gravity-explorer", "gravity-vault", "gravity-hub"]) {
+    const src = path.join(tmpDir, "plugins", p);
+    const dst = path.join(pluginsDst, p);
+    if (!fs.existsSync(src)) throw new Error("missing source plugin dir: " + p);
+    syncDirContents(src, dst, { isHub: p === "gravity-hub", preserveUserFiles: false });
+  }
+
+  for (const [p, rel] of SIDECAR_RELS) {
+    const srcSc = path.join(tmpDir, "plugins", p, rel);
+    const dstSc = path.join(pluginsDst, p, rel);
+    const existing = readJson(dstSc, null);
+    const merged = readJson(srcSc, {});
+    merged.command = resolveSafeSidecarCommand(existing && existing.command, homeDir, appDataDir);
+    atomicWriteJson(dstSc, merged);
+  }
+
+  const hotDirs = new Set([...(hotTargetDirs || []), path.join(pluginsDst, "gravity-hub", "sidecars", "dashboard", "user")]);
+  for (const d of hotDirs) {
+    fs.mkdirSync(d, { recursive: true });
+    for (const f of ["custom.css", "custom.js", "i18n.override.json"]) {
+      const sf = path.join(tmpDir, "plugin_data", "gravity-hub", f);
+      if (fs.existsSync(sf)) atomicCopyFile(sf, path.join(d, f));
+    }
+    const cfgSrc = path.join(tmpDir, "plugin_data", "gravity-hub", "config.json");
+    const cfgDst = path.join(d, "config.json");
+    if (fs.existsSync(cfgSrc) && !fs.existsSync(cfgDst)) {
+      atomicCopyFile(cfgSrc, cfgDst);
+    }
+  }
+
+  verifyInstalledSuite(pluginsDst, targetVersion);
+  commitVersionFiles(job, newVer);
+}
+
+function runScriptFallback() {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.ELECTRON_RUN_AS_NODE;
+  if (process.platform === "win32") {
+    const ps = path.join(job.tmpDir, "install-win.ps1");
+    execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, "-UpdateOnly"], {
+      cwd: job.tmpDir,
+      env: cleanEnv,
+      timeout: 90000,
+      windowsHide: true,
+      stdio: "ignore"
+    });
+  } else {
+    const sh = path.join(job.tmpDir, "install-mac.sh");
+    execFileSync("/bin/bash", [sh, "--update-only"], {
+      cwd: job.tmpDir,
+      env: cleanEnv,
+      timeout: 90000,
+      stdio: "ignore"
+    });
+  }
+  verifyInstalledSuite(job.pluginsDst, job.targetVersion);
+  commitVersionFiles(job, job.newVer);
+}
+
+(function main() {
+  try {
+    sleepSync(Number(job.delayMs) || 0);
+    try {
+      runPureNodeSync();
+      writeSyncStatus(job.syncStatusFile, { state: "done", ok: true, version: job.targetVersion, verified: true, via: "node-worker", finishedAt: Date.now() });
+      appendLog("sync ok via=node-worker version=" + job.targetVersion);
+    } catch (firstErr) {
+      const msg1 = firstErr && firstErr.message ? firstErr.message : String(firstErr);
+      appendLog("pure-node sync failed (" + msg1 + "), fallback=" + Boolean(job.allowScriptFallback));
+      if (!job.allowScriptFallback) throw firstErr;
+      runScriptFallback();
+      writeSyncStatus(job.syncStatusFile, { state: "done", ok: true, version: job.targetVersion, verified: true, via: "script-fallback", finishedAt: Date.now() });
+      appendLog("sync ok via=script-fallback version=" + job.targetVersion);
+    }
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    writeSyncStatus(job.syncStatusFile, { state: "error", ok: false, targetVersion: job.targetVersion, error: msg, finishedAt: Date.now() });
+    appendLog("sync FAILED version=" + job.targetVersion + " err=" + msg);
+    process.exitCode = 1;
+  } finally {
+    try { if (job.tmpDir) fs.rmSync(job.tmpDir, { recursive: true, force: true }); } catch {}
+    try { if (job.archivePath) fs.rmSync(job.archivePath, { force: true }); } catch {}
+    try { if (job.workerPath) fs.rmSync(job.workerPath, { force: true }); } catch {}
+    try { fs.rmSync(jobPath, { force: true }); } catch {}
+  }
+})();
+`;
+}
+
 export function getSafeExecCwd() {
   for (const candidate of [os.tmpdir(), os.homedir()]) {
     try {
@@ -542,6 +891,7 @@ export function initSuiteExtensions({
 
   const rulesPath = path.join(pluginRoot, "rules", "AGENTS.md");
   const versionFile = path.join(dataDir, "suite-version.json");
+  const syncStatusFile = path.join(dataDir, "suite-sync-status.json");
   const updateStateFile = path.join(dataDir, "suite-update-state.json");
   const autoSwitchFile = path.join(dataDir, "suite-auto-switch.json");
   const lastRouteFile = path.join(dataDir, "suite-last-route.json");
@@ -2522,24 +2872,47 @@ export function initSuiteExtensions({
 
   let lastUpdateCompletedAt = 0;
 
+  function readMinSyncedPluginVersion() {
+    const pluginsParent = path.dirname(pluginRoot);
+    const candidates = [
+      path.join(pluginRoot, "plugin.json"),
+      path.join(pluginsParent, "gravity-explorer", "plugin.json"),
+      path.join(pluginsParent, "gravity-vault", "plugin.json")
+    ];
+    let minVer = "";
+    for (const pj of candidates) {
+      const data = readJsonSafe(pj, null);
+      const v = data?.version ? String(data.version).trim() : "";
+      if (!v) continue;
+      if (!minVer || compareSemver(v, minVer) < 0) minVer = v;
+    }
+    return minVer;
+  }
+
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.38", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.39", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
-    const fromManifest = readJsonSafe(path.join(pluginRoot, "plugin.json"), null);
+    const syncStatus = readJsonSafe(syncStatusFile, null);
+    const syncedPluginVersion = readMinSyncedPluginVersion();
     const base = fromData && fromData.version
       ? { ...fallback, ...fromData }
       : (fromSeed && fromSeed.version ? { ...fallback, ...fromSeed } : fallback);
+    const syncInGrace =
+      (syncStatus?.state === "syncing" && Date.now() - Number(syncStatus?.startedAt || 0) < 20000) ||
+      (lastUpdateCompletedAt > 0 && Date.now() - lastUpdateCompletedAt < 20000);
     if (
       fromData?.version &&
-      fromManifest?.version &&
-      compareSemver(fromManifest.version, fromData.version) < 0 &&
-      (!lastUpdateCompletedAt || Date.now() - lastUpdateCompletedAt > 20000) &&
-      (!process.env.NODE_TEST_CONTEXT || fromSeed?.version === fromManifest.version)
+      syncedPluginVersion &&
+      compareSemver(syncedPluginVersion, fromData.version) < 0 &&
+      !syncInGrace &&
+      (!process.env.NODE_TEST_CONTEXT || fromSeed?.version === syncedPluginVersion || syncStatus?.state === "error" || !fromSeed?.version)
     ) {
-      base.version = fromManifest.version;
+      base.version = syncedPluginVersion;
       base.pluginOutOfSync = true;
     }
+    base.syncedPluginVersion = syncedPluginVersion || base.version;
+    base.syncStatus = syncStatus || null;
     base.releases = mergeReleaseHistory(fromData, fromSeed);
     return base;
   }
@@ -2570,7 +2943,7 @@ export function initSuiteExtensions({
 
     const remote = cachedRemote || state.lastRemote || null;
     const latestVersion = remote?.version || local.version;
-    const hasUpdate = Boolean(remote && compareSemver(latestVersion, local.version) > 0);
+    const hasUpdate = Boolean(local.pluginOutOfSync || (remote && compareSemver(latestVersion, local.version) > 0));
     const dismissedVersion = state.dismissedVersion || "";
 
     return {
@@ -2580,6 +2953,8 @@ export function initSuiteExtensions({
       branch,
       hasUpdate,
       pluginOutOfSync: Boolean(local.pluginOutOfSync),
+      syncedPluginVersion: local.syncedPluginVersion || local.version,
+      syncStatus: local.syncStatus || null,
       shouldNotify: hasUpdate && dismissedVersion !== latestVersion,
       dismissedVersion,
       highlights: Array.isArray(remote?.highlights) ? remote.highlights : local.highlights || [],
@@ -2600,8 +2975,11 @@ export function initSuiteExtensions({
     ensureValidProcessCwd();
     const local = getLocalVersionInfo();
     const branch = String(local.branch || DEFAULT_UPDATE_BRANCH).trim() || DEFAULT_UPDATE_BRANCH;
-    const tmpDir = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}`);
-    const archivePath = path.join(os.tmpdir(), `ag-ui-sync-${Date.now()}.${process.platform === "win32" ? "zip" : "tar.gz"}`);
+    const stamp = `${Date.now()}-${process.pid}`;
+    const tmpDir = path.join(os.tmpdir(), `ag-ui-sync-${stamp}`);
+    const archivePath = path.join(os.tmpdir(), `ag-ui-sync-${stamp}.${process.platform === "win32" ? "zip" : "tar.gz"}`);
+    const workerPath = path.join(os.tmpdir(), `ag-ui-sync-worker-${stamp}.cjs`);
+    const jobPath = path.join(os.tmpdir(), `ag-ui-sync-job-${stamp}.json`);
     const isElectronExec = Boolean(
       process.versions?.electron ||
       /\.app\/Contents\/|Antigravity(?:\s+Helper)?(?:\.exe)?$|Electron(?:\.exe)?$/i.test(process.execPath || "")
@@ -2622,8 +3000,8 @@ export function initSuiteExtensions({
       let fetchMethod = "git";
       try {
         await new Promise((resolve, reject) => {
-          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
-            if (err) reject(new Error(String(stderr || err.message).slice(-600)));
+          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }, (err, stdout, stderr) => {
+            if (err) reject(new Error(String(stderr || stdout || err.message).slice(-600)));
             else resolve(stdout || "");
           });
         });
@@ -2632,36 +3010,81 @@ export function initSuiteExtensions({
         appendHubBootLog(`update git clone fallback (${gitErr instanceof Error ? gitErr.message : String(gitErr)})`);
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
         fs.mkdirSync(tmpDir, { recursive: true });
+        const encBranch = encodeURIComponent(branch);
+        const archiveUrls = process.platform === "win32"
+          ? [
+              `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/zip/refs/heads/${encBranch}`,
+              `https://github.com/Altair-Codes/antigravity-ui-suggestion/archive/refs/heads/${encBranch}.zip`
+            ]
+          : [
+              `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/tar.gz/refs/heads/${encBranch}`,
+              `https://github.com/Altair-Codes/antigravity-ui-suggestion/archive/refs/heads/${encBranch}.tar.gz`
+            ];
+        let downloaded = false;
+        let lastDlErr = null;
+        for (const url of archiveUrls) {
+          try {
+            const curlBin = process.platform === "win32" ? "curl.exe" : "curl";
+            const curlArgs = process.platform === "win32"
+              ? ["-fsSL", "--ssl-no-revoke", "--max-time", "45", "-o", archivePath, url]
+              : ["-fsSL", "--max-time", "45", "-o", archivePath, url];
+            await execAsync(curlBin, curlArgs, { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true });
+            downloaded = true;
+            break;
+          } catch (cErr) {
+            lastDlErr = cErr;
+          }
+          try {
+            const ac = typeof AbortController === "function" ? new AbortController() : null;
+            const tm = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 45000) : null;
+            try {
+              const resp = await fetch(url, { redirect: "follow", signal: ac ? ac.signal : undefined });
+              if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+              const buf = Buffer.from(await resp.arrayBuffer());
+              if (buf.length < 1024) throw new Error(`archive too small (${buf.length}B)`);
+              fs.writeFileSync(archivePath, buf);
+              fetchMethod = "node-fetch";
+              downloaded = true;
+              break;
+            } finally {
+              if (tm) clearTimeout(tm);
+            }
+          } catch (fErr) {
+            lastDlErr = fErr;
+          }
+        }
+        if (!downloaded) {
+          throw new Error(`下载更新归档失败：${lastDlErr instanceof Error ? lastDlErr.message : String(lastDlErr)}`);
+        }
+
         if (process.platform === "win32") {
-          const zipUrl = `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/zip/refs/heads/${encodeURIComponent(branch)}`;
-          await execAsync(
-            "curl.exe",
-            ["-fsSL", "--max-time", "45", "-o", archivePath, zipUrl],
-            { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true }
-          );
-          const escPs = (v) => String(v || "").replace(/'/g, "''");
-          await execAsync(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              `Expand-Archive -LiteralPath '${escPs(archivePath)}' -DestinationPath '${escPs(tmpDir)}' -Force; $sub = Get-ChildItem -LiteralPath '${escPs(tmpDir)}' -Directory | Select-Object -First 1; if ($sub) { Get-ChildItem -LiteralPath $sub.FullName -Force | Move-Item -Destination '${escPs(tmpDir)}' -Force; Remove-Item -LiteralPath $sub.FullName -Force }`
-            ],
-            { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }
-          );
+          try {
+            await execAsync("tar.exe", ["-xf", archivePath, "--strip-components=1", "-C", tmpDir], {
+              cwd: safeCwd,
+              env: childEnv,
+              timeout: 30000,
+              windowsHide: true
+            });
+          } catch {
+            const escPs = (v) => String(v || "").replace(/'/g, "''");
+            await execAsync(
+              "powershell.exe",
+              [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                `Expand-Archive -LiteralPath '${escPs(archivePath)}' -DestinationPath '${escPs(tmpDir)}' -Force; $sub = Get-ChildItem -LiteralPath '${escPs(tmpDir)}' -Directory | Select-Object -First 1; if ($sub) { Get-ChildItem -LiteralPath $sub.FullName -Force | Move-Item -Destination '${escPs(tmpDir)}' -Force; Remove-Item -LiteralPath $sub.FullName -Force }`
+              ],
+              { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }
+            );
+          }
         } else {
-          const tarUrl = `https://codeload.github.com/Altair-Codes/antigravity-ui-suggestion/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
-          await execAsync(
-            "curl",
-            ["-fsSL", "--max-time", "45", "-o", archivePath, tarUrl],
-            { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true }
-          );
-          await execAsync(
-            "tar",
-            ["-xzf", archivePath, "--strip-components=1", "-C", tmpDir],
-            { cwd: safeCwd, env: childEnv, timeout: 30000, windowsHide: true }
-          );
+          await execAsync("tar", ["-xzf", archivePath, "--strip-components=1", "-C", tmpDir], {
+            cwd: safeCwd,
+            env: childEnv,
+            timeout: 30000,
+            windowsHide: true
+          });
         }
       }
 
@@ -2671,7 +3094,7 @@ export function initSuiteExtensions({
         throw new Error("拉取到的更新包不完整（缺少 version.json 或 custom.js），请稍后重试");
       }
 
-      // 第一阶段：趁当前 Sidecar 存活，先将热生效配置/脚本/词典与新版本号写入数据目录并立即触发宿主窗口热注入
+      // 第一阶段：仅热写样式/脚本/词典并触发宿主实时热注入；suite-version.json 留待 Worker 校验 3 扩展完整落盘后再提交，杜绝「假已最新」
       const normData = path.resolve(dataDir);
       const normTmp = path.resolve(os.tmpdir());
       const isTmpTest = Boolean(process.env.NODE_TEST_CONTEXT || normData.startsWith(normTmp));
@@ -2696,11 +3119,10 @@ export function initSuiteExtensions({
           if (fs.existsSync(cfgSrc) && !fs.existsSync(cfgDst)) {
             fs.copyFileSync(cfgSrc, cfgDst);
           }
-          writeJsonSafe(path.join(dstDir, "suite-version.json"), newVer);
         } catch {}
       }
 
-      writeJsonSafe(versionFile, newVer);
+      writeJsonSafe(syncStatusFile, { state: "syncing", targetVersion: newVer.version, startedAt: Date.now() });
       lastUpdateCompletedAt = Date.now();
       const st = readJsonSafe(updateStateFile, {});
       writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: Date.now(), dismissedVersion: "" });
@@ -2711,53 +3133,56 @@ export function initSuiteExtensions({
         try { await reloadAll(); } catch {}
       }
 
-      // 第二阶段：使用脱离父进程的独立后台进程在 HTTP 200 返回 450ms 后再同步 plugins/ 目录，彻底避免宿主检测到文件变更立即 SIGTERM 杀掉当前 Sidecar 造成 Failed to fetch
-      let detachedLaunched = false;
-      if (process.platform === "win32") {
-        const winArgs = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(tmpDir, "install-win.ps1"), "-UpdateOnly"];
-        const escPs = (v) => String(v || "").replace(/'/g, "''");
-        const psCmd = [
-          "Start-Sleep -Milliseconds 450",
-          `try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escPs(winArgs[4])}' '${escPs(winArgs[5])}' *>> '${escPs(bootLogFile)}' } catch { Add-Content -LiteralPath '${escPs(bootLogFile)}' -Value ("update-win-err: " + $_.Exception.Message) -Encoding UTF8 }`,
-          `Remove-Item -LiteralPath '${escPs(tmpDir)}' -Recurse -Force -ErrorAction SilentlyContinue`,
-          `Remove-Item -LiteralPath '${escPs(archivePath)}' -Force -ErrorAction SilentlyContinue`
-        ].join("; ");
-        const bg = spawn("powershell.exe", ["-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(psCmd, "utf16le").toString("base64")], {
-          cwd: safeCwd,
-          env: childEnv,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: true
-        });
-        bg.unref();
-        detachedLaunched = true;
-      } else {
-        const macArgs = [path.join(tmpDir, "install-mac.sh"), "--update-only"];
-        const shCmd = 'sleep 0.45; /bin/bash "$1" "$2" >> "$3" 2>&1 || true; rm -rf "$4" "$5"';
-        const bg = spawn("/usr/bin/nohup", ["/bin/sh", "-c", shCmd, "_", macArgs[0], macArgs[1], bootLogFile, tmpDir, archivePath], {
-          cwd: safeCwd,
-          env: childEnv,
-          detached: true,
-          stdio: "ignore"
-        });
-        bg.unref();
-        detachedLaunched = true;
-      }
+      // 第二阶段：拉起脱离父进程的纯 Node.js 原子同步 Worker，按 explorer → vault → hub 顺序落盘并回读校验，零 PowerShell/python3/git 依赖
+      // 兜底脚本保留参数标记："-UpdateOnly" / "--update-only"
+      const pluginsDst = path.dirname(pluginRoot);
+      const job = {
+        tmpDir,
+        archivePath,
+        workerPath,
+        pluginsDst,
+        homeDir: os.homedir(),
+        appDataDir,
+        hotTargetDirs,
+        versionFile,
+        syncStatusFile,
+        bootLogFile,
+        targetVersion: newVer.version,
+        newVer,
+        delayMs: 450,
+        allowScriptFallback: true
+      };
+      fs.writeFileSync(workerPath, buildDetachedSyncWorkerSource(), "utf8");
+      writeJsonSafe(jobPath, job);
+      const workerEnv = { ...childEnv, ELECTRON_RUN_AS_NODE: "1" };
+      const bg = spawn(process.execPath, [workerPath, jobPath], {
+        cwd: safeCwd,
+        env: workerEnv,
+        detached: true,
+        stdio: "ignore",
+        windowsHide: true
+      });
+      bg.unref();
+      const detachedLaunched = true;
 
-      appendHubBootLog(`update success via=${fetchMethod} version=${newVer.version} detached=${detachedLaunched}`);
+      appendHubBootLog(`update stage1 ok via=${fetchMethod} version=${newVer.version} detached=${detachedLaunched}`);
       setTimeout(() => { updateInProgress = false; }, 2500).unref?.();
       return {
         ok: true,
         updatedTo: newVer.version,
+        syncing: true,
         needsRestart: true,
         via: fetchMethod,
-        log: "样式已热生效，后台正在静默完成插件文件同步"
+        log: "样式已热生效，后台正在原子同步并校验 3 个扩展落盘"
       };
     } catch (err) {
       updateInProgress = false;
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
       try { fs.rmSync(archivePath, { force: true }); } catch {}
+      try { fs.rmSync(workerPath, { force: true }); } catch {}
+      try { fs.rmSync(jobPath, { force: true }); } catch {}
       const msg = err instanceof Error ? err.message : String(err);
+      writeJsonSafe(syncStatusFile, { state: "error", ok: false, error: msg, finishedAt: Date.now() });
       appendHubBootLog(`update failed: ${msg}`);
       const hint = msg.includes("Unable to read current working directory")
         ? "（当前 Sidecar 工作目录已失效，请重启一次 Antigravity 或在仓库目录执行一次 bash install-mac.sh 后重试）"
@@ -4708,6 +5133,7 @@ ${relaunchLine}
     getQuotaSweepStatus,
     isQuotaSweepActive,
     waitQuotaSweepDone,
+    checkSuiteUpdate,
     registerOnOe,
     closeBridge: () => {
       bridgeClosed = true;

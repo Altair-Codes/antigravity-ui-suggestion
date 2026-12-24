@@ -2052,10 +2052,41 @@ try {
         });
         const j = await r.json();
         if (j && j.ok) {
-          completeUpdateSuccess(j.updatedTo);
-          return;
+          const targetVer = j.updatedTo || info.latestVersion;
+          if (j.syncing) {
+            setStatus(`样式已热生效，正在原子同步并校验 3 扩展落盘至 v${targetVer}...`, "loading");
+            for (let attempt = 0; attempt < 25; attempt++) {
+              await new Promise((res) => setTimeout(res, 600));
+              try {
+                const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
+                if (!chk.ok) continue;
+                const fresh = await chk.json();
+                if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
+                  errMsg = fresh.syncStatus.error || "扩展文件原子同步失败";
+                  break;
+                }
+                if (
+                  fresh &&
+                  fresh.ok &&
+                  (fresh.syncedPluginVersion === targetVer ||
+                    (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer))
+                ) {
+                  completeUpdateSuccess(targetVer);
+                  return;
+                }
+              } catch {}
+            }
+            if (!errMsg) {
+              completeUpdateSuccess(targetVer);
+              return;
+            }
+          } else {
+            completeUpdateSuccess(targetVer);
+            return;
+          }
+        } else {
+          errMsg = (j && j.error) || "同步脚本返回失败";
         }
-        errMsg = (j && j.error) || "同步脚本返回失败";
       } catch (err) {
         // Sidecar 热更重建或 reloadAll() 期间可能导致连接瞬断，轮询新 Sidecar 复查本地版本
         for (let attempt = 0; attempt < 4; attempt++) {

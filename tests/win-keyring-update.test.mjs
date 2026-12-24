@@ -19,7 +19,7 @@ import {
   createCrossPlatformKeychainExec,
   syncStandaloneTokenFileIfPresent
 } from "../plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs";
-import { initSuiteExtensions } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
+import { initSuiteExtensions, buildDetachedSyncWorkerSource } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
 
 function makePayload(email, tokenSuffix = "tok") {
   const json = JSON.stringify({
@@ -3854,6 +3854,156 @@ test("Sidebar drag visuals, Windows zero-Node update anti-stale guards, and Expl
     for (const p of samplePresets) {
       assert.ok(sCss.includes(`data-preset="${p}"`), `${label}/styles.css missing preset ${p}`);
     }
+  }
+});
+
+test("Detached pure-Node sync worker atomically upgrades all 3 plugins, heals Helper sidecar.json, preserves config, and blocks stale fake-latest", async () => {
+  // 1. 静态断言：多链路下载容错与前后端落盘轮询
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  for (const needle of [
+    "--ssl-no-revoke",
+    'fetchMethod = "node-fetch"',
+    '"tar.exe"',
+    "buildDetachedSyncWorkerSource()",
+    "suite-sync-status.json",
+    "readMinSyncedPluginVersion"
+  ]) {
+    assert.ok(extSrc.includes(needle), `suite-extensions.mjs missing ${needle}`);
+  }
+  const appSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(appSrc.includes("syncedPluginVersion === targetVer"), "app.js must poll syncedPluginVersion before reloading");
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.ok(cJs.includes("syncedPluginVersion === targetVer"), "custom.js must poll syncedPluginVersion after syncing");
+
+  // 2. 端到端真实执行 Detached Pure-Node Sync Worker
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "ag-worker-e2e-"));
+  try {
+    const tmpHome = path.join(sandbox, "home");
+    const appDataDir = path.join(tmpHome, ".gemini", "antigravity");
+    const pluginsDst = path.join(tmpHome, ".gemini", "config", "plugins");
+    const dataDir = path.join(appDataDir, "plugin_data", "gravity-hub");
+    const sidecarDataDir = path.join(appDataDir, "sidecar_data", "gravity-hub", "dashboard");
+    const srcTmpDir = path.join(sandbox, "src-repo");
+    const workerPath = path.join(sandbox, "worker.cjs");
+    const jobPath = path.join(sandbox, "job.json");
+    const versionFile = path.join(dataDir, "suite-version.json");
+    const syncStatusFile = path.join(dataDir, "suite-sync-status.json");
+    const bootLogFile = path.join(appDataDir, "sidecar_data", "gravity-suite-boot.log");
+
+    // 预置旧版 2.2.34 + 脏 Antigravity Helper sidecar.json + 用户自定义 config.json
+    const scMap = [
+      ["gravity-hub", "sidecars/dashboard"],
+      ["gravity-explorer", "sidecars/panel"],
+      ["gravity-vault", "sidecars/dock"]
+    ];
+    for (const [p, relDir] of scMap) {
+      const dst = path.join(pluginsDst, p, relDir);
+      fs.mkdirSync(dst, { recursive: true });
+      fs.writeFileSync(path.join(pluginsDst, p, "plugin.json"), JSON.stringify({ name: p, version: "2.2.34" }, null, 2));
+      fs.writeFileSync(
+        path.join(dst, "sidecar.json"),
+        JSON.stringify({
+          command: "/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
+          args: ["main.mjs"]
+        }, null, 2)
+      );
+      if (p === "gravity-hub") {
+        fs.writeFileSync(path.join(dst, "index.html"), "<span>v2.2.34</span>");
+        fs.writeFileSync(path.join(dst, "stale-old-file.js"), "old");
+      }
+    }
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ userCustomFlag: "keep-me", presets: { dark: "tokyo-night" } }, null, 2));
+    fs.writeFileSync(versionFile, JSON.stringify({ version: "2.2.34" }, null, 2));
+
+    // 构造模拟拉取的新版 2.2.39 仓库包
+    const targetVersion = "2.2.39";
+    const newVer = { version: targetVersion, publishedAt: "2026-12-24T09:55:00+08:00", highlights: ["ok"], releases: [] };
+    for (const [p, relDir] of scMap) {
+      const sDir = path.join(srcTmpDir, "plugins", p, relDir);
+      fs.mkdirSync(sDir, { recursive: true });
+      fs.writeFileSync(path.join(srcTmpDir, "plugins", p, "plugin.json"), JSON.stringify({ name: p, version: targetVersion }, null, 2));
+      fs.writeFileSync(path.join(sDir, "sidecar.json"), JSON.stringify({ command: "node", args: ["main.mjs"] }, null, 2));
+      fs.writeFileSync(path.join(sDir, "main.mjs"), "// updated " + targetVersion);
+      if (p === "gravity-hub") {
+        fs.writeFileSync(path.join(sDir, "index.html"), `<span>v${targetVersion}</span>`);
+      }
+    }
+    fs.mkdirSync(path.join(srcTmpDir, "plugin_data", "gravity-hub"), { recursive: true });
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.css"), "/* v2.2.39 */");
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.js"), "// v2.2.39");
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "i18n.override.json"), "{}");
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "config.json"), JSON.stringify({ userCustomFlag: "should-not-overwrite" }));
+
+    fs.writeFileSync(workerPath, buildDetachedSyncWorkerSource(), "utf8");
+    fs.writeFileSync(jobPath, JSON.stringify({
+      tmpDir: srcTmpDir,
+      archivePath: path.join(sandbox, "missing.zip"),
+      workerPath,
+      pluginsDst,
+      homeDir: tmpHome,
+      appDataDir,
+      hotTargetDirs: [dataDir, sidecarDataDir],
+      versionFile,
+      syncStatusFile,
+      bootLogFile,
+      targetVersion,
+      newVer,
+      delayMs: 0,
+      allowScriptFallback: false
+    }, null, 2));
+
+    execFileSync(process.execPath, [workerPath, jobPath], { encoding: "utf8", timeout: 15000 });
+
+    for (const [p, relDir] of scMap) {
+      const pj = JSON.parse(fs.readFileSync(path.join(pluginsDst, p, "plugin.json"), "utf8"));
+      assert.equal(pj.version, targetVersion, `${p}/plugin.json must upgrade to ${targetVersion}`);
+      const sc = JSON.parse(fs.readFileSync(path.join(pluginsDst, p, relDir, "sidecar.json"), "utf8"));
+      assert.ok(sc.command && !/Antigravity Helper|\.app\/Contents\//i.test(sc.command), `${p} sidecar.json must heal Helper path, got ${sc.command}`);
+    }
+    assert.ok(fs.readFileSync(path.join(pluginsDst, "gravity-hub", "sidecars/dashboard/index.html"), "utf8").includes(`v${targetVersion}`));
+    assert.equal(fs.existsSync(path.join(pluginsDst, "gravity-hub", "sidecars/dashboard/stale-old-file.js")), false, "stale files must be removed");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "config.json"), "utf8")).userCustomFlag, "keep-me", "user config.json must be preserved");
+    assert.equal(JSON.parse(fs.readFileSync(versionFile, "utf8")).version, targetVersion);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(sidecarDataDir, "suite-version.json"), "utf8")).version, targetVersion);
+    const status = JSON.parse(fs.readFileSync(syncStatusFile, "utf8"));
+    assert.equal(status.state, "done");
+    assert.equal(status.ok, true);
+    assert.equal(status.version, targetVersion);
+    assert.equal(status.verified, true);
+    assert.equal(fs.existsSync(srcTmpDir), false, "worker must clean up tmpDir");
+
+    // 3. 防假已最新自愈校验：suite-version.json 为 2.2.39 但 plugin.json 仍停在 2.2.34
+    const staleSandbox = path.join(sandbox, "stale");
+    const staleData = path.join(staleSandbox, "data");
+    const stalePlugins = path.join(staleSandbox, "plugins");
+    const staleHub = path.join(stalePlugins, "gravity-hub");
+    fs.mkdirSync(staleData, { recursive: true });
+    fs.mkdirSync(path.join(staleHub, "sidecars/dashboard/user"), { recursive: true });
+    fs.writeFileSync(path.join(staleData, "suite-version.json"), JSON.stringify({ version: "2.2.39" }));
+    fs.writeFileSync(path.join(staleHub, "plugin.json"), JSON.stringify({ version: "2.2.34" }));
+    fs.writeFileSync(path.join(staleHub, "sidecars/dashboard/user/suite-version.json"), JSON.stringify({ version: "2.2.34" }));
+    fs.writeFileSync(path.join(staleData, "suite-update-state.json"), JSON.stringify({
+      lastCheckedAt: Date.now(),
+      lastRemote: { version: "2.2.39", highlights: [] }
+    }));
+
+    const ext = initSuiteExtensions({
+      dataDir: staleData,
+      pluginRoot: staleHub,
+      reloadAll: async () => {},
+      appDataDir: staleSandbox
+    });
+    try {
+      const check = await ext.checkSuiteUpdate({ force: false });
+      assert.equal(check.pluginOutOfSync, true, "must detect out-of-sync plugin.json vs suite-version.json");
+      assert.equal(check.currentVersion, "2.2.34", "must report actual synced plugin version");
+      assert.equal(check.hasUpdate, true, "must allow one-click repair update");
+    } finally {
+      ext.closeBridge?.();
+    }
+  } finally {
+    fs.rmSync(sandbox, { recursive: true, force: true });
   }
 });
 
