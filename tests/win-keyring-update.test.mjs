@@ -3795,7 +3795,7 @@ test("Sidebar drag visuals, Windows zero-Node update anti-stale guards, and Expl
   assert.ok(!projRuleMatch[1].includes("contain: layout"), "project-row must not set contain: layout (breaks fixed drag overlay offset)");
   assert.ok(!/transition:[^;]*!important/.test(projRuleMatch[1]), "project-row must not override inline DnD transition with !important");
   for (const sel of [
-    '[data-nb-sidebar="1"] .border-dashed',
+    '[data-nb-sidebar="1"] .border-dashed:not(:has(.border-dashed))',
     '[data-nb-sidebar="1"] [data-nb-sb-drop-slot="1"]',
     '[data-nb-sb-drag-ghost="1"]',
     '[data-nb-sidebar="1"] [data-nb-sb-dragging="1"]'
@@ -4005,6 +4005,107 @@ test("Detached pure-Node sync worker atomically upgrades all 3 plugins, heals He
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });
   }
+});
+
+test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce single-instance cardinality", () => {
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const cCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  assert.ok(!cJs.includes('/z-index\\s*:/i.test(rawStyle) && /translate/i.test(rawStyle)'), "must remove overbroad z-index+translate matcher");
+  assert.ok(cCss.includes('.border-dashed:not(:has(.border-dashed))'), "CSS must avoid nested double dashed borders");
+  assert.ok(cCss.includes('box-shadow: none !important;'), "drop slot must not draw inner inset ring");
+
+  const startIdx = cJs.indexOf("function isSidebarDragGhostCandidate(");
+  const endIdx = cJs.indexOf("function decorateLeftSidebarDom(");
+  assert.ok(startIdx > 0 && endIdx > startIdx);
+  const dragSrc = cJs.slice(startIdx, endIdx);
+
+  const matchesOne = (el, sel) => {
+    const s = sel.trim();
+    if (!s) return false;
+    if (s.includes(",")) return s.split(",").some((p) => matchesOne(el, p));
+    let rest = s;
+    const tagM = rest.match(/^([a-z][a-z0-9-]*)/i);
+    if (tagM) {
+      if (el.tagName.toLowerCase() !== tagM[1].toLowerCase()) return false;
+      rest = rest.slice(tagM[0].length);
+    }
+    const attrRe = /\[([a-z0-9_-]+)(?:(\*?=)"([^"]*)")?\]/gi;
+    let m;
+    while ((m = attrRe.exec(rest))) {
+      const [, name, op, val] = m;
+      if (!el.hasAttribute(name)) return false;
+      if (op === "=" && String(el.getAttribute(name) || "") !== val) return false;
+      if (op === "*=" && !String(el.getAttribute(name) || "").includes(val)) return false;
+    }
+    return true;
+  };
+
+  class MockEl {
+    constructor(tag, attrs = {}, children = []) {
+      this.tagName = tag.toUpperCase();
+      this.attrs = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
+      this.children = [];
+      this.parentElement = null;
+      this.style = {};
+      for (const ch of children) this.appendChild(ch);
+    }
+    get id() { return this.attrs.get("id") || ""; }
+    get className() { return this.attrs.get("class") || ""; }
+    appendChild(ch) { ch.parentElement = this; this.children.push(ch); return ch; }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    setAttribute(k, v) { this.attrs.set(k, String(v)); }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    contains(o) { let c = o; while (c) { if (c === this) return true; c = c.parentElement; } return false; }
+    closest(sel) { let c = this; while (c) { if (matchesOne(c, sel)) return c; c = c.parentElement; } return null; }
+    descendants() { const out = []; const walk = (n) => { for (const ch of n.children) { out.push(ch); walk(ch); } }; walk(this); return out; }
+    querySelectorAll(sel) { return this.descendants().filter((e) => matchesOne(e, sel)); }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    getBoundingClientRect() { return { width: 240, height: 36 }; }
+  }
+
+  const runSync = (sb) => {
+    const body = new MockEl("body", {}, [sb]);
+    const doc = {
+      body,
+      querySelectorAll: (sel) => body.querySelectorAll(sel)
+    };
+    const fn = new Function("Element", "document", "getComputedStyle", `${dragSrc}\nreturn { syncSidebarDragVisuals };`);
+    const api = fn(MockEl, doc, () => ({ position: "static", transform: "none", cursor: "default", pointerEvents: "auto" }));
+    api.syncSidebarDragVisuals(sb);
+  };
+
+  // 场景 A：18 个普通行全带 translate3d + z-index: 0，1 个嵌套虚线槽，1 个真实拖拽行 z-index: 50
+  const rows18 = Array.from({ length: 18 }, (_, i) =>
+    new MockEl("div", { "data-nb-sb-role": "project-row", style: `transform: translate3d(0px, ${i * 36}px, 0px); z-index: 0;` })
+  );
+  const innerSlot = new MockEl("div", { class: "border-dashed rounded-md" });
+  const outerSlot = new MockEl("div", { class: "border-dashed" }, [innerSlot]);
+  const draggedRow = new MockEl("div", { "data-nb-sb-role": "project-row", style: "transform: translate3d(0px, 120px, 0px); z-index: 50;" });
+  const sbA = new MockEl("aside", { "data-nb-sidebar": "1" }, [...rows18, outerSlot, draggedRow]);
+  runSync(sbA);
+  assert.equal(rows18.filter((r) => r.hasAttribute("data-nb-sb-dragging")).length, 0, "virtualized z-index:0 rows must NEVER be marked dragging");
+  assert.equal(draggedRow.getAttribute("data-nb-sb-dragging"), "1", "only the elevated z-index:50 row should be marked dragging");
+  assert.equal(outerSlot.hasAttribute("data-nb-sb-drop-slot"), false, "outer dashed wrapper must not be double-marked");
+  assert.equal(innerSlot.getAttribute("data-nb-sb-drop-slot"), "1", "innermost dashed slot must be marked");
+  assert.equal(sbA.getAttribute("data-nb-sb-dragging-active"), "1");
+
+  // 场景 B：硬性基数保护（出现 2 个以上 elevated 候选 -> 全部不标，防误伤）
+  const extraDrag = new MockEl("div", { "data-nb-sb-role": "project-row", style: "transform: translate3d(0px, 200px, 0px); z-index: 50;" });
+  const sbB = new MockEl("aside", { "data-nb-sidebar": "1" }, [outerSlot, draggedRow, extraDrag]);
+  runSync(sbB);
+  assert.equal(draggedRow.hasAttribute("data-nb-sb-dragging"), false, "cardinality guard must clear dragging when >1 candidates match");
+  assert.equal(extraDrag.hasAttribute("data-nb-sb-dragging"), false);
+
+  // 场景 C：拖拽结束清场
+  const sbC = new MockEl("aside", { "data-nb-sidebar": "1", "data-nb-sb-dragging-active": "1" }, [
+    new MockEl("div", { "data-nb-sb-role": "project-row", "data-nb-sb-dragging": "1", style: "transform: translate3d(0px, 0px, 0px); z-index: 0;" }),
+    new MockEl("div", { "data-nb-sb-drop-slot": "1" })
+  ]);
+  runSync(sbC);
+  assert.equal(sbC.querySelectorAll("[data-nb-sb-dragging]").length, 0);
+  assert.equal(sbC.querySelectorAll("[data-nb-sb-drop-slot]").length, 0);
+  assert.equal(sbC.hasAttribute("data-nb-sb-dragging-active"), false);
 });
 
 

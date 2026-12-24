@@ -3434,8 +3434,7 @@ try {
 
   function syncSidebarDragVisuals(sb) {
     if (!sb || !(sb instanceof Element)) return;
-    const desiredDropSlots = new Set();
-    const desiredDragging = new Set();
+    const rawSlots = [];
     const candSlots = sb.querySelectorAll("div, li");
     for (let i = 0; i < candSlots.length; i++) {
       const el = candSlots[i];
@@ -3445,25 +3444,49 @@ try {
       if (!mayDashed) continue;
       const rect = el.getBoundingClientRect?.();
       if (!rect || rect.width < 80 || rect.height < 20 || rect.height > 96) continue;
-      desiredDropSlots.add(el);
+      rawSlots.push(el);
     }
+    const desiredDropSlots = new Set(
+      rawSlots.filter((el) => !rawSlots.some((other) => other !== el && el.contains(other)))
+    );
+
+    const dragCandidates = [];
+    const pushUnique = (el) => {
+      if (!el || dragCandidates.includes(el)) return;
+      for (const slot of desiredDropSlots) {
+        if (slot === el || slot.contains(el)) return;
+      }
+      dragCandidates.push(el);
+    };
 
     const explicitDrag = sb.querySelectorAll('[data-dragging="true"], [aria-grabbed="true"]');
     for (let i = 0; i < explicitDrag.length; i++) {
-      desiredDragging.add(explicitDrag[i]);
+      pushUnique(explicitDrag[i]);
     }
 
-    const activeDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0;
-    if (activeDrag) {
-      const sbRows = sb.querySelectorAll('[data-nb-sb-role="project-row"], [data-nb-sb-role="workspace-group"], div[style*="transform"]');
+    const activeSlot = desiredDropSlots.size > 0;
+    if (activeSlot || dragCandidates.length > 0) {
+      const sbRows = sb.querySelectorAll('[data-nb-sb-role="project-row"], [data-nb-sb-role="workspace-group"], div[style*="transform"], div[style*="position: fixed"], div[style*="cursor: grabbing"], div[style*="z-index"]');
       for (let i = 0; i < sbRows.length; i++) {
         const el = sbRows[i];
         const rawStyle = el.getAttribute?.("style") || "";
-        if (/position:\s*fixed/i.test(rawStyle) || /cursor:\s*grabbing/i.test(rawStyle) || (/z-index\s*:/i.test(rawStyle) && /translate/i.test(rawStyle))) {
-          desiredDragging.add(el);
+        const isFixedInline = el.style?.position === "fixed" || /position:\s*fixed/i.test(rawStyle);
+        const isGrabbingInline = el.style?.cursor === "grabbing" || /cursor:\s*grabbing/i.test(rawStyle);
+        const zMatch = rawStyle.match(/z-index\s*:\s*(-?\d+)/i);
+        const zVal = zMatch ? parseInt(zMatch[1], 10) : NaN;
+        const isElevatedZ = Number.isFinite(zVal) && zVal >= 10;
+        if (isFixedInline || isGrabbingInline || isElevatedZ) {
+          pushUnique(el);
         }
       }
     }
+
+    const outerDragCandidates = dragCandidates.filter(
+      (el) => !dragCandidates.some((other) => other !== el && other.contains(el))
+    );
+    // 硬性基数保护：页面同时只能有 1 个真实拖拽行，超过 1 个直接清空防止误标全部虚拟列表行
+    const desiredDragging = new Set(outerDragCandidates.length === 1 ? outerDragCandidates : []);
+    const activeDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0;
 
     sb.querySelectorAll("[data-nb-sb-drop-slot]").forEach((n) => {
       if (!desiredDropSlots.has(n)) n.removeAttribute("data-nb-sb-drop-slot");
@@ -3479,20 +3502,23 @@ try {
       if (el.getAttribute("data-nb-sb-dragging") !== "1") el.setAttribute("data-nb-sb-dragging", "1");
     }
 
-    const desiredGhosts = new Set();
+    const ghostCandidates = [];
     if (activeDrag && document.body?.children) {
       const children = document.body.children;
       for (let i = 0; i < children.length; i++) {
         const ch = children[i];
         if (!ch || !(ch instanceof Element)) continue;
         if (isSidebarDragGhostCandidate(ch)) {
-          desiredGhosts.add(ch);
+          if (!ghostCandidates.includes(ch)) ghostCandidates.push(ch);
         } else if (ch.querySelector) {
           const inner = ch.querySelector('[data-dragging="true"], [aria-grabbed="true"], div[style*="translate"], div[style*="position: fixed"]');
-          if (inner && isSidebarDragGhostCandidate(inner)) desiredGhosts.add(inner);
+          if (inner && isSidebarDragGhostCandidate(inner) && !ghostCandidates.includes(inner)) {
+            ghostCandidates.push(inner);
+          }
         }
       }
     }
+    const desiredGhosts = new Set(ghostCandidates.length === 1 ? ghostCandidates : []);
     document.querySelectorAll("[data-nb-sb-drag-ghost]").forEach((n) => {
       if (!desiredGhosts.has(n)) n.removeAttribute("data-nb-sb-drag-ghost");
     });

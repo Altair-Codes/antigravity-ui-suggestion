@@ -1,14 +1,24 @@
 {
-  "version": "2.2.39",
-  "publishedAt": "2026-12-24T09:55:00+08:00",
+  "version": "2.2.40",
+  "publishedAt": "2026-12-24T10:58:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "引力中枢内置一键热更引擎全面升级为纯 Node.js 脱离式原子同步 Worker：按 gravity-explorer → gravity-vault → gravity-hub 顺序原子替换（含 NTFS 文件锁退避重试），零 git/PowerShell/python3/独立 Node 依赖，杜绝宿主中途重启导致的半同步或 Failed to fetch",
-    "下载与解压多链路容错：Windows curl.exe 增加 --ssl-no-revoke 规避代理 Schannel 证书吊销拦截，新增纯 Node.js fetch() 归档直拉兜底与系统 tar.exe 优先解压，彻底解决跨平台拉取卡死",
-    "全链路真实落盘回读校验（永不假已最新）：Stage 1 不再提前写入 suite-version.json，Worker 回读校验 3 个 plugin.json、index.html 与 3 个 sidecar.json 全部无误后才原子提交版本号与 done 状态；前后端轮询确认落盘后自动刷新面板，历史半同步自动标记 pluginOutOfSync 并提供一键修复"
+    "紧急修复 v2.2.38/39 拖拽工作区文件夹时全部项目行误套边框与文字重叠的问题：移除对内联 z-index: 0 + translate 的过宽匹配，增加严格 z-index >= 10 与单实例硬性基数保护（最多 1 个拖拽行 / 1 个浮层），确保虚拟列表普通行零误标",
+    "精修落位框与悬浮拖卡视觉层级：虚线落位框去重仅标记最内层单个槽位并移除内嵌阴影消除双层虚实框；唯一悬浮拖卡采用完全不透明主题底色与高 z-index，彻底消除文字穿透重叠",
+    "补齐 18 个虚拟列表普通行 + 嵌套虚线槽 + 多候选基数保护 + 拖拽清场的内存 DOM 回归测试"
   ],
   "releases": [
+    {
+      "version": "2.2.40",
+      "publishedAt": "2026-12-24T10:58:00+08:00",
+      "title": "紧急修复左侧栏拖拽时全部项目行误套边框与文字重叠（单实例硬性保护 + 单层落位框）",
+      "highlights": [
+        "紧急修复 v2.2.38/39 拖拽工作区文件夹时全部项目行误套边框与文字重叠的问题：移除对内联 z-index: 0 + translate 的过宽匹配，增加严格 z-index >= 10 与单实例硬性基数保护（最多 1 个拖拽行 / 1 个浮层），确保虚拟列表普通行零误标",
+        "精修落位框与悬浮拖卡视觉层级：虚线落位框去重仅标记最内层单个槽位并移除内嵌阴影消除双层虚实框；唯一悬浮拖卡采用完全不透明主题底色与高 z-index，彻底消除文字穿透重叠",
+        "补齐 18 个虚拟列表普通行 + 嵌套虚线槽 + 多候选基数保护 + 拖拽清场的内存 DOM 回归测试"
+      ]
+    },
     {
       "version": "2.2.39",
       "publishedAt": "2026-12-24T09:55:00+08:00",
