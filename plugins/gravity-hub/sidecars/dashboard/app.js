@@ -4322,7 +4322,10 @@
       });
       const j = await r.json();
       if (j.ok) {
-        showToast(`已同步至 v${j.updatedTo}，样式已实时热生效`);
+        showToast(`已同步至 v${j.updatedTo}，正在刷新面板以加载最新主题与功能...`);
+        setTimeout(() => {
+          try { window.location.reload(); } catch {}
+        }, 2200);
         const fresh = await (await apiFetch("/api/suite-update", { method: "GET" })).json();
         applyUpdateState(fresh);
       } else {

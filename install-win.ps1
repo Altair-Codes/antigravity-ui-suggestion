@@ -5,19 +5,39 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.37 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.38 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
 
+$nodeExe = ""
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
-if (-not $nodeCmd) {
-  Write-Error "❌ 未检测到 Node.js (>=20，推荐 v22.5+)，请先安装并加入 PATH。"
-}
-$nodeVerRaw = (& $nodeCmd.Source -v 2>$null).Trim()
-Write-Host "  • Node.js: $($nodeCmd.Source) ($nodeVerRaw)" -ForegroundColor Gray
-if ($nodeVerRaw -match '^v?(\d+)\.(\d+)') {
-  $nMaj = [int]$Matches[1]; $nMin = [int]$Matches[2]
-  if ($nMaj -lt 22 -or ($nMaj -eq 22 -and $nMin -lt 5)) {
-    Write-Host "  ⚠️ 当前系统 PATH 中的 Node ($nodeVerRaw) 低于 v22.5（不自带 node:sqlite）；已启用降级兼容，新版 Antigravity 启动扩展时也会优先使用内置 Node 24。" -ForegroundColor Yellow
+if ($nodeCmd -and $nodeCmd.Source) {
+  $nodeExe = $nodeCmd.Source
+} else {
+  $nodeCandidates = @()
+  if ($env:ProgramFiles) { $nodeCandidates += (Join-Path $env:ProgramFiles "nodejs\node.exe") }
+  if ($env:LOCALAPPDATA) { $nodeCandidates += (Join-Path $env:LOCALAPPDATA "Programs\nodejs\node.exe") }
+  if ($env:NVM_SYMLINK) { $nodeCandidates += (Join-Path $env:NVM_SYMLINK "node.exe") }
+  if ($env:USERPROFILE) {
+    $nodeCandidates += (Join-Path $env:USERPROFILE ".volta\bin\node.exe")
+    $nodeCandidates += (Join-Path $env:USERPROFILE "scoop\shims\node.exe")
   }
+  foreach ($cand in $nodeCandidates) {
+    if ($cand -and (Test-Path -LiteralPath $cand)) {
+      $nodeExe = $cand
+      break
+    }
+  }
+}
+if ($nodeExe) {
+  $nodeVerRaw = (& $nodeExe -v 2>$null | Out-String).Trim()
+  Write-Host "  • Node.js: $nodeExe ($nodeVerRaw)" -ForegroundColor Gray
+  if ($nodeVerRaw -match '^v?(\d+)\.(\d+)') {
+    $nMaj = [int]$Matches[1]; $nMin = [int]$Matches[2]
+    if ($nMaj -lt 22 -or ($nMaj -eq 22 -and $nMin -lt 5)) {
+      Write-Host "  ⚠️ 当前系统 PATH 中的 Node ($nodeVerRaw) 低于 v22.5（不自带 node:sqlite）；已启用降级兼容，新版 Antigravity 启动扩展时也会优先使用内置 Node 24。" -ForegroundColor Yellow
+    }
+  }
+} else {
+  Write-Host "  • 未检测到独立 Node.js，将由 Antigravity 内置 Node 24 原生启动（已启用零外部依赖原子安装）" -ForegroundColor Yellow
 }
 
 $PluginsDst              = Join-Path $env:USERPROFILE ".gemini\config\plugins"
@@ -74,23 +94,21 @@ foreach ($cfgDst in @((Join-Path $GravityDataDst "config.json"), (Join-Path $Gra
   }
 }
 
-# 3. 使用 Node.js 原生 UTF-8 无 BOM 校验并确保 3 个扩展的 sidecar.json command 为 node
-$targets = @(
-  (Join-Path $PluginsDst "gravity-hub\sidecars\dashboard\sidecar.json"),
-  (Join-Path $PluginsDst "gravity-explorer\sidecars\panel\sidecar.json"),
-  (Join-Path $PluginsDst "gravity-vault\sidecars\dock\sidecar.json")
+# 3. 零外部依赖原子复制源端原生 UTF-8 无 BOM sidecar.json（command 固定为 node，避免缺失独立 Node 时中断更新）
+$sidecarRels = @(
+  "gravity-hub\sidecars\dashboard\sidecar.json",
+  "gravity-explorer\sidecars\panel\sidecar.json",
+  "gravity-vault\sidecars\dock\sidecar.json"
 )
-$prevEap = $ErrorActionPreference
-$ErrorActionPreference = "Continue"
-@'
-const fs = require("node:fs");
-for (const p of process.argv.slice(2)) {
-  const data = JSON.parse(fs.readFileSync(p, "utf8"));
-  data.command = "node";
-  fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n", "utf8");
+foreach ($rel in $sidecarRels) {
+  $srcJson = Join-Path $Here ("plugins\" + $rel)
+  $dstJson = Join-Path $PluginsDst $rel
+  $dstParent = Split-Path -Parent $dstJson
+  New-Item -ItemType Directory -Force -Path $dstParent | Out-Null
+  $tmpJson = "$dstJson.tmp"
+  Copy-Item -Force -LiteralPath $srcJson -Destination $tmpJson
+  Move-Item -Force -LiteralPath $tmpJson -Destination $dstJson
 }
-'@ | & $nodeCmd.Source - @targets
-$ErrorActionPreference = $prevEap
 Write-Host "  • 已完成 3 个纯 Node.js 扩展的 Windows 启动配置校验"
 
 # 在所有扩展与静态资源均同步校验完成后，再写入 suite-version.json 防止半途失败造成“假已最新”
@@ -128,19 +146,23 @@ try {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.37) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.38) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
   exit 0
 }
 
-# 5. 为 app.asar 开启 CDP 调试端口（容错：若安装在 Program Files 无写权限则不阻塞快捷方式注入）
-$prevEap = $ErrorActionPreference
-try {
-  $ErrorActionPreference = "Continue"
-  & $nodeCmd.Source (Join-Path $Here "enable-cdp.mjs")
-} catch {
-  Write-Host "  ⚠️ [CDP] enable-cdp.mjs 执行出现异常（将由快捷方式 --remote-debugging-port=0 兜底）：$($_.Exception.Message)" -ForegroundColor Yellow
-} finally {
-  $ErrorActionPreference = $prevEap
+# 5. 为 app.asar 开启 CDP 调试端口（容错：若安装在 Program Files 无写权限或无独立 Node 则不阻塞快捷方式注入）
+if ($nodeExe) {
+  $prevEap = $ErrorActionPreference
+  try {
+    $ErrorActionPreference = "Continue"
+    & $nodeExe (Join-Path $Here "enable-cdp.mjs")
+  } catch {
+    Write-Host "  ⚠️ [CDP] enable-cdp.mjs 执行出现异常（将由快捷方式 --remote-debugging-port=0 兜底）：$($_.Exception.Message)" -ForegroundColor Yellow
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
+} else {
+  Write-Host "  • [CDP] 未检测到独立 Node.js，已跳过 app.asar 修补（将由快捷方式 --remote-debugging-port=0 兜底）" -ForegroundColor Yellow
 }
 
 # 6. 如未安装官方 Antigravity CLI (agy)，自动安装（设置 12 秒超时防止网络受限卡死）
@@ -167,39 +189,43 @@ $sidecarEntries = @(
   @{ Name = "引力文库 (gravity-vault)"; Path = (Join-Path $PluginsDst "gravity-vault\sidecars\dock\main.mjs") }
 )
 
-$prevLsAddr = $env:ANTIGRAVITY_LS_ADDRESS
-$prevCsrf = $env:ANTIGRAVITY_CSRF_TOKEN
-$prevPort = $env:ANTIGRAVITY_SIDECAR_WEB_PORT
-try {
-  $env:ANTIGRAVITY_LS_ADDRESS = "127.0.0.1:5387"
-  $env:ANTIGRAVITY_CSRF_TOKEN = "install-check"
-  foreach ($item in $sidecarEntries) {
-    $entryPath = $item.Path
-    & $nodeCmd.Source --check $entryPath 2>$null
-    if ($LASTEXITCODE -ne 0) {
-      Write-Host "  ❌ [$($item.Name)] 语法检查失败: $entryPath" -ForegroundColor Red
-      continue
+if ($nodeExe) {
+  $prevLsAddr = $env:ANTIGRAVITY_LS_ADDRESS
+  $prevCsrf = $env:ANTIGRAVITY_CSRF_TOKEN
+  $prevPort = $env:ANTIGRAVITY_SIDECAR_WEB_PORT
+  try {
+    $env:ANTIGRAVITY_LS_ADDRESS = "127.0.0.1:5387"
+    $env:ANTIGRAVITY_CSRF_TOKEN = "install-check"
+    foreach ($item in $sidecarEntries) {
+      $entryPath = $item.Path
+      & $nodeExe --check $entryPath 2>$null
+      if ($LASTEXITCODE -ne 0) {
+        Write-Host "  ❌ [$($item.Name)] 语法检查失败: $entryPath" -ForegroundColor Red
+        continue
+      }
+      $env:ANTIGRAVITY_SIDECAR_WEB_PORT = "0"
+      $outTmp = Join-Path $env:TEMP "ag_check_out.txt"
+      $errTmp = Join-Path $env:TEMP "ag_check_err.txt"
+      Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
+      $proc = Start-Process -FilePath $nodeExe -ArgumentList "`"$entryPath`"" -NoNewWindow -PassThru -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+      Start-Sleep -Milliseconds 1500
+      if (-not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "  ✅ [$($item.Name)] 试启动正常" -ForegroundColor Green
+      } else {
+        Write-Host "  ❌ [$($item.Name)] 试启动退出 (code=$($proc.ExitCode))" -ForegroundColor Red
+        if (Test-Path $errTmp) { Get-Content $errTmp -Tail 12 | ForEach-Object { Write-Host "     $_" -ForegroundColor Red } }
+        if (Test-Path $outTmp) { Get-Content $outTmp -Tail 6 | ForEach-Object { Write-Host "     $_" -ForegroundColor DarkGray } }
+      }
+      Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
     }
-    $env:ANTIGRAVITY_SIDECAR_WEB_PORT = "0"
-    $outTmp = Join-Path $env:TEMP "ag_check_out.txt"
-    $errTmp = Join-Path $env:TEMP "ag_check_err.txt"
-    Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
-    $proc = Start-Process -FilePath $nodeCmd.Source -ArgumentList "`"$entryPath`"" -NoNewWindow -PassThru -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
-    Start-Sleep -Milliseconds 1500
-    if (-not $proc.HasExited) {
-      Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-      Write-Host "  ✅ [$($item.Name)] 试启动正常" -ForegroundColor Green
-    } else {
-      Write-Host "  ❌ [$($item.Name)] 试启动退出 (code=$($proc.ExitCode))" -ForegroundColor Red
-      if (Test-Path $errTmp) { Get-Content $errTmp -Tail 12 | ForEach-Object { Write-Host "     $_" -ForegroundColor Red } }
-      if (Test-Path $outTmp) { Get-Content $outTmp -Tail 6 | ForEach-Object { Write-Host "     $_" -ForegroundColor DarkGray } }
-    }
-    Remove-Item $outTmp, $errTmp -ErrorAction SilentlyContinue
+  } finally {
+    $env:ANTIGRAVITY_LS_ADDRESS = $prevLsAddr
+    $env:ANTIGRAVITY_CSRF_TOKEN = $prevCsrf
+    $env:ANTIGRAVITY_SIDECAR_WEB_PORT = $prevPort
   }
-} finally {
-  $env:ANTIGRAVITY_LS_ADDRESS = $prevLsAddr
-  $env:ANTIGRAVITY_CSRF_TOKEN = $prevCsrf
-  $env:ANTIGRAVITY_SIDECAR_WEB_PORT = $prevPort
+} else {
+  Write-Host "  • 未检测到独立 Node.js，已跳过三扩展语法检查与试启动（将由 Antigravity 内置 Node 24 直接拉起）" -ForegroundColor Yellow
 }
 
 try {
@@ -217,4 +243,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.37) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.38) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green

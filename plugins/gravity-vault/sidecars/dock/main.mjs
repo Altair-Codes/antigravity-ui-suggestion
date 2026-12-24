@@ -90,6 +90,37 @@ app.api("/api/forget", (data) => store.addTombstone(data?.path));
 app.api("/api/settings", () => ({ ok: true, config: store.loadConfig() }), "GET");
 app.api("/api/settings", (data) => ({ ok: true, config: store.saveConfig(data) }), "POST");
 
+function readLatestSuiteTheme() {
+  const candidates = [
+    join(APP_DATA_DIR, "plugin_data", "gravity-hub", "config.json"),
+    join(APP_DATA_DIR, "sidecar_data", "gravity-hub", "dashboard", "config.json")
+  ];
+  let bestCfg = null;
+  let bestMtime = -1;
+  for (const p of candidates) {
+    try {
+      if (!existsSync(p)) continue;
+      const st = statSync(p);
+      if (st.mtimeMs >= bestMtime) {
+        bestCfg = JSON.parse(readFileSync(p, "utf8"));
+        bestMtime = st.mtimeMs;
+      }
+    } catch {}
+  }
+  const normDark = (v) => (v === "nord" ? "nord-dark" : (v || "default"));
+  const normLight = (v) => (v === "tokyo-day" ? "tokyo-night-day" : (v === "nord-snow" ? "nord-light" : (v || "default")));
+  const tv = bestCfg?.themeVars || {};
+  return {
+    ok: true,
+    enabled: bestCfg?.enabled !== false,
+    appearance: tv["--ag-suite-appearance"] || "system",
+    darkPreset: normDark(bestCfg?.presets?.dark),
+    lightPreset: normLight(bestCfg?.presets?.light)
+  };
+}
+
+app.api("/api/suite-theme", () => noCache(JSON.stringify(readLatestSuiteTheme()), "application/json; charset=utf-8"), "GET");
+
 app.api("/api/preview", (data) => {
   const target = data?.path ? resolve(String(data.path)) : "";
   if (!target || !existsSync(target)) return { ok: false, error: "文件不存在" };

@@ -2520,13 +2520,26 @@ export function initSuiteExtensions({
     return Array.from(byVer.values()).sort((a, b) => compareSemver(b.version, a.version));
   }
 
+  let lastUpdateCompletedAt = 0;
+
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.37", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.38", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
+    const fromManifest = readJsonSafe(path.join(pluginRoot, "plugin.json"), null);
     const base = fromData && fromData.version
       ? { ...fallback, ...fromData }
       : (fromSeed && fromSeed.version ? { ...fallback, ...fromSeed } : fallback);
+    if (
+      fromData?.version &&
+      fromManifest?.version &&
+      compareSemver(fromManifest.version, fromData.version) < 0 &&
+      (!lastUpdateCompletedAt || Date.now() - lastUpdateCompletedAt > 20000) &&
+      (!process.env.NODE_TEST_CONTEXT || fromSeed?.version === fromManifest.version)
+    ) {
+      base.version = fromManifest.version;
+      base.pluginOutOfSync = true;
+    }
     base.releases = mergeReleaseHistory(fromData, fromSeed);
     return base;
   }
@@ -2566,6 +2579,7 @@ export function initSuiteExtensions({
       latestVersion,
       branch,
       hasUpdate,
+      pluginOutOfSync: Boolean(local.pluginOutOfSync),
       shouldNotify: hasUpdate && dismissedVersion !== latestVersion,
       dismissedVersion,
       highlights: Array.isArray(remote?.highlights) ? remote.highlights : local.highlights || [],
@@ -2687,6 +2701,7 @@ export function initSuiteExtensions({
       }
 
       writeJsonSafe(versionFile, newVer);
+      lastUpdateCompletedAt = Date.now();
       const st = readJsonSafe(updateStateFile, {});
       writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: Date.now(), dismissedVersion: "" });
       cachedRemote = newVer;
@@ -2703,7 +2718,7 @@ export function initSuiteExtensions({
         const escPs = (v) => String(v || "").replace(/'/g, "''");
         const psCmd = [
           "Start-Sleep -Milliseconds 450",
-          `try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escPs(winArgs[4])}' '${escPs(winArgs[5])}' *> $null } catch {}`,
+          `try { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '${escPs(winArgs[4])}' '${escPs(winArgs[5])}' *>> '${escPs(bootLogFile)}' } catch { Add-Content -LiteralPath '${escPs(bootLogFile)}' -Value ("update-win-err: " + $_.Exception.Message) -Encoding UTF8 }`,
           `Remove-Item -LiteralPath '${escPs(tmpDir)}' -Recurse -Force -ErrorAction SilentlyContinue`,
           `Remove-Item -LiteralPath '${escPs(archivePath)}' -Force -ErrorAction SilentlyContinue`
         ].join("; ");

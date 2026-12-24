@@ -3783,6 +3783,80 @@ test("Sidebar settings gear button never receives folder icon and self-heals sta
   }
 });
 
+test("Sidebar drag visuals, Windows zero-Node update anti-stale guards, and Explorer/Vault 48-preset sync stay intact", () => {
+  // 1. 左侧栏拖拽修复
+  const cCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  assert.equal(cCss, fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8"));
+  assert.equal(cJs, fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8"));
+
+  const projRuleMatch = cCss.match(/\[data-nb-sidebar="1"\] \[data-nb-sb-role="project-row"\]\s*\{([^}]+)\}/);
+  assert.ok(projRuleMatch, "custom.css must define project-row rule");
+  assert.ok(!projRuleMatch[1].includes("contain: layout"), "project-row must not set contain: layout (breaks fixed drag overlay offset)");
+  assert.ok(!/transition:[^;]*!important/.test(projRuleMatch[1]), "project-row must not override inline DnD transition with !important");
+  for (const sel of [
+    '[data-nb-sidebar="1"] .border-dashed',
+    '[data-nb-sidebar="1"] [data-nb-sb-drop-slot="1"]',
+    '[data-nb-sb-drag-ghost="1"]',
+    '[data-nb-sidebar="1"] [data-nb-sb-dragging="1"]'
+  ]) {
+    assert.ok(cCss.includes(sel), `custom.css missing drag selector ${sel}`);
+  }
+  for (const attr of [
+    "data-nb-sb-dragging-active",
+    "data-nb-sb-drop-slot",
+    "data-nb-sb-dragging",
+    "data-nb-sb-drag-ghost"
+  ]) {
+    assert.ok(cJs.includes(`"${attr}"`), `custom.js stripAttrs missing ${attr}`);
+  }
+  assert.ok(cJs.includes("function syncSidebarDragVisuals("), "custom.js must define syncSidebarDragVisuals");
+  assert.ok(cJs.includes("function isSidebarDragGhostCandidate("), "custom.js must define isSidebarDragGhostCandidate");
+  assert.match(cJs, /decorateHostPopoversAndI18n[\s\S]*isSidebarDragGhostCandidate\(pop\)/, "popover decorator must skip drag ghost overlay");
+
+  // 2. Windows 零 Node 热更 & 防假已最新 & 自动刷新面板
+  const psBuf = fs.readFileSync(path.resolve("install-win.ps1"));
+  assert.deepEqual([...psBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
+  const psTxt = psBuf.toString("utf8");
+  assert.ok(!psTxt.includes('Write-Error "❌ 未检测到 Node.js'), "install-win.ps1 must not abort when standalone node.exe is absent");
+  const idxSidecar = psTxt.indexOf("已完成 3 个纯 Node.js 扩展的 Windows 启动配置校验");
+  const idxVer = psTxt.indexOf('"suite-version.json"');
+  assert.ok(idxSidecar > 0 && idxVer > idxSidecar, "install-win.ps1 must copy sidecar.json before writing suite-version.json");
+
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  assert.ok(!extSrc.includes("*> $null"), "Windows Stage 2 must log output instead of swallowing with *> $null");
+  assert.ok(extSrc.includes("pluginOutOfSync") && extSrc.includes('path.join(pluginRoot, "plugin.json")'), "getLocalVersionInfo must cross-check plugin.json");
+
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(mainSrc.includes('Oe.page("/",()=>new zt(') && mainSrc.includes("no-cache, no-store, must-revalidate"), 'main.mjs "/" route must disable cache');
+
+  const appSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.match(appSrc, /performOneClickUpdate[\s\S]*window\.location\.reload\(\)/, "app.js must reload panel after update success");
+
+  // 3. 引力目录与引力文库 48 套主题色联动
+  const samplePresets = [
+    "default", "claude-dark", "codex-dark", "gitpulse-dark", "github-dark", "tokyo-night",
+    "catppuccin-mocha", "nord-dark", "gruvbox-dark", "vesper-dark", "synthwave-84",
+    "gitpulse-light", "github-light", "catppuccin-latte", "tokyo-night-day", "nord-light",
+    "gruvbox-light", "flexoki-light", "blossom-light", "iceberg-light"
+  ];
+  for (const [label, dir] of [
+    ["gravity-explorer", "plugins/gravity-explorer/sidecars/panel"],
+    ["gravity-vault", "plugins/gravity-vault/sidecars/dock"]
+  ]) {
+    const mJs = fs.readFileSync(path.resolve(`${dir}/main.mjs`), "utf8");
+    const aJs = fs.readFileSync(path.resolve(`${dir}/app.js`), "utf8");
+    const sCss = fs.readFileSync(path.resolve(`${dir}/styles.css`), "utf8");
+    assert.ok(mJs.includes('"/api/suite-theme"'), `${label}/main.mjs must expose /api/suite-theme`);
+    assert.ok(aJs.includes("async function syncSuiteTheme()") && aJs.includes('"/api/suite-theme"'), `${label}/app.js must sync suite theme`);
+    const presetCount = (sCss.match(/html\[data-theme="(?:dark|light)"\]\[data-preset="[^"]+"\]/g) || []).length;
+    assert.ok(presetCount >= 51, `${label}/styles.css must embed all 48 presets + 3 legacy aliases (got ${presetCount})`);
+    for (const p of samplePresets) {
+      assert.ok(sCss.includes(`data-preset="${p}"`), `${label}/styles.css missing preset ${p}`);
+    }
+  }
+});
+
 
 
 

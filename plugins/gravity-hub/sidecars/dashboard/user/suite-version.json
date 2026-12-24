@@ -1,14 +1,24 @@
 {
-  "version": "2.2.37",
-  "publishedAt": "2026-12-23T12:45:00+08:00",
+  "version": "2.2.38",
+  "publishedAt": "2026-12-24T09:40:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复左侧栏左下角「系统设置」齿轮按钮在启动竞态（账号邮箱/头像未就绪）下被误归类为项目行并替换为文件夹图标（data-nb-sb-ico=folder）的问题，新增热重载自愈扫描自动清理残留脏图标与脏状态属性",
-    "加固 install-mac.sh 无独立 Node.js 场景下的 sidecar.json 写入链路：彻底移除对 macOS /usr/bin/python3（未装 Xcode CLT 时为空壳桩会导致脚本中止）与 Electron Helper 的依赖，直接纯 Shell 原子复制源端原生 \"command\": \"node\" 配置，覆盖旧版脏 Helper 路径零失败",
-    "补齐左侧栏设置按钮 4 场景防误标/自愈与脏 Helper 配置覆写回归测试，全量测试 100% 通过"
+    "修复左侧栏工作区文件夹拖拽偏移与视觉不清：移除项目行 contain: layout 与 transition !important 对宿主拖拽位移的劫持，高对比度高亮虚线落位框（.border-dashed / data-nb-sb-drop-slot）与悬浮拖卡（data-nb-sb-drag-ghost），并拦截 DragOverlay 防止被误标为 tooltip 剥离背景",
+    "根治 Windows 跨机器热更新「假已最新」导致缺失 48 套新主题：install-win.ps1 取消独立 node.exe 硬报错中止并改为零依赖原子复制原生 sidecar.json，suite-extensions.mjs 保留第二阶段日志并交叉校验 plugin.json 版本防假已最新，main.mjs 对 / 输出 no-cache，app.js 更新成功后自动刷新面板页",
+    "统一全套件扩展 48 套主题色联动：引力目录（gravity-explorer）与引力文库（gravity-vault）新增 /api/suite-theme 读取引力中枢当前外观与预设（含旧别名兼容），同步内置全部 48 套暗夜/日间色板并实时联动切换"
   ],
   "releases": [
+    {
+      "version": "2.2.38",
+      "publishedAt": "2026-12-24T09:40:00+08:00",
+      "title": "修复左侧栏文件夹拖拽偏差与不清、根治 Windows 热更假已最新、统一全套件 48 套主题色联动",
+      "highlights": [
+        "修复左侧栏工作区文件夹拖拽偏移与视觉不清：移除项目行 contain: layout 与 transition !important 对宿主拖拽位移的劫持，高对比度高亮虚线落位框（.border-dashed / data-nb-sb-drop-slot）与悬浮拖卡（data-nb-sb-drag-ghost），并拦截 DragOverlay 防止被误标为 tooltip 剥离背景",
+        "根治 Windows 跨机器热更新「假已最新」导致缺失 48 套新主题：install-win.ps1 取消独立 node.exe 硬报错中止并改为零依赖原子复制原生 sidecar.json，suite-extensions.mjs 保留第二阶段日志并交叉校验 plugin.json 版本防假已最新，main.mjs 对 / 输出 no-cache，app.js 更新成功后自动刷新面板页",
+        "统一全套件扩展 48 套主题色联动：引力目录（gravity-explorer）与引力文库（gravity-vault）新增 /api/suite-theme 读取引力中枢当前外观与预设（含旧别名兼容），同步内置全部 48 套暗夜/日间色板并实时联动切换"
+      ]
+    },
     {
       "version": "2.2.37",
       "publishedAt": "2026-12-23T12:45:00+08:00",

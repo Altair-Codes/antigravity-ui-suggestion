@@ -409,7 +409,34 @@
     await loadState();
   });
 
+  async function syncSuiteTheme() {
+    try {
+      const r = await window.sidecar.fetch("/api/suite-theme", { method: "GET" });
+      if (!r || !r.ok) return;
+      const t = await r.json();
+      if (!t || !t.ok || t.enabled === false) {
+        delete document.documentElement.dataset.theme;
+        delete document.documentElement.dataset.preset;
+        return;
+      }
+      const sysDark = typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const resolved = t.appearance === "dark" ? "dark" : (t.appearance === "light" ? "light" : (sysDark ? "dark" : "light"));
+      const preset = resolved === "dark" ? (t.darkPreset || "default") : (t.lightPreset || "default");
+      document.documentElement.dataset.theme = resolved;
+      document.documentElement.dataset.preset = preset;
+    } catch {}
+  }
+
   (async function boot() {
+    syncSuiteTheme();
+    try {
+      window.addEventListener("focus", () => syncSuiteTheme());
+      document.addEventListener("visibilitychange", () => { if (!document.hidden) syncSuiteTheme(); });
+      if (typeof window.matchMedia === "function") {
+        window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => syncSuiteTheme());
+      }
+      setInterval(() => { if (!document.hidden) syncSuiteTheme(); }, 4000);
+    } catch {}
     try {
       if (window.sidecar?.onWorkspaceChange) {
         window.sidecar.onWorkspaceChange((uris) => {

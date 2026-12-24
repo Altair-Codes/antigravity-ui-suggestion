@@ -168,6 +168,10 @@ try {
         "data-nb-sb-current-project",
         "data-nb-sb-ico",
         "data-nb-sb-scrolling",
+        "data-nb-sb-dragging-active",
+        "data-nb-sb-drop-slot",
+        "data-nb-sb-dragging",
+        "data-nb-sb-drag-ghost",
         "data-nb-chat-role",
         "data-nb-reply-segmented",
         "data-nb-reply-seg",
@@ -3378,6 +3382,101 @@ try {
     }
   }
 
+  function isSidebarDragGhostCandidate(el) {
+    if (!el || !(el instanceof Element)) return false;
+    const role = el.getAttribute?.("role") || "";
+    if (role === "dialog" || role === "menu" || role === "listbox" || role === "tooltip") return false;
+    if (el.id === "root" || el.id === "app" || (el.id && (el.id.startsWith("ag-") || el.id.startsWith("nb-")))) return false;
+    if (el.closest?.('[data-mention-menu], [data-radix-menu-content], [role="dialog"], [role="menu"]')) return false;
+    if (el.querySelector?.('input, textarea, [role="dialog"], [role="menu"], [role="listbox"]')) return false;
+    const rect = el.getBoundingClientRect?.();
+    if (!rect || rect.width < 120 || rect.width > 480 || rect.height < 24 || rect.height > 88) return false;
+    const st = getComputedStyle(el);
+    const rawStyle = el.getAttribute?.("style") || "";
+    const isFixedOrOverlay = st.position === "fixed" || /position:\s*fixed/i.test(rawStyle);
+    const hasTranslate = /translate(?:3d)?\(/i.test(rawStyle) || (st.transform && st.transform !== "none");
+    const isGrabCursor = st.cursor === "grabbing" || /cursor:\s*grabbing/i.test(rawStyle);
+    const isPointerNone = st.pointerEvents === "none" || /pointer-events:\s*none/i.test(rawStyle);
+    if (el.getAttribute?.("data-dragging") === "true" || el.getAttribute?.("aria-grabbed") === "true") return true;
+    return isFixedOrOverlay && (hasTranslate || isGrabCursor || isPointerNone);
+  }
+
+  function syncSidebarDragVisuals(sb) {
+    if (!sb || !(sb instanceof Element)) return;
+    const desiredDropSlots = new Set();
+    const desiredDragging = new Set();
+    const candSlots = sb.querySelectorAll("div, li");
+    for (let i = 0; i < candSlots.length; i++) {
+      const el = candSlots[i];
+      const cls = typeof el.className === "string" ? el.className : "";
+      const rawStyle = el.getAttribute?.("style") || "";
+      const mayDashed = /\bborder-dashed\b/.test(cls) || /border[^;]*dashed/i.test(rawStyle);
+      if (!mayDashed) continue;
+      const rect = el.getBoundingClientRect?.();
+      if (!rect || rect.width < 80 || rect.height < 20 || rect.height > 96) continue;
+      desiredDropSlots.add(el);
+    }
+
+    const explicitDrag = sb.querySelectorAll('[data-dragging="true"], [aria-grabbed="true"]');
+    for (let i = 0; i < explicitDrag.length; i++) {
+      desiredDragging.add(explicitDrag[i]);
+    }
+
+    const activeDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0;
+    if (activeDrag) {
+      const sbRows = sb.querySelectorAll('[data-nb-sb-role="project-row"], [data-nb-sb-role="workspace-group"], div[style*="transform"]');
+      for (let i = 0; i < sbRows.length; i++) {
+        const el = sbRows[i];
+        const rawStyle = el.getAttribute?.("style") || "";
+        if (/position:\s*fixed/i.test(rawStyle) || /cursor:\s*grabbing/i.test(rawStyle) || (/z-index\s*:/i.test(rawStyle) && /translate/i.test(rawStyle))) {
+          desiredDragging.add(el);
+        }
+      }
+    }
+
+    sb.querySelectorAll("[data-nb-sb-drop-slot]").forEach((n) => {
+      if (!desiredDropSlots.has(n)) n.removeAttribute("data-nb-sb-drop-slot");
+    });
+    for (const el of desiredDropSlots) {
+      if (el.getAttribute("data-nb-sb-drop-slot") !== "1") el.setAttribute("data-nb-sb-drop-slot", "1");
+    }
+
+    sb.querySelectorAll("[data-nb-sb-dragging]").forEach((n) => {
+      if (!desiredDragging.has(n)) n.removeAttribute("data-nb-sb-dragging");
+    });
+    for (const el of desiredDragging) {
+      if (el.getAttribute("data-nb-sb-dragging") !== "1") el.setAttribute("data-nb-sb-dragging", "1");
+    }
+
+    const desiredGhosts = new Set();
+    if (activeDrag && document.body?.children) {
+      const children = document.body.children;
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (!ch || !(ch instanceof Element)) continue;
+        if (isSidebarDragGhostCandidate(ch)) {
+          desiredGhosts.add(ch);
+        } else if (ch.querySelector) {
+          const inner = ch.querySelector('[data-dragging="true"], [aria-grabbed="true"], div[style*="translate"], div[style*="position: fixed"]');
+          if (inner && isSidebarDragGhostCandidate(inner)) desiredGhosts.add(inner);
+        }
+      }
+    }
+    document.querySelectorAll("[data-nb-sb-drag-ghost]").forEach((n) => {
+      if (!desiredGhosts.has(n)) n.removeAttribute("data-nb-sb-drag-ghost");
+    });
+    for (const gh of desiredGhosts) {
+      if (gh.getAttribute("data-nb-sb-drag-ghost") !== "1") gh.setAttribute("data-nb-sb-drag-ghost", "1");
+      if (gh.hasAttribute("data-nb-popover")) gh.removeAttribute("data-nb-popover");
+    }
+
+    if (activeDrag || desiredGhosts.size > 0) {
+      if (sb.getAttribute("data-nb-sb-dragging-active") !== "1") sb.setAttribute("data-nb-sb-dragging-active", "1");
+    } else if (sb.hasAttribute("data-nb-sb-dragging-active")) {
+      sb.removeAttribute("data-nb-sb-dragging-active");
+    }
+  }
+
   function decorateLeftSidebarDom() {
     if (!isSuiteActive() || !document.body) return;
     try {
@@ -3449,6 +3548,7 @@ try {
         });
 
         syncSidebarWorkspaceActiveDiff(sb, sbCtx.convRows, sectionHeaderEl, accountFooter);
+        syncSidebarDragVisuals(sb);
         decorateSidebarFolderSvgs(sb, sbCtx);
         sb.querySelectorAll('svg[data-nb-sb-ico="folder"]').forEach((sv) => {
           const cls = String(sv.getAttribute("class") || "");
@@ -3527,6 +3627,7 @@ try {
         const allConvRows = Array.from(sb.querySelectorAll('[data-nb-sb-role="conv-row"]'));
         syncSidebarWorkspaceActiveDiff(sb, allConvRows, sectionHeaderEl, accountFooter);
       }
+      syncSidebarDragVisuals(sb);
     } catch {}
   }
 
@@ -4968,6 +5069,8 @@ try {
     if (!isSuiteActive() || !document.body) return;
     decorateUsageSubmenus();
     try {
+      const activeSidebars = document.querySelectorAll('[data-nb-sidebar="1"]');
+      for (let i = 0; i < activeSidebars.length; i++) syncSidebarDragVisuals(activeSidebars[i]);
       const zhOn = typeof document !== "undefined" && (!window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN");
       if (zhOn) {
         const dict = window.__AG_PATCH_CTX__?.dict || window.__ag_i18n_dict || {};
@@ -5005,6 +5108,7 @@ try {
         if (tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "SVG") continue;
         const pid = portal.id || "";
         if (pid === "root" || pid === "app" || pid.startsWith("ag-") || pid.startsWith("nb-")) continue;
+        if (portal.hasAttribute?.("data-nb-sb-drag-ghost") || isSidebarDragGhostCandidate(portal)) continue;
         if (portal.matches?.('[role="dialog"], [role="menu"], [role="listbox"], [data-mention-menu]') || portal.querySelector?.("[data-mention-menu]")) continue;
 
         const rect = portal.getBoundingClientRect();
@@ -5035,7 +5139,8 @@ try {
 
       for (const pop of filtered) {
         if (!pop || pop.id === "ag-live-metrics-tooltip" || pop.id === "nb-live-quota-popover" || pop.id === "nb-chat-day-nav") continue;
-        if (pop.closest?.('[data-mention-menu], #ag-live-metrics-tooltip, #nb-live-quota-popover, #nb-chat-day-nav, [data-nb-sidebar="1"]')) continue;
+        if (pop.hasAttribute?.("data-nb-sb-drag-ghost") || isSidebarDragGhostCandidate(pop)) continue;
+        if (pop.closest?.('[data-mention-menu], #ag-live-metrics-tooltip, #nb-live-quota-popover, #nb-chat-day-nav, [data-nb-sidebar="1"], [data-nb-sb-drag-ghost="1"]')) continue;
         const role = pop.getAttribute?.("role") || "";
         if (role === "dialog" || role === "menu" || role === "listbox") continue;
         if (pop.querySelector?.('input, textarea, [role="dialog"], [role="menu"], [role="listbox"]')) continue;
@@ -5392,6 +5497,23 @@ try {
       };
       document.body.addEventListener("pointerover", onPointerOver, { passive: true });
       window.__ag_sidebar_hover_fn = onPointerOver;
+
+      if (window.__ag_sidebar_drag_end_fn) {
+        try {
+          document.removeEventListener("pointerup", window.__ag_sidebar_drag_end_fn, true);
+          document.removeEventListener("dragend", window.__ag_sidebar_drag_end_fn, true);
+        } catch {}
+        window.__ag_sidebar_drag_end_fn = null;
+      }
+      const onDragEndSync = () => {
+        if (!isSuiteActive()) return;
+        requestAnimationFrame(() => {
+          document.querySelectorAll('[data-nb-sidebar="1"]').forEach((sb) => syncSidebarDragVisuals(sb));
+        });
+      };
+      document.addEventListener("pointerup", onDragEndSync, true);
+      document.addEventListener("dragend", onDragEndSync, true);
+      window.__ag_sidebar_drag_end_fn = onDragEndSync;
 
       if (window.__nb_model_trigger_click_fn) {
         try {
