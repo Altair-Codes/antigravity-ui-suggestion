@@ -1,14 +1,24 @@
 {
-  "version": "2.2.40",
-  "publishedAt": "2026-12-24T10:58:00+08:00",
+  "version": "2.2.41",
+  "publishedAt": "2026-12-24T17:45:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "紧急修复 v2.2.38/39 拖拽工作区文件夹时全部项目行误套边框与文字重叠的问题：移除对内联 z-index: 0 + translate 的过宽匹配，增加严格 z-index >= 10 与单实例硬性基数保护（最多 1 个拖拽行 / 1 个浮层），确保虚拟列表普通行零误标",
-    "精修落位框与悬浮拖卡视觉层级：虚线落位框去重仅标记最内层单个槽位并移除内嵌阴影消除双层虚实框；唯一悬浮拖卡采用完全不透明主题底色与高 z-index，彻底消除文字穿透重叠",
-    "补齐 18 个虚拟列表普通行 + 嵌套虚线槽 + 多候选基数保护 + 拖拽清场的内存 DOM 回归测试"
+    "彻底修复左侧栏工作区拖拽卡片透明与文字重叠：custom.css 豁免侧栏原生阴影拖卡底色并提升拖卡实底选择器优先级（暗/浅 48 套预设全兼容）；custom.js 升级五级严格单实例拖卡检测（支持 z-index: 1..9、class 级 z-index/boxShadow 与起拖行识别，保持单实例基数保护绝不误标 z-index: 0 虚拟行）",
+    "消除宿主折叠旧坐标导致原生虚线框盖住 PlayVerse 或飞越「项目管理」标题的问题：原生 .border-dashed 改为半透明底并自动检测与标题/项目行的碰撞，命中错位即隐藏原生框并在真实落位空隙内渲染 React 树外 #nb-sb-drop-guide 主题引导框，同时为「项目管理」吸顶标题补齐实底与 z-index: 30",
+    "确保热重载即刻生效且拖拽全程 60fps 同步：ensureSidebarObserver 新增版本守卫 2.2.41-drag-v2 自动替换旧闭包，新增拖拽期按需 pointerdown/pointermove（rAF 节流）/pointerup 清理链路，并补齐场景 D/E/F 与 CSS/JS 静态契约回归测试（57/57 全通过）"
   ],
   "releases": [
+    {
+      "version": "2.2.41",
+      "publishedAt": "2026-12-24T17:45:00+08:00",
+      "title": "彻底修复左侧栏工作区拖拽卡透明重叠、错位虚线框盖住项目与吸顶标题透穿",
+      "highlights": [
+        "彻底修复左侧栏工作区拖拽卡片透明与文字重叠：custom.css 豁免侧栏原生阴影拖卡底色并提升拖卡实底选择器优先级（暗/浅 48 套预设全兼容）；custom.js 升级五级严格单实例拖卡检测（支持 z-index: 1..9、class 级 z-index/boxShadow 与起拖行识别，保持单实例基数保护绝不误标 z-index: 0 虚拟行）",
+        "消除宿主折叠旧坐标导致原生虚线框盖住 PlayVerse 或飞越「项目管理」标题的问题：原生 .border-dashed 改为半透明底并自动检测与标题/项目行的碰撞，命中错位即隐藏原生框并在真实落位空隙内渲染 React 树外 #nb-sb-drop-guide 主题引导框，同时为「项目管理」吸顶标题补齐实底与 z-index: 30",
+        "确保热重载即刻生效且拖拽全程 60fps 同步：ensureSidebarObserver 新增版本守卫 2.2.41-drag-v2 自动替换旧闭包，新增拖拽期按需 pointerdown/pointermove（rAF 节流）/pointerup 清理链路，并补齐场景 D/E/F 与 CSS/JS 静态契约回归测试（57/57 全通过）"
+      ]
+    },
     {
       "version": "2.2.40",
       "publishedAt": "2026-12-24T10:58:00+08:00",

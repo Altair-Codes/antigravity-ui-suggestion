@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.40)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.41)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.40 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.41 · 纯 Node.js 全中文三扩展)..."
 fi
 
 NODE_BIN=""
@@ -258,7 +258,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.40) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.41) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
   exit 0
 fi
 
@@ -295,7 +295,7 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.40</string>
+  <string>2.2.41</string>
   <key>CFBundleVersion</key>
   <string>24</string>
   <key>LSMinimumSystemVersion</key>
@@ -395,4 +395,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.40) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.41) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"

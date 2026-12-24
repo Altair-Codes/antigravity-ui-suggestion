@@ -4013,6 +4013,17 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.ok(!cJs.includes('/z-index\\s*:/i.test(rawStyle) && /translate/i.test(rawStyle)'), "must remove overbroad z-index+translate matcher");
   assert.ok(cCss.includes('.border-dashed:not(:has(.border-dashed))'), "CSS must avoid nested double dashed borders");
   assert.ok(cCss.includes('box-shadow: none !important;'), "drop slot must not draw inner inset ring");
+  assert.ok(cCss.includes('color-mix(in srgb, var(--primary, #8ab4f8) 10%, transparent) !important;'), "dark drop slot must use translucent background");
+  assert.ok(cCss.includes('color-mix(in srgb, var(--primary, #1a73e8) 8%, transparent) !important;'), "light drop slot must use translucent background");
+  assert.ok(!cCss.includes('color-mix(in srgb, var(--primary, #8ab4f8) 12%, var(--nb-sb-bg)) !important;'), "drop slot must NOT use opaque var(--nb-sb-bg) mix");
+  assert.ok(!cCss.includes('color-mix(in srgb, var(--primary, #1a73e8) 9%, var(--nb-sb-bg)) !important;'), "light drop slot must NOT use opaque var(--nb-sb-bg) mix");
+  assert.ok(
+    /\[data-nb-sb-role="section-header"\]\s*\{[^}]*background:\s*var\(--nb-sb-bg\)\s*!important;[^}]*z-index:\s*30\s*!important;/s.test(cCss),
+    "section-header must keep opaque background and z-index: 30"
+  );
+  assert.ok(cCss.includes('#nb-sb-drop-guide'), "CSS must style #nb-sb-drop-guide");
+  assert.ok(cJs.includes('const SB_OBS_VER = "2.2.41-drag-v2";'), "ensureSidebarObserver must guard hot-reload with version stamp");
+  assert.ok(cJs.includes('"nb-sb-drop-guide"'), "teardown removeIds must include nb-sb-drop-guide");
 
   const startIdx = cJs.indexOf("function isSidebarDragGhostCandidate(");
   const endIdx = cJs.indexOf("function decorateLeftSidebarDom(");
@@ -4041,15 +4052,17 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   };
 
   class MockEl {
-    constructor(tag, attrs = {}, children = []) {
+    constructor(tag, attrs = {}, children = [], rect = null) {
       this.tagName = tag.toUpperCase();
       this.attrs = new Map(Object.entries(attrs).map(([k, v]) => [k, String(v)]));
       this.children = [];
       this.parentElement = null;
       this.style = {};
+      this._rect = rect;
       for (const ch of children) this.appendChild(ch);
     }
     get id() { return this.attrs.get("id") || ""; }
+    set id(v) { this.attrs.set("id", String(v)); }
     get className() { return this.attrs.get("class") || ""; }
     appendChild(ch) { ch.parentElement = this; this.children.push(ch); return ch; }
     getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
@@ -4061,18 +4074,26 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
     descendants() { const out = []; const walk = (n) => { for (const ch of n.children) { out.push(ch); walk(ch); } }; walk(this); return out; }
     querySelectorAll(sel) { return this.descendants().filter((e) => matchesOne(e, sel)); }
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-    getBoundingClientRect() { return { width: 240, height: 36 }; }
+    getBoundingClientRect() {
+      if (this._rect) return this._rect;
+      return { left: 8, top: 0, width: 240, height: 36, bottom: 36 };
+    }
   }
 
-  const runSync = (sb) => {
-    const body = new MockEl("body", {}, [sb]);
+  const runSync = (sb, styleResolver = null, dragCtx = undefined, sharedBody = null) => {
+    const body = sharedBody || new MockEl("body", {}, [sb], { left: 0, top: 0, width: 1200, height: 800, bottom: 800 });
+    if (sharedBody && !sharedBody.children.includes(sb)) sharedBody.appendChild(sb);
     const doc = {
       body,
+      getElementById: (id) => body.descendants().find((e) => e.id === id) || null,
+      createElement: (tag) => new MockEl(tag),
       querySelectorAll: (sel) => body.querySelectorAll(sel)
     };
+    const defaultStyle = () => ({ position: "static", transform: "none", cursor: "default", pointerEvents: "auto", zIndex: "auto", boxShadow: "none" });
     const fn = new Function("Element", "document", "getComputedStyle", `${dragSrc}\nreturn { syncSidebarDragVisuals };`);
-    const api = fn(MockEl, doc, () => ({ position: "static", transform: "none", cursor: "default", pointerEvents: "auto" }));
-    api.syncSidebarDragVisuals(sb);
+    const api = fn(MockEl, doc, (el) => ({ ...defaultStyle(), ...(styleResolver ? styleResolver(el) : {}) }));
+    api.syncSidebarDragVisuals(sb, dragCtx);
+    return { doc, body };
   };
 
   // 场景 A：18 个普通行全带 translate3d + z-index: 0，1 个嵌套虚线槽，1 个真实拖拽行 z-index: 50
@@ -4090,7 +4111,7 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.equal(innerSlot.getAttribute("data-nb-sb-drop-slot"), "1", "innermost dashed slot must be marked");
   assert.equal(sbA.getAttribute("data-nb-sb-dragging-active"), "1");
 
-  // 场景 B：硬性基数保护（出现 2 个以上 elevated 候选 -> 全部不标，防误伤）
+  // 场景 B：硬性基数保护（出现 2 个以上同最高 z-index 候选 -> 全部不标，防误伤）
   const extraDrag = new MockEl("div", { "data-nb-sb-role": "project-row", style: "transform: translate3d(0px, 200px, 0px); z-index: 50;" });
   const sbB = new MockEl("aside", { "data-nb-sidebar": "1" }, [outerSlot, draggedRow, extraDrag]);
   runSync(sbB);
@@ -4106,6 +4127,58 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.equal(sbC.querySelectorAll("[data-nb-sb-dragging]").length, 0);
   assert.equal(sbC.querySelectorAll("[data-nb-sb-drop-slot]").length, 0);
   assert.equal(sbC.hasAttribute("data-nb-sb-dragging-active"), false);
+
+  // 场景 D：18 个 z-index: 0 行 + 1 个 Framer Motion 风格 z-index: 1 拖卡 -> 仅标中该 1 行
+  const rows18D = Array.from({ length: 18 }, (_, i) =>
+    new MockEl("div", { "data-nb-sb-role": "project-row", style: `transform: translate3d(0px, ${i * 36}px, 0px); z-index: 0;` })
+  );
+  const slotD = new MockEl("div", { class: "border-dashed" });
+  const dragZ1 = new MockEl("div", { "data-nb-sb-role": "project-row", style: "transform: translate3d(0px, 90px, 0px); z-index: 1;" });
+  const sbD = new MockEl("aside", { "data-nb-sidebar": "1" }, [...rows18D, slotD, dragZ1]);
+  runSync(sbD);
+  assert.equal(rows18D.filter((r) => r.hasAttribute("data-nb-sb-dragging")).length, 0, "z-index:0 siblings must not match");
+  assert.equal(dragZ1.getAttribute("data-nb-sb-dragging"), "1", "single z-index:1 dragged row must be detected");
+
+  // 场景 E：18 个无阴影行 + 1 个仅带原生 boxShadow 的拖卡（有 .border-dashed 在场）-> 仅标中该 1 行
+  const rows18E = Array.from({ length: 18 }, (_, i) =>
+    new MockEl("div", { "data-nb-sb-role": "project-row", style: `transform: translate3d(0px, ${i * 36}px, 0px);` })
+  );
+  const slotE = new MockEl("div", { class: "border-dashed" });
+  const dragShadow = new MockEl("div", { "data-nb-sb-role": "project-row", class: "shadow-md" });
+  const sbE = new MockEl("aside", { "data-nb-sidebar": "1" }, [...rows18E, slotE, dragShadow]);
+  runSync(sbE, (el) => (el === dragShadow ? { boxShadow: "0 8px 20px rgba(0,0,0,0.4)" } : { boxShadow: "none" }));
+  assert.equal(rows18E.filter((r) => r.hasAttribute("data-nb-sb-dragging")).length, 0, "non-shadowed siblings must not match");
+  assert.equal(dragShadow.getAttribute("data-nb-sb-dragging"), "1", "single shadowed drag card must be detected");
+
+  // 场景 F：原生 .border-dashed 飞到「项目管理」标题上方（且重叠 PlayVerse），真实 68px 空隙在 PlayVerse 与 app 之间
+  const hdrF = new MockEl("div", { "data-nb-sb-role": "section-header" }, [], { left: 8, top: 60, width: 240, height: 28, bottom: 88 });
+  const rowPlayVerse = new MockEl("div", { "data-nb-sb-role": "project-row" }, [], { left: 8, top: 92, width: 240, height: 34, bottom: 126 });
+  const rowApp = new MockEl("div", { "data-nb-sb-role": "project-row" }, [], { left: 8, top: 194, width: 240, height: 34, bottom: 228 });
+  const rowBi = new MockEl("div", { "data-nb-sb-role": "project-row" }, [], { left: 8, top: 232, width: 240, height: 34, bottom: 266 });
+  const footF = new MockEl("div", { "data-nb-sb-role": "account-footer" }, [], { left: 8, top: 720, width: 240, height: 56, bottom: 776 });
+  const badSlotF = new MockEl("div", { class: "border-dashed" }, [], { left: 8, top: 52, width: 240, height: 34, bottom: 86 });
+  const sbF = new MockEl(
+    "aside",
+    { "data-nb-sidebar": "1" },
+    [hdrF, badSlotF, rowPlayVerse, rowApp, rowBi, footF],
+    { left: 0, top: 0, width: 256, height: 800, bottom: 800 }
+  );
+  const { doc: docF, body: bodyF } = runSync(sbF);
+  assert.equal(badSlotF.getAttribute("data-nb-sb-drop-slot-misaligned"), "1", "slot overlapping header must be marked misaligned");
+  const guideF = docF.getElementById("nb-sb-drop-guide");
+  assert.ok(guideF, "#nb-sb-drop-guide must be created in document.body");
+  assert.equal(guideF.style.display, "block");
+  assert.equal(guideF.style.opacity, "1");
+  const gTop = parseFloat(guideF.style.top);
+  const gHeight = parseFloat(guideF.style.height);
+  assert.ok(gTop >= rowPlayVerse._rect.bottom && gTop + gHeight <= rowApp._rect.top, `guide (${gTop}..${gTop + gHeight}) must sit inside PlayVerse..app gap (${rowPlayVerse._rect.bottom}..${rowApp._rect.top})`);
+
+  // 拖拽结束清场：移除错位标记并隐藏 #nb-sb-drop-guide
+  sbF.children = sbF.children.filter((c) => c !== badSlotF);
+  runSync(sbF, null, undefined, bodyF);
+  assert.equal(sbF.querySelectorAll("[data-nb-sb-drop-slot-misaligned]").length, 0);
+  assert.equal(guideF.style.display, "none");
+  assert.equal(guideF.style.opacity, "0");
 });
 
 
