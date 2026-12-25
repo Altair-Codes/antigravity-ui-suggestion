@@ -174,7 +174,8 @@ try {
         "nb-tt-cache-hit-row",
         "nb-chat-day-nav",
         "nb-sb-drop-guide",
-        "nb-gravity-splash-root"
+        "nb-gravity-splash-root",
+        "nb-gravity-host-bg"
       ];
       for (const id of removeIds) {
         document.getElementById(id)?.remove();
@@ -229,6 +230,11 @@ try {
         rootEl.removeAttribute("data-nb-fx-idle");
         rootEl.removeAttribute("data-nb-fx-perf-mode");
         rootEl.removeAttribute("data-nb-agent-running");
+        rootEl.removeAttribute("data-nb-host-bg");
+        rootEl.style.removeProperty("--nb-host-bg-accent");
+        rootEl.style.removeProperty("--nb-host-bg-strength");
+        rootEl.style.removeProperty("--nb-host-bg-opacity");
+        rootEl.style.removeProperty("--nb-host-bg-blur");
       }
       if (window.__ag_sidebar_observer) {
         try { window.__ag_sidebar_observer.disconnect(); } catch {}
@@ -803,6 +809,7 @@ try {
         if (lbl) lbl.textContent = "检查中...";
         try {
           await bridgeFetch("/api/suite-reload", { method: "POST" }).catch(() => {});
+          window.__ag_reload_hub_iframe_fn?.();
           const r = await bridgeFetch("/api/suite-update/action", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -2996,15 +3003,62 @@ try {
   }
 
   function findSidebarSectionHeader(sb) {
+    const isSafeHeaderRow = (el) =>
+      Boolean(
+        el &&
+        el !== sb &&
+        el.tagName !== "BUTTON" &&
+        !el.querySelector?.('a[href^="/c/"], [data-testid="conversation-row-sidebar"], [data-nb-sb-role="project-row"], [data-nb-sb-role="conv-row"]') &&
+        el.querySelectorAll?.("button").length <= 5
+      );
     const cached = sb.querySelector('[data-nb-sb-role="section-header"]');
-    if (cached && cached.isConnected && sb.contains(cached)) return cached;
-    const textNodes = sb.querySelectorAll("div, span, p, h2, h3");
+    if (cached && cached.isConnected && sb.contains(cached)) {
+      const parent = cached.parentElement;
+      const cachedBtns = cached.querySelectorAll?.("button").length || 0;
+      const parentHasMore =
+        cachedBtns <= 1 &&
+        isSafeHeaderRow(parent) &&
+        (parent.querySelectorAll?.("button").length || 0) >= 2 &&
+        (parent.children?.length || 0) <= 6;
+      if (isSafeHeaderRow(cached) && !parentHasMore) return cached;
+      cached.removeAttribute("data-nb-sb-role");
+    }
+    const textNodes = sb.querySelectorAll("div, span, p, h2, h3, button");
     for (let i = 0; i < textNodes.length; i++) {
       const tn = textNodes[i];
-      if (tn.children.length > 0) continue;
+      const isPlainLeaf = tn.children.length === 0;
+      const isSvgButton =
+        tn.tagName === "BUTTON" &&
+        Array.from(tn.children).every((c) => c.tagName?.toLowerCase() === "svg");
+      if (!isPlainLeaf && !isSvgButton) continue;
       if (tn.closest('[data-testid="conversation-row-sidebar"], [data-nb-sb-role="conv-row"], [data-nb-sb-role="project-row"]')) continue;
       const t = (tn.textContent || "").replace(/\s+/g, " ").trim();
       if (/^(?:项目|项目管理|工作区|工作空间|Workspaces?|Projects?)$/i.test(t)) {
+        const ownerBtn = tn.closest?.("button") || null;
+        if (ownerBtn) {
+          let hdr = ownerBtn.parentElement;
+          let matched = null;
+          for (let step = 0; step < 4 && hdr && hdr !== sb; step++) {
+            if (
+              hdr.querySelector('a[href^="/c/"], [data-testid="conversation-row-sidebar"], [data-nb-sb-role="project-row"], [data-nb-sb-role="conv-row"]') ||
+              hdr.querySelectorAll("button").length > 5 ||
+              hdr.children.length > 6
+            ) {
+              break;
+            }
+            const btns = Array.from(hdr.querySelectorAll("button"));
+            if (btns.some((b) => b !== ownerBtn)) {
+              matched = hdr;
+              break;
+            }
+            hdr = hdr.parentElement;
+          }
+          const finalHdr = matched || ownerBtn.parentElement;
+          if (finalHdr && finalHdr !== sb && !finalHdr.querySelector('a[href^="/c/"], [data-testid="conversation-row-sidebar"]')) {
+            return finalHdr;
+          }
+          continue;
+        }
         let hdr = tn.parentElement;
         let matched = null;
         for (let step = 0; step < 3 && hdr && hdr !== sb; step++) {
@@ -3663,7 +3717,11 @@ try {
         const sectionHeaderEl = findSidebarSectionHeader(sb);
         if (sectionHeaderEl) {
           setSbRoleAttr(sectionHeaderEl, "section-header");
-          sectionHeaderEl.querySelectorAll("button").forEach((b) => setSbRoleAttr(b, "section-action"));
+          sectionHeaderEl.querySelectorAll("button").forEach((b) => {
+            const bTxt = (b.textContent || "").replace(/\s+/g, " ").trim();
+            const isTrigger = bTxt.length > 0 && (/^(?:项目|项目管理|工作区|工作空间|Workspaces?|Projects?)$/i.test(bTxt) || !/^[\u00b7\u2022\u2026\u22ef+\-×✕✓]$/.test(bTxt));
+            setSbRoleAttr(b, isTrigger ? "section-trigger" : "section-action");
+          });
         }
         const accountFooter = findSidebarAccountFooter(sb, sectionHeaderEl);
         tagAccountFooterControls(accountFooter, sb);
@@ -5777,13 +5835,16 @@ try {
     } catch {}
   }
 
-  // ===== Section 16: GPT 风格启动与切换账号全屏动画（支持自定义 PNG/JPG/GIF/WebP 等壁纸） =====
+  // ===== Section 16: GPT 风格启动与切换账号全屏动画（支持自定义 PNG/JPG/GIF/WebP 等壁纸与宿主背景联动） =====
   (function initGravitySplashController() {
     const SPLASH_ROOT_ID = "nb-gravity-splash-root";
+    const HOST_BG_ROOT_ID = "nb-gravity-host-bg";
     const SPLASH_CFG_LS_KEY = "ag_gravity_splash_cfg_v1";
     const SPLASH_BOOT_SS_KEY = "__ag_splash_boot_shown_v1";
     const SPLASH_PENDING_SS_KEY = "__ag_splash_pending_switch_v1";
     const SPLASH_ACKED_SS_KEY = "__ag_splash_acked_event_id_v1";
+    const SPLASH_CARD_TRANS_LS_KEY = "__ag_splash_card_transparency_v1";
+    const NB_DASH_ASSET_REV = "20261225-glass3";
     const DEFAULT_SPLASH_CFG = {
       enabled: false,
       style: "starlight",
@@ -5795,13 +5856,60 @@ try {
       overlayDim: 48,
       overlayBlur: 0,
       durationMs: 5000,
+      hostBgEnabled: false,
+      hostBgMode: "wallpaper",
+      hostBgStrength: 35,
+      hostBgBlur: 4,
+      hostBgCardTransparency: 56,
       wallpapers: []
     };
+    let dashReloadAckTimer = null;
+
+    function readHostCardTransFallback() {
+      try {
+        const raw = localStorage.getItem(SPLASH_CARD_TRANS_LS_KEY);
+        if (raw !== null && raw !== "") {
+          const n = Number(raw);
+          if (Number.isFinite(n)) return Math.max(0, Math.min(100, Math.round(n)));
+        }
+      } catch {}
+      return 56;
+    }
+
+    function writeHostCardTransFallback(val) {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return;
+      try { localStorage.setItem(SPLASH_CARD_TRANS_LS_KEY, String(Math.max(0, Math.min(100, Math.round(n))))); } catch {}
+    }
+
+    function applyHostCardTransparencyVars(rootEl, cardTrans) {
+      if (!rootEl) return 56;
+      const n = cardTrans === null || cardTrans === undefined || cardTrans === "" ? NaN : Number(cardTrans);
+      const t = Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : readHostCardTransFallback();
+      const baseA = Number(((100 - t) / 100).toFixed(3));
+      const hiA = Number(Math.min(1, baseA * 1.18).toFixed(3));
+      const loA = Number((baseA * 0.82).toFixed(3));
+      const sbA = Number((baseA * 0.68).toFixed(3));
+      const lightA = Number(Math.min(0.98, baseA * 1.24).toFixed(3));
+      const lightHiA = Number(Math.min(0.98, baseA * 1.40).toFixed(3));
+      const lightSbA = Number(Math.min(0.96, baseA * 0.95).toFixed(3));
+      rootEl.style.setProperty("--nb-host-card-alpha", String(baseA));
+      rootEl.style.setProperty("--nb-host-card-alpha-hi", String(hiA));
+      rootEl.style.setProperty("--nb-host-card-alpha-lo", String(loA));
+      rootEl.style.setProperty("--nb-host-sb-alpha", String(sbA));
+      rootEl.style.setProperty("--nb-host-card-alpha-light", String(lightA));
+      rootEl.style.setProperty("--nb-host-card-alpha-light-hi", String(lightHiA));
+      rootEl.style.setProperty("--nb-host-sb-alpha-light", String(lightSbA));
+      return t;
+    }
 
     let activeCfg = { ...DEFAULT_SPLASH_CFG };
     let builtinWallpapers = [];
     let maskAccountsFlag = false;
     let currentObjectUrl = "";
+    let hostBgObjectUrl = "";
+    let hostBgMediaToken = 0;
+    let hostBgAppliedWpId = "";
     let currentFallbackTimer = null;
     let currentFadeTimer = null;
     let currentCompleteTimer = null;
@@ -5844,6 +5952,19 @@ try {
         overlayDim: clamp(src.overlayDim, 0, 85, 48),
         overlayBlur: clamp(src.overlayBlur, 0, 24, 0),
         durationMs: clamp(src.durationMs, 1500, 10000, 5000),
+        hostBgEnabled: Boolean(src.hostBgEnabled),
+        hostBgMode: "wallpaper",
+        hostBgStrength: clamp(src.hostBgStrength, 10, 85, 35),
+        hostBgBlur: clamp(src.hostBgBlur, 0, 24, 4),
+        hostBgCardTransparency: (() => {
+          const rawCt = src.hostBgCardTransparency;
+          if (rawCt !== undefined && rawCt !== null && rawCt !== "" && Number.isFinite(Number(rawCt))) {
+            const ct = Math.max(0, Math.min(100, Math.round(Number(rawCt))));
+            writeHostCardTransFallback(ct);
+            return ct;
+          }
+          return readHostCardTransFallback();
+        })(),
         wallpapers: Array.isArray(src.wallpapers) ? src.wallpapers : []
       };
     }
@@ -5876,7 +5997,7 @@ try {
         if (extraActive) cachedActiveMeta = extraActive;
         const payload = {
           ...cfg,
-          __builtins: builtinsSlim.slice(0, 24).map((b) => ({
+          __builtins: builtinsSlim.slice(0, 300).map((b) => ({
             id: b.id,
             category: b.category,
             categoryLabel: b.categoryLabel,
@@ -5994,11 +6115,169 @@ try {
       if (cfg?.randomOnTrigger && pool.length > 1) {
         return pool[Math.floor(Math.random() * pool.length)]?.id || "";
       }
-      if (cfg?.activeWallpaperId && pool.some((w) => w.id === cfg.activeWallpaperId)) {
+      if (cfg?.activeWallpaperId && (pool.length === 0 || pool.some((w) => w.id === cfg.activeWallpaperId))) {
         return cfg.activeWallpaperId;
       }
       const elysia = pool.find((w) => w.id === "builtin_honkai_elysia");
       return elysia?.id || pool[0]?.id || "";
+    }
+
+    function revokeHostBgObjectUrl() {
+      if (hostBgObjectUrl) {
+        try { URL.revokeObjectURL(hostBgObjectUrl); } catch {}
+        hostBgObjectUrl = "";
+      }
+    }
+
+    function clearHostBackground() {
+      hostBgMediaToken++;
+      hostBgAppliedWpId = "";
+      revokeHostBgObjectUrl();
+      document.getElementById(HOST_BG_ROOT_ID)?.remove();
+      const rootEl = document.documentElement;
+      if (rootEl) {
+        rootEl.removeAttribute("data-nb-host-bg");
+        rootEl.style.removeProperty("--nb-host-bg-accent");
+        rootEl.style.removeProperty("--nb-host-bg-strength");
+        rootEl.style.removeProperty("--nb-host-bg-opacity");
+        rootEl.style.removeProperty("--nb-host-bg-blur");
+        rootEl.style.removeProperty("--nb-host-card-alpha");
+        rootEl.style.removeProperty("--nb-host-card-alpha-hi");
+        rootEl.style.removeProperty("--nb-host-card-alpha-lo");
+        rootEl.style.removeProperty("--nb-host-sb-alpha");
+        rootEl.style.removeProperty("--nb-host-card-alpha-light");
+        rootEl.style.removeProperty("--nb-host-card-alpha-light-hi");
+        rootEl.style.removeProperty("--nb-host-sb-alpha-light");
+      }
+    }
+
+    function getGravityHubIframe() {
+      try {
+        return document.querySelector('[data-testid="sidecar-iframe-slot"][data-sidecar-id="gravity-hub/dashboard"] iframe');
+      } catch {
+        return null;
+      }
+    }
+
+    function reloadGravityHubIframe() {
+      try {
+        const hubIfr = getGravityHubIframe();
+        if (!hubIfr) return false;
+        if (dashReloadAckTimer) {
+          clearTimeout(dashReloadAckTimer);
+          dashReloadAckTimer = null;
+        }
+        try {
+          hubIfr.contentWindow?.postMessage({ type: "nb-dash-force-reload" }, "*");
+        } catch {}
+        const curSrc = hubIfr.src;
+        dashReloadAckTimer = setTimeout(() => {
+          dashReloadAckTimer = null;
+          try {
+            const latest = getGravityHubIframe();
+            if (latest && curSrc) latest.src = curSrc;
+          } catch {}
+        }, 120);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function syncHostSchemeToHubIframe() {
+      try {
+        const hubWin = getGravityHubIframe()?.contentWindow;
+        if (!hubWin) return;
+        hubWin.postMessage({ type: "nb-host-bg-scheme", scheme: resolveScheme() }, "*");
+      } catch {}
+    }
+
+    function applyHostBackground(cfg, preferredWpId = "", explicitMeta = null) {
+      const useCfg = normalizeCfgLocal(cfg || activeCfg);
+      const rootEl = document.documentElement;
+      if (!rootEl || !isSuiteActive() || !useCfg.enabled || !useCfg.hostBgEnabled) {
+        clearHostBackground();
+        return;
+      }
+      const wpId = preferredWpId || pickWallpaperId(useCfg);
+      const wpMeta = resolveWallpaperMeta(useCfg, wpId, explicitMeta);
+      const strength = Math.max(10, Math.min(85, Number(useCfg.hostBgStrength) || 35));
+      const blur = Math.max(0, Math.min(24, Number(useCfg.hostBgBlur) || 0));
+      const accentHex = wpMeta?.accent || "#8ab4f8";
+
+      rootEl.setAttribute("data-nb-host-bg", "wallpaper");
+      rootEl.style.setProperty("--nb-host-bg-accent", accentHex);
+      rootEl.style.setProperty("--nb-host-bg-strength", `${strength}%`);
+      rootEl.style.setProperty("--nb-host-bg-opacity", String(strength / 100));
+      rootEl.style.setProperty("--nb-host-bg-blur", `${blur}px`);
+      applyHostCardTransparencyVars(rootEl, useCfg.hostBgCardTransparency);
+      syncHostSchemeToHubIframe();
+
+      // wallpaper 模式：在 body 挂载底层固定壁纸容器（z-index: -1，绝不遮挡交互）
+      const mountParent = document.body;
+      if (!mountParent) return;
+      let bgEl = document.getElementById(HOST_BG_ROOT_ID);
+      if (!bgEl) {
+        bgEl = document.createElement("div");
+        bgEl.id = HOST_BG_ROOT_ID;
+        bgEl.setAttribute("aria-hidden", "true");
+        bgEl.innerHTML = `<img class="nb-host-bg-img" alt="" decoding="async" /><div class="nb-host-bg-scrim"></div>`;
+        mountParent.insertBefore(bgEl, mountParent.firstChild);
+      }
+      if (!wpId || (wpId === hostBgAppliedWpId && bgEl.querySelector(".nb-host-bg-img.is-loaded"))) {
+        return;
+      }
+      const imgEl = bgEl.querySelector(".nb-host-bg-img");
+      if (!imgEl) return;
+      const myToken = ++hostBgMediaToken;
+      hostBgAppliedWpId = wpId;
+      imgEl.classList.remove("is-loaded");
+      bridgeFetch(`/api/suite-splash/media?id=${encodeURIComponent(wpId)}`, { method: "GET" })
+        .then((res) => (res && res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (!blob || myToken !== hostBgMediaToken || !imgEl.isConnected) return;
+          revokeHostBgObjectUrl();
+          const assign = (srcUrl, isObj) => {
+            imgEl.onload = () => {
+              if (myToken === hostBgMediaToken && imgEl.isConnected) {
+                imgEl.classList.add("is-loaded");
+              }
+            };
+            imgEl.onerror = () => {
+              if (isObj && typeof FileReader !== "undefined") {
+                try {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string" && myToken === hostBgMediaToken && imgEl.isConnected) {
+                      revokeHostBgObjectUrl();
+                      imgEl.onerror = null;
+                      imgEl.src = reader.result;
+                    }
+                  };
+                  reader.readAsDataURL(blob);
+                } catch {}
+              }
+            };
+            imgEl.src = srcUrl;
+            if (imgEl.complete && imgEl.naturalWidth > 0 && myToken === hostBgMediaToken) {
+              imgEl.classList.add("is-loaded");
+            }
+          };
+          try {
+            const objUrl = URL.createObjectURL(blob);
+            hostBgObjectUrl = objUrl;
+            assign(objUrl, true);
+          } catch {
+            if (typeof FileReader !== "undefined") {
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === "string") assign(reader.result, false);
+              };
+              reader.readAsDataURL(blob);
+            }
+          }
+        })
+        .catch(() => {});
     }
 
     // 0ms 即刻全彩流光聚焦转场：图片就绪立即激活柔焦绽放 + 斜向光幕扫过 + 连续镜头慢推，无黑白定格等待
@@ -6241,6 +6520,10 @@ try {
         if (tagEl) tagEl.textContent = enTagRaw;
       }
 
+      if (resolvedWpId && !preview) {
+        applyHostBackground(useCfg, resolvedWpId, wpMeta);
+      }
+
       root.onclick = () => {
         clearPendingSession();
         if (eventId) markEventAcked(eventId);
@@ -6327,6 +6610,7 @@ try {
         activeCfg = normalizeCfgLocal(payload.config);
         persistCachedCfg(activeCfg, payload.builtins || null, payload.activeWallpaper || null);
       }
+      applyHostBackground(activeCfg, activeCfg.activeWallpaperId, cachedActiveMeta);
     }
 
     function maybeRunBootSplash(sourcePayload) {
@@ -6400,9 +6684,80 @@ try {
       clearPendingSession();
       dismissGravitySplash(Boolean(immediate));
     };
+    if (typeof window.__ag_host_bg_msg_handler === "function") {
+      try { window.removeEventListener("message", window.__ag_host_bg_msg_handler); } catch {}
+    }
+    const hostBgMsgHandler = (e) => {
+      const data = e?.data;
+      if (!data || typeof data !== "object") return;
+      const hubWin = getGravityHubIframe()?.contentWindow;
+      if (!hubWin || e.source !== hubWin) return;
+      if (data.type === "nb-dash-reload-ack") {
+        if (dashReloadAckTimer) {
+          clearTimeout(dashReloadAckTimer);
+          dashReloadAckTimer = null;
+        }
+        return;
+      }
+      if (data.type === "nb-host-bg-hello") {
+        if (data.cardTransparency !== undefined && data.cardTransparency !== null && data.cardTransparency !== "" && Number.isFinite(Number(data.cardTransparency))) {
+          const ct = applyHostCardTransparencyVars(document.documentElement, data.cardTransparency);
+          activeCfg.hostBgCardTransparency = ct;
+          writeHostCardTransFallback(ct);
+        }
+        syncHostSchemeToHubIframe();
+        return;
+      }
+      if (data.type === "nb-host-bg-live") {
+        if (!activeCfg.enabled || !activeCfg.hostBgEnabled || !isSuiteActive()) return;
+        const rootEl = document.documentElement;
+        if (!rootEl) return;
+        if (data.strength !== undefined) {
+          const s = Number(data.strength);
+          if (Number.isFinite(s)) {
+            const clampedS = Math.max(10, Math.min(85, Math.round(s)));
+            rootEl.style.setProperty("--nb-host-bg-strength", `${clampedS}%`);
+            rootEl.style.setProperty("--nb-host-bg-opacity", String(clampedS / 100));
+          }
+        }
+        if (data.blur !== undefined) {
+          const b = Number(data.blur);
+          if (Number.isFinite(b)) {
+            const clampedB = Math.max(0, Math.min(24, Math.round(b)));
+            rootEl.style.setProperty("--nb-host-bg-blur", `${clampedB}px`);
+          }
+        }
+        if (data.cardTransparency !== undefined && data.cardTransparency !== null && data.cardTransparency !== "" && Number.isFinite(Number(data.cardTransparency))) {
+          const ct = applyHostCardTransparencyVars(rootEl, data.cardTransparency);
+          activeCfg.hostBgCardTransparency = ct;
+          writeHostCardTransFallback(ct);
+        }
+      }
+    };
+    window.__ag_host_bg_msg_handler = hostBgMsgHandler;
+    window.addEventListener("message", hostBgMsgHandler);
+    window.__ag_reload_hub_iframe_fn = reloadGravityHubIframe;
+
+    const hadPriorSuiteInject = Boolean(window.__ag_splash_cleanup);
+    if (hadPriorSuiteInject && window.__ag_dash_asset_rev !== NB_DASH_ASSET_REV) {
+      window.__ag_dash_asset_rev = NB_DASH_ASSET_REV;
+      reloadGravityHubIframe();
+    } else {
+      window.__ag_dash_asset_rev = NB_DASH_ASSET_REV;
+    }
+
     window.__ag_splash_cleanup = () => {
+      if (dashReloadAckTimer) {
+        clearTimeout(dashReloadAckTimer);
+        dashReloadAckTimer = null;
+      }
+      if (typeof window.__ag_host_bg_msg_handler === "function") {
+        try { window.removeEventListener("message", window.__ag_host_bg_msg_handler); } catch {}
+        window.__ag_host_bg_msg_handler = null;
+      }
       clearPendingSession();
       dismissGravitySplash(true);
+      clearHostBackground();
     };
 
     // 初始化：读取 bootstrap 快照（无则回退本地缓存），判断是否为切号跨重载或冷启动
@@ -6411,6 +6766,7 @@ try {
       syncSplashConfigFromHost(bootData);
     } else {
       activeCfg = loadCachedCfg();
+      applyHostBackground(activeCfg, activeCfg.activeWallpaperId, cachedActiveMeta);
     }
 
     maybeRunBootSplash(bootData || null);

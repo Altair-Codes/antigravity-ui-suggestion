@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.43 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.44 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeExe = ""
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
@@ -247,7 +247,7 @@ try {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.43) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.44) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
   exit 0
 }
 
@@ -344,4 +344,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.43) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.44) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green

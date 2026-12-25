@@ -4121,6 +4121,131 @@ html[data-theme="light"] .nb-cl-tag.is-new {
   gap: 8px;
   min-width: 240px;
 }
+.nb-form-row.nb-splash-hostbg-row,
+.nb-form-row.nb-splash-hostbg-row:first-of-type {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin: 10px 0 8px !important;
+  padding: 14px 16px !important;
+  border-radius: 12px;
+  background: rgba(138, 180, 248, 0.05);
+  border: 1px solid rgba(138, 180, 248, 0.24) !important;
+}
+.nb-splash-hostbg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.nb-splash-hostbg-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.nb-splash-hostbg-sliders {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  min-width: 220px;
+  width: 100%;
+  max-width: none;
+}
+.nb-splash-hostbg-sliders .nb-slider-wrap {
+  flex: 1 1 200px;
+}
+html[data-theme="light"] .nb-form-row.nb-splash-hostbg-row,
+html[data-theme="light"] .nb-form-row.nb-splash-hostbg-row:first-of-type {
+  background: rgba(26, 115, 232, 0.04);
+  border: 1px solid rgba(26, 115, 232, 0.24) !important;
+}
+html[data-theme="light"] .nb-splash-hostbg-controls {
+  border-top-color: rgba(15, 23, 42, 0.09);
+}
+
+/* 引力中枢自身画布同步（嵌入宿主时 passthrough 全透明合为整窗单图；独立打开时 wallpaper 本地兜底） */
+#nb-dash-host-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+#nb-dash-host-bg .nb-dash-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  filter: blur(var(--nb-dash-bg-blur, 4px)) saturate(1.08);
+  transform: scale(1.04);
+  transition: opacity 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#nb-dash-host-bg .nb-dash-bg-img.is-loaded {
+  opacity: var(--nb-dash-bg-opacity, 0.35);
+}
+html[data-nb-dash-bg="passthrough"],
+html[data-nb-dash-bg="passthrough"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html[data-nb-dash-bg="wallpaper"] {
+  background-color: #0c0e14 !important;
+}
+html[data-theme="light"][data-nb-dash-bg="wallpaper"] {
+  background-color: #f4f6fb !important;
+}
+html[data-nb-dash-bg="wallpaper"] body {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+html[data-nb-dash-bg="wallpaper"] .nb-shell {
+  position: relative;
+  z-index: 1;
+}
+html:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-card,
+html:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-brand-row {
+  background: rgba(14, 16, 24, var(--nb-dash-card-alpha, 0.44)) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+html[data-nb-dash-bg="wallpaper"] .nb-card,
+html[data-nb-dash-bg="wallpaper"] .nb-brand-row {
+  backdrop-filter: blur(2px);
+}
+html:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-tabs {
+  background: rgba(14, 16, 24, var(--nb-dash-card-alpha-hi, 0.48)) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+html:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-form-row.nb-splash-hostbg-row,
+html:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-form-row.nb-splash-hostbg-row:first-of-type {
+  background: rgba(138, 180, 248, 0.08) !important;
+  border: 1px solid rgba(138, 180, 248, 0.26) !important;
+}
+html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-form-row.nb-splash-hostbg-row,
+html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-form-row.nb-splash-hostbg-row:first-of-type {
+  background: rgba(26, 115, 232, 0.06) !important;
+  border: 1px solid rgba(26, 115, 232, 0.24) !important;
+}
+html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-card,
+html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-brand-row {
+  background: rgba(255, 255, 255, var(--nb-dash-card-alpha-light, 0.58)) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
+html[data-theme="light"][data-nb-dash-bg="wallpaper"] .nb-card,
+html[data-theme="light"][data-nb-dash-bg="wallpaper"] .nb-brand-row {
+  backdrop-filter: blur(2px);
+}
+html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="wallpaper"]) .nb-tabs {
+  background: rgba(255, 255, 255, var(--nb-dash-card-alpha-light-hi, 0.60)) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
 .nb-splash-cat-seg {
   margin-top: 10px;
   flex-wrap: wrap;
@@ -4157,6 +4282,8 @@ html[data-theme="light"] .nb-splash-builtin-search:focus {
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   max-height: 460px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
   padding-right: 4px;
 }
 .nb-splash-cat-tag {

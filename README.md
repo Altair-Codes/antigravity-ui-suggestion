@@ -1,6 +1,6 @@
 <div align="center">
 
-# Antigravity 引力套件 (Gravity Suite v2.2.43)
+# Antigravity 引力套件 (Gravity Suite v2.2.44)
 
 **Google Antigravity 2.x 下一代 AI 智能体工作台 × 纯 Node.js 22+ 原生增强三扩展套件**
 
@@ -25,7 +25,7 @@
 
 **Google Antigravity** 是面向现代软件工程的下一代自主 AI 智能体工作台——集成深度规划、多智能体编排、终端闭环校验与浏览器交互能力。在此基础上，**引力套件 (`Gravity Suite`)** 由三大原生 **Node.js 22+ ESM + `node:sqlite`** 扩展组成，全程零外部运行时依赖：
 
-- **引力中枢 (`gravity-hub`)**：Google Gemini 五色高精度 OKLab 流体引擎、零遮挡实时遥测玻璃舱（含前缀缓存命中率）、多账号周/5h 双限额协同自动切号、原生 `node:sqlite` 算力洞察、**「📚 历史目录」真增量检索与防幻读漂移校验**、**启动与切号动态壁纸系统（默认关闭，开启即享 100 款 4K/2K/1080p SFW 内置壁纸库与自定义 PNG/JPG/GIF/WebP 导入，0ms 全彩流光聚焦 5 秒电影转场）**，以及 4 档节俭防幻觉工程护栏。宿主界面语言由官方「设置 → 外观 → 语言」统一管理，套件不再改写宿主文案。
+- **引力中枢 (`gravity-hub`)**：Google Gemini 五色高精度 OKLab 流体引擎、零遮挡实时遥测玻璃舱（含前缀缓存命中率）、多账号周/5h 双限额协同自动切号、原生 `node:sqlite` 算力洞察、**「📚 历史目录」真增量检索与防幻读漂移校验**、**启动与切号动态壁纸系统（默认关闭，开启即享 200 款 100% 原生 4K 满屏 SFW 内置壁纸库、三栏一体窗口壁纸与卡片透明度自由调节，支持自定义 PNG/JPG/GIF/WebP 导入与 0ms 全彩流光聚焦 5 秒电影转场）**，以及 4 档节俭防幻觉工程护栏。宿主界面语言由官方「设置 → 外观 → 语言」统一管理，套件不再改写宿主文案。
 - **引力目录 (`gravity-explorer`)**：macOS 访达（Finder）风格四栏文件树、语法高亮/Markdown/CSV/图片秒开分栏预览、**本地代码/文档骨架大纲与 `@行段引用`**、以及跨窗口拖拽 `@引用`。
 - **引力文库 (`gravity-vault`)**：毫秒级三层会话/项目/全局产物隔离、`★` 防压缩收藏清单（联动历史目录）、一键 `@引用` 复制与按日无覆盖归档。
 
@@ -87,7 +87,7 @@
 在任意一台电脑打开 Antigravity，直接复制下面这段话发给对话框里的 AI 即可完成克隆与安装：
 
 ```text
-请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.43)、Google Gemini 五色流光主题与三个扩展（引力中枢、引力目录、引力文库）。宿主语言请在安装后到 Antigravity 官方「设置 → 外观 → 语言」选择简体中文。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
+请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.44)、Google Gemini 五色流光主题与三个扩展（引力中枢、引力目录、引力文库）。宿主语言请在安装后到 Antigravity 官方「设置 → 外观 → 语言」选择简体中文。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
 ```
 
 ---

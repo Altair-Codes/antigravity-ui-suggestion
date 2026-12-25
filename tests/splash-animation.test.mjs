@@ -76,6 +76,11 @@ test("Splash default disabled state does not trigger account switch animation", 
   assert.equal(initState.ok, true);
   assert.equal(initState.config.enabled, false);
   assert.equal(initState.config.durationMs, 5000);
+  assert.equal(initState.config.hostBgEnabled, false);
+  assert.equal(initState.config.hostBgMode, "wallpaper");
+  assert.equal(initState.config.hostBgStrength, 35);
+  assert.equal(initState.config.hostBgBlur, 4);
+  assert.equal(initState.config.hostBgCardTransparency, 56);
   assert.equal(initState.config.onStartup, true);
   assert.equal(initState.config.onAccountSwitch, true);
   assert.deepEqual(initState.config.wallpapers, []);
@@ -248,7 +253,24 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
   assert.equal(st.ok, true);
   assert.equal(st.config.enabled, false, "must stay disabled by default");
   assert.equal(st.config.style, "starlight", "default style should be starlight");
-  assert.equal(st.builtins.length, 100, "must bundle exactly 100 built-in presets");
+  assert.equal(st.builtins.length, 200, "must bundle exactly 200 built-in 4K presets");
+
+  function parseJpegDims(buf) {
+    let i = 2;
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue; }
+      while (buf[i] === 0xff) i++;
+      const marker = buf[i++];
+      if (marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (i + 2 > buf.length) break;
+      const len = buf.readUInt16BE(i);
+      if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+        return { height: buf.readUInt16BE(i + 3), width: buf.readUInt16BE(i + 5) };
+      }
+      i += len;
+    }
+    return null;
+  }
 
   const catCounts = {};
   const seenIds = new Set();
@@ -267,24 +289,28 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
     const fp = path.join(presetDir, item.filename);
     assert.ok(fs.existsSync(fp), `missing preset file ${item.filename}`);
     const buf = fs.readFileSync(fp);
-    assert.ok(buf.length > 30 * 1024 && buf.length < 4 * 1024 * 1024, `unexpected file size for ${item.filename}: ${buf.length}`);
+    assert.ok(buf.length > 30 * 1024 && buf.length < 5 * 1024 * 1024, `unexpected file size for ${item.filename}: ${buf.length}`);
     assert.equal(buf[0], 0xff);
     assert.equal(buf[1], 0xd8);
     assert.equal(buf[2], 0xff);
+    const dims = parseJpegDims(buf);
+    assert.ok(dims && dims.width >= 3840 && dims.height >= 2160, `below 4K for ${item.filename}: ${JSON.stringify(dims)}`);
     totalBytes += buf.length;
   }
-  assert.ok(totalBytes < 200 * 1024 * 1024, `total preset pack too large: ${totalBytes}`);
+  const diskJpgs = fs.readdirSync(presetDir).filter((f) => f.endsWith(".jpg")).sort();
+  assert.deepEqual(diskJpgs, [...seenFiles].sort(), "presets-splash disk files must match BUILTIN_SPLASH_PRESETS 1:1 with zero orphans");
+  assert.ok(totalBytes < 380 * 1024 * 1024, `total preset pack too large: ${totalBytes}`);
   assert.deepEqual(catCounts, {
     genshin: 16,
     honkai3: 10,
     hsr: 5,
     zzz_ak: 10,
     donghua: 20,
-    anime: 13,
+    anime: 16,
     games: 10,
     gacha: 10,
     sakura: 3,
-    tomjerry: 3
+    silk_lace: 100
   });
 
   // Oe.api & bridgeServer 都能拉取内置壁纸
@@ -317,11 +343,11 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
   // 预览内置壁纸附带专属元数据
   const pv = await oe.call("/api/suite-splash/preview", "POST", {
     kind: "startup",
-    wallpaperId: "builtin_tj_chase"
+    wallpaperId: "builtin_silk_001"
   });
   assert.equal(pv.ok, true);
-  assert.equal(pv.event.wallpaperMeta?.category, "tomjerry");
-  assert.equal(pushed[pushed.length - 1]?.wallpaperMeta?.id, "builtin_tj_chase");
+  assert.equal(pv.event.wallpaperMeta?.category, "silk_lace");
+  assert.equal(pushed[pushed.length - 1]?.wallpaperMeta?.id, "builtin_silk_001");
 });
 
 test("Splash switch event, pendingEvent ack, random rotation, and preview work end-to-end", async (t) => {
@@ -356,13 +382,42 @@ test("Splash switch event, pendingEvent ack, random rotation, and preview work e
     fitMode: "contain",
     overlayDim: 120,
     overlayBlur: -5,
-    durationMs: 8000
+    durationMs: 8000,
+    hostBgEnabled: true,
+    hostBgMode: "wallpaper",
+    hostBgStrength: 99,
+    hostBgBlur: -3
   });
   assert.equal(saved.config.enabled, true);
   assert.equal(saved.config.fitMode, "contain");
   assert.equal(saved.config.overlayDim, 85);
   assert.equal(saved.config.overlayBlur, 0);
   assert.equal(saved.config.durationMs, 8000);
+  assert.equal(saved.config.hostBgEnabled, true);
+  assert.equal(saved.config.hostBgMode, "wallpaper");
+  assert.equal(saved.config.hostBgStrength, 85);
+  assert.equal(saved.config.hostBgBlur, 0);
+
+  const legacyTint = oe.call("/api/suite-splash", "POST", {
+    hostBgMode: "tint",
+    hostBgStrength: 1,
+    hostBgBlur: 99
+  });
+  assert.equal(legacyTint.config.hostBgMode, "wallpaper");
+  assert.equal(legacyTint.config.hostBgStrength, 10);
+  assert.equal(legacyTint.config.hostBgBlur, 24);
+
+  const invalidMode = oe.call("/api/suite-splash", "POST", {
+    hostBgMode: "invalid-mode"
+  });
+  assert.equal(invalidMode.config.hostBgMode, "wallpaper");
+
+  const cardTransSaved = oe.call("/api/suite-splash", "POST", { hostBgCardTransparency: 72 });
+  assert.equal(cardTransSaved.config.hostBgCardTransparency, 72);
+  const cardTransLow = oe.call("/api/suite-splash", "POST", { hostBgCardTransparency: -5 });
+  assert.equal(cardTransLow.config.hostBgCardTransparency, 0);
+  const cardTransHigh = oe.call("/api/suite-splash", "POST", { hostBgCardTransparency: 150 });
+  assert.equal(cardTransHigh.config.hostBgCardTransparency, 100);
 
   // 触发切号事件（跨 reload）
   const sw = ext.notifySplashAccountSwitch({
@@ -426,6 +481,15 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
     "nb-splash-builtin-count-badge",
     "nb-splash-on-startup",
     "nb-splash-on-switch",
+    "nb-splash-hostbg-row",
+    "nb-splash-hostbg-enabled",
+    "nb-splash-hostbg-controls",
+    "nb-splash-hostbg-strength",
+    "nb-splash-hostbg-strength-val",
+    "nb-splash-hostbg-card-transparency",
+    "nb-splash-hostbg-card-transparency-val",
+    "nb-splash-hostbg-blur",
+    "nb-splash-hostbg-blur-val",
     "nb-btn-splash-preview-startup",
     "nb-btn-splash-preview-switch",
     "nb-splash-dropzone",
@@ -444,10 +508,40 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
     assert.ok(appJs.includes(id), `app.js missing ${id}`);
   }
 
+  assert.ok(html.includes('placeholder="搜索角色、作品、元素"'), "search placeholder must only keep 角色、作品、元素");
+  assert.ok(!html.includes("如：黑丝"), "search placeholder must remove example hint");
+  assert.ok(cJs.includes("builtinsSlim.slice(0, 300)"), "custom.js must cache all 200+ built-in presets");
+  assert.ok(html.includes('id="nb-splash-hostbg-blur-wrap"') && !html.includes('id="nb-splash-hostbg-blur-wrap" style="display:none;"'), "blur slider wrap must stay visible by default");
+  assert.ok(!html.includes("nb-splash-hostbg-mode-seg"), "index.html must remove tint/wallpaper mode switcher");
+  assert.ok(!html.includes("nb-splash-hostbg-color"), "index.html must remove hostbg color picker");
   assert.ok(styles.includes(".nb-splash-dropzone"), "styles.css missing splash panel styles");
   assert.ok(cCss.includes("#nb-gravity-splash-root"), "custom.css missing splash overlay styles");
   assert.ok(cCss.includes("prefers-reduced-motion: reduce"), "custom.css missing reduced-motion fallback");
   assert.ok(cJs.includes('"nb-gravity-splash-root"'), "custom.js teardown must remove splash overlay");
+  assert.ok(cJs.includes('"nb-gravity-host-bg"'), "custom.js teardown must remove host background layer");
+  assert.ok(cJs.includes("data-nb-host-bg"), "custom.js must manage data-nb-host-bg attribute");
+  assert.ok(cCss.includes("#nb-gravity-host-bg"), "custom.css missing host background layer styles");
+  assert.ok(!cCss.includes('data-nb-host-bg="tint"'), "custom.css must remove unused tint mode");
+  assert.ok(cCss.includes('data-nb-host-bg="wallpaper"'), "custom.css missing wallpaper mode");
+  assert.ok(cCss.includes('html[data-ag-color-scheme="dark"][data-nb-host-bg="wallpaper"][data-nb-host-bg] body'), "wallpaper mode must override body vars");
+  assert.ok(cCss.includes("--shell-canvas: transparent !important;") && cCss.includes("--color-sidebar:"), "wallpaper mode must clear shell-canvas and color-sidebar");
+  assert.ok(cCss.includes("position: static !important;") && cCss.includes("isolation: auto !important;"), "wallpaper mode must keep body non-stacking so z-index:-1 shows above html bg");
+  assert.ok(styles.includes("#nb-dash-host-bg") && styles.includes("z-index: 0;") && styles.includes('html[data-nb-dash-bg="wallpaper"] .nb-shell') && appJs.includes("applyDashboardHostBgPreview"), "dashboard must mirror host background preview with proper stacking");
+  assert.ok(cCss.includes("sidecar-iframe-slot") && cCss.includes("gravity-hub/dashboard") && cCss.includes("color-scheme: dark !important;") && cCss.includes("color-scheme: light !important;"), "custom.css must make Gravity Hub iframe transparent and align color-scheme");
+  assert.ok(cJs.includes("nb-host-bg-live") && cJs.includes("nb-host-bg-scheme") && cJs.includes("__ag_host_bg_msg_handler"), "custom.js must handle Gravity Hub live background sync and cleanup message handler");
+  assert.ok(styles.includes('html[data-nb-dash-bg="passthrough"]'), "styles.css must define passthrough transparent mode for embedded Gravity Hub");
+  assert.ok(appJs.includes("isEmbeddedInHost") && appJs.includes('"passthrough"') && appJs.includes("nb-host-bg-live"), "app.js must switch to passthrough mode inside host iframe and emit live updates");
+  assert.ok(cCss.includes("--nb-popup-bg: #14161f !important;") && cCss.includes("--nb-composer-bg: #161822 !important;") && cCss.includes("--nb-popup-bg: #f8fafe !important;"), "wallpaper mode must keep popup and composer backgrounds opaque to block conic-gradient bleed");
+  assert.ok(cCss.includes("--nb-chat-reply-bg: rgba(14, 16, 24, var(--nb-host-card-alpha, 0.44));") && cCss.includes("--nb-chat-reply-bg: rgba(255, 255, 255, var(--nb-host-card-alpha-light, 0.54));"), "wallpaper mode must override Section 15 chat reply backgrounds to dynamic translucent glass");
+  assert.ok(cCss.includes('[data-nb-sb-role="conv-actions"], div:has(> button), div:has(> [data-nb-sb-role="conv-time"])') && cCss.includes("overflow: hidden !important;"), "wallpaper mode must unify sidebar conv rows and clear nested now/action backgrounds");
+  assert.ok(cJs.includes("nb-dash-force-reload") && appJs.includes("nb-dash-force-reload") && cJs.includes("cardTransparency") && appJs.includes("cardTransparency"), "host and hub must sync cardTransparency and support force-reload on suite update");
+  assert.ok(styles.includes(".nb-form-row.nb-splash-hostbg-row:first-of-type"), "styles.css must protect hostbg-row border and padding from .nb-form-row:first-of-type");
+  assert.match(styles, /\.nb-splash-builtin-gallery\s*\{[^}]*overscroll-behavior:\s*contain;/s, "styles.css must contain overscroll inside .nb-splash-builtin-gallery");
+  assert.ok(appJs.includes("builtinGalleryWheelEl") && appJs.includes("{ passive: false }"), "app.js must block wheel scroll chaining out of builtin wallpaper gallery");
+  assert.ok(cCss.includes('[data-nb-sb-role="section-header"],\nhtml[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-nb-sidebar="1"] [data-nb-sb-role="account-footer"]'), "wallpaper mode must keep section-header and account-footer transparent");
+  assert.match(cCss, /\.nb-glow-ring-rotor\s*\{[^}]*linear\s+infinite/s, "composer glow ring rotor must rotate smoothly with linear timing");
+  assert.match(cCss, /\[data-mention-menu\]\[data-mention-menu\]\[data-mention-menu\]\s*\{[^}]*--nb-popup-bg[^}]*linear\s+infinite/s, "slash menu must use opaque --nb-popup-bg and smooth linear rotation");
+  assert.ok(cCss.includes('[data-nb-sb-role="section-trigger"]') && cJs.includes('"section-trigger"') && cJs.includes("ownerBtn"), "sidebar section dropdown trigger must be separated from section-action and styled cleanly");
   assert.ok(!cJs.includes("renderEdgeGlowCanvas"), "custom.js must remove stiff Sobel black-and-white canvas delay");
   assert.ok(cJs.includes("nb-splash-light-veil"), "custom.js missing nb-splash-light-veil sweep layer");
   assert.ok(cCss.includes("nbSplashKenBurnsFloat"), "custom.css missing continuous nbSplashKenBurnsFloat");
@@ -484,7 +578,8 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
   assert.ok(!extSrc.includes("syncLauncherShortcutsAfterUpdate"), "suite-extensions.mjs must not replace Dock/shortcuts during hot update");
   assert.ok(html.includes('data-duration="5000" class="active"'), "index.html default duration should be 5000ms");
   assert.ok(html.includes('data-duration="8000"'), "index.html should support 8000ms option");
-  for (const cat of ["hsr", "zzz_ak", "donghua", "games", "gacha"]) {
+  for (const cat of ["hsr", "zzz_ak", "donghua", "games", "gacha", "silk_lace"]) {
     assert.ok(html.includes(`data-cat="${cat}"`), `index.html missing category ${cat}`);
   }
+  assert.ok(!html.includes('data-cat="tomjerry"'), "index.html must remove empty tomjerry category");
 });

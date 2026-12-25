@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.43)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.44)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.43 · 纯 Node.js 增强三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.44 · 纯 Node.js 增强三扩展)..."
 fi
 
 NODE_BIN=""
@@ -344,7 +344,7 @@ ensure_mac_gravity_launcher() {
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.43</string>
+  <string>2.2.44</string>
   <key>CFBundleVersion</key>
   <string>25</string>
   <key>LSMinimumSystemVersion</key>
@@ -552,7 +552,7 @@ ensure_mac_gravity_launcher
 restore_mac_dock_if_replaced
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.43) 热更新完成！首次升级请完整退出 (Cmd + Q) 并重启一次 Antigravity 以清除旧窗口残留的注入翻译。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.44) 热更新完成！首次升级请完整退出 (Cmd + Q) 并重启一次 Antigravity 以清除旧窗口残留的注入翻译。"
   exit 0
 fi
 
@@ -565,4 +565,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.43) 安装完成！请完全退出 Antigravity (Cmd + Q) 并直接从 Dock 中的官方 Antigravity 图标重新打开（避免双图标），在官方「设置 → 外观 → 语言」选择「简体中文」即可。"
+echo "✅ 引力套件 (Gravity Suite v2.2.44) 安装完成！请完全退出 Antigravity (Cmd + Q) 并直接从 Dock 中的官方 Antigravity 图标重新打开（避免双图标），在官方「设置 → 外观 → 语言」选择「简体中文」即可。"

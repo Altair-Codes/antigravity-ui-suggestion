@@ -182,6 +182,15 @@
   const normalizeDarkPreset = (p) => DARK_PRESET_ALIAS[p] || p || "default";
   const normalizeLightPreset = (p) => LIGHT_PRESET_ALIAS[p] || p || "default";
 
+  const isEmbeddedInHost = (() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+  let hostSyncedColorScheme = "";
+
   const sysLightQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
   let panelThemePref = lsGet("nb.panel.theme", "auto");
   let activeDarkPreset = normalizeDarkPreset(lsGet("nb.panel.darkPreset", "default"));
@@ -192,7 +201,11 @@
     const resolved = panelThemePref === "auto" ? (sysLightQuery && sysLightQuery.matches ? "light" : "dark") : panelThemePref;
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.preset = resolved === "dark" ? activeDarkPreset : activeLightPreset;
-    document.documentElement.style.colorScheme = resolved;
+    const isPassthrough = document.documentElement.getAttribute("data-nb-dash-bg") === "passthrough";
+    document.documentElement.style.colorScheme =
+      isPassthrough && (hostSyncedColorScheme === "dark" || hostSyncedColorScheme === "light")
+        ? hostSyncedColorScheme
+        : resolved;
     document.querySelectorAll("#nb-panel-theme-seg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.panelTheme === panelThemePref);
     });
@@ -200,6 +213,22 @@
   applyPanelTheme(panelThemePref);
   sysLightQuery?.addEventListener?.("change", () => {
     if (panelThemePref === "auto") applyPanelTheme("auto");
+  });
+  window.addEventListener("message", (e) => {
+    const data = e?.data;
+    if (!data || typeof data !== "object" || e.source !== window.parent) return;
+    if (data.type === "nb-dash-force-reload") {
+      try { window.parent?.postMessage({ type: "nb-dash-reload-ack" }, "*"); } catch {}
+      try { window.location.reload(); } catch {}
+      return;
+    }
+    if (data.type !== "nb-host-bg-scheme") return;
+    const scheme = data.scheme === "light" ? "light" : (data.scheme === "dark" ? "dark" : "");
+    if (!scheme) return;
+    hostSyncedColorScheme = scheme;
+    if (document.documentElement?.getAttribute("data-nb-dash-bg") === "passthrough") {
+      document.documentElement.style.colorScheme = scheme;
+    }
   });
 
   // 1. 四舱 Tab 切换（持久化记忆上次停留舱位）
@@ -5411,7 +5440,7 @@
   renderTpsMonitorSection();
   bindDataTooltips(document.body);
 
-  // ===== GPT / 星海流光聚焦启动与切号动画 + 内置 100 款 4K/2K 与自定义壁纸库 =====
+  // ===== GPT / 星海流光聚焦启动与切号动画 + 内置 200 款 4K 超清与自定义壁纸库 =====
   let splashState = {
     enabled: false,
     style: "starlight",
@@ -5423,8 +5452,51 @@
     overlayDim: 48,
     overlayBlur: 0,
     durationMs: 5000,
+    hostBgEnabled: false,
+    hostBgMode: "wallpaper",
+    hostBgStrength: 35,
+    hostBgBlur: 4,
+    hostBgCardTransparency: 56,
     wallpapers: []
   };
+  const DASH_CARD_TRANS_LS_KEY = "__nb_host_bg_card_transparency_v1";
+  function clampDashCardTrans(val) {
+    if (val === null || val === undefined || val === "") return 56;
+    const n = Number(val);
+    if (!Number.isFinite(n)) return 56;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  }
+  function readDashCardTransFallback() {
+    try {
+      const raw = localStorage.getItem(DASH_CARD_TRANS_LS_KEY);
+      if (raw !== null && raw !== "") return clampDashCardTrans(raw);
+    } catch {}
+    return 56;
+  }
+  function writeDashCardTransFallback(val) {
+    try { localStorage.setItem(DASH_CARD_TRANS_LS_KEY, String(clampDashCardTrans(val))); } catch {}
+  }
+  function applyDashCardTransparencyVars(rootEl, cardTrans) {
+    if (!rootEl) return 56;
+    const t = clampDashCardTrans(cardTrans);
+    const baseA = Number(((100 - t) / 100).toFixed(3));
+    const hiA = Number(Math.min(1, baseA * 1.10).toFixed(3));
+    const lightA = Number(Math.min(0.98, baseA * 1.30).toFixed(3));
+    const lightHiA = Number(Math.min(0.98, baseA * 1.36).toFixed(3));
+    rootEl.style.setProperty("--nb-dash-card-alpha", String(baseA));
+    rootEl.style.setProperty("--nb-dash-card-alpha-hi", String(hiA));
+    rootEl.style.setProperty("--nb-dash-card-alpha-light", String(lightA));
+    rootEl.style.setProperty("--nb-dash-card-alpha-light-hi", String(lightHiA));
+    return t;
+  }
+  function mergeSplashStateFromServer(cfg) {
+    if (!cfg || typeof cfg !== "object") return cfg;
+    const rawCt = cfg.hostBgCardTransparency;
+    const hasCt = rawCt !== undefined && rawCt !== null && rawCt !== "" && Number.isFinite(Number(rawCt));
+    const ct = hasCt ? clampDashCardTrans(rawCt) : readDashCardTransFallback();
+    if (hasCt) writeDashCardTransFallback(ct);
+    return { ...cfg, hostBgCardTransparency: ct };
+  }
   let splashBuiltins = [];
   let splashCategoryFilter = "all";
   let splashSearchQuery = "";
@@ -5433,6 +5505,9 @@
   let splashCustomThumbUrls = [];
   const splashThumbCache = new Map();
   let splashThumbObserver = null;
+  let dashBgToken = 0;
+  let dashBgAppliedWpId = "";
+  let dashBgCustomObjectUrl = "";
 
   function revokeSplashThumbs() {
     if (splashThumbObserver) {
@@ -5580,6 +5655,36 @@
     document.querySelectorAll("#nb-splash-duration-seg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.duration === durStr);
     });
+
+    // Antigravity 窗口壁纸背景（仅在开启启动动画总开关后显示）
+    const hostBgRowEl = document.getElementById("nb-splash-hostbg-row");
+    const hostBgEnabledEl = document.getElementById("nb-splash-hostbg-enabled");
+    const hostBgControlsEl = document.getElementById("nb-splash-hostbg-controls");
+    const hostBgStrengthEl = document.getElementById("nb-splash-hostbg-strength");
+    const hostBgStrengthValEl = document.getElementById("nb-splash-hostbg-strength-val");
+    const hostBgCardTransEl = document.getElementById("nb-splash-hostbg-card-transparency");
+    const hostBgCardTransValEl = document.getElementById("nb-splash-hostbg-card-transparency-val");
+    const hostBgBlurEl = document.getElementById("nb-splash-hostbg-blur");
+    const hostBgBlurValEl = document.getElementById("nb-splash-hostbg-blur-val");
+
+    const hostBgOn = Boolean(splashState.hostBgEnabled);
+    const hostBgStrength = Math.max(10, Math.min(85, Number(splashState.hostBgStrength) || 35));
+    const hostBgCardTrans = clampDashCardTrans(
+      splashState.hostBgCardTransparency !== undefined ? splashState.hostBgCardTransparency : readDashCardTransFallback()
+    );
+    const hostBgBlur = Math.max(0, Math.min(24, Number(splashState.hostBgBlur) || 0));
+
+    if (hostBgRowEl) hostBgRowEl.style.display = splashState.enabled ? "" : "none";
+    if (hostBgEnabledEl) hostBgEnabledEl.checked = hostBgOn;
+    if (hostBgControlsEl) hostBgControlsEl.style.display = hostBgOn ? "flex" : "none";
+    if (hostBgStrengthEl) hostBgStrengthEl.value = String(hostBgStrength);
+    if (hostBgStrengthValEl) hostBgStrengthValEl.textContent = `${hostBgStrength}%`;
+    if (hostBgCardTransEl) hostBgCardTransEl.value = String(hostBgCardTrans);
+    if (hostBgCardTransValEl) hostBgCardTransValEl.textContent = `${hostBgCardTrans}%`;
+    if (hostBgBlurEl) hostBgBlurEl.value = String(hostBgBlur);
+    if (hostBgBlurValEl) hostBgBlurValEl.textContent = `${hostBgBlur}px`;
+
+    applyDashboardHostBgPreview(hostBgStrength, hostBgBlur, hostBgCardTrans);
 
     if (badgeEl) {
       if (!splashState.enabled) {
@@ -5758,7 +5863,7 @@
       if (!r || !r.ok) return;
       const j = await r.json().catch(() => null);
       if (j && j.ok && j.config) {
-        splashState = j.config;
+        splashState = mergeSplashStateFromServer(j.config);
         if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
         if (Number(j.maxFileBytes) > 0) splashMaxBytes = Number(j.maxFileBytes);
         if (Number(j.maxWallpapers) > 0) splashMaxWallpapers = Number(j.maxWallpapers);
@@ -5776,7 +5881,7 @@
       });
       const j = await r.json().catch(() => null);
       if (j && j.ok && j.config) {
-        splashState = j.config;
+        splashState = mergeSplashStateFromServer(j.config);
         if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
         renderSplashSection();
         if (toastMsg) showToast(toastMsg);
@@ -5892,11 +5997,232 @@
       renderSplashSection();
     }, 120);
   });
+  const builtinGalleryWheelEl = document.getElementById("nb-splash-builtin-gallery");
+  if (builtinGalleryWheelEl) {
+    builtinGalleryWheelEl.addEventListener("wheel", (e) => {
+      if (e.ctrlKey) return;
+      const maxScroll = builtinGalleryWheelEl.scrollHeight - builtinGalleryWheelEl.clientHeight;
+      if (maxScroll <= 1) return;
+      let dy = Number(e.deltaY) || 0;
+      if (dy === 0) return;
+      if (e.deltaMode === 1) dy *= 16;
+      else if (e.deltaMode === 2) dy *= builtinGalleryWheelEl.clientHeight;
+      const cur = builtinGalleryWheelEl.scrollTop;
+      const next = cur + dy;
+      if ((dy < 0 && next <= 0) || (dy > 0 && next >= maxScroll - 1)) {
+        builtinGalleryWheelEl.scrollTop = dy < 0 ? 0 : maxScroll;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      e.stopPropagation();
+    }, { passive: false });
+  }
   document.getElementById("nb-splash-on-startup")?.addEventListener("change", (e) => {
     saveSplashPatch({ onStartup: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启启动动画" : "已关闭启动动画");
   });
   document.getElementById("nb-splash-on-switch")?.addEventListener("change", (e) => {
     saveSplashPatch({ onAccountSwitch: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启切号过渡动画" : "已关闭切号过渡动画");
+  });
+  document.getElementById("nb-splash-hostbg-enabled")?.addEventListener("change", (e) => {
+    const on = Boolean(e.currentTarget.checked);
+    saveSplashPatch({ hostBgEnabled: on, hostBgMode: "wallpaper" }, on ? "🖼 已开启壁纸设为窗口背景" : "已恢复 Antigravity 预设/原生背景");
+  });
+
+  function revokeDashBgCustomUrl() {
+    if (dashBgCustomObjectUrl) {
+      try { URL.revokeObjectURL(dashBgCustomObjectUrl); } catch {}
+      dashBgCustomObjectUrl = "";
+    }
+  }
+
+  function clearDashboardHostBgPreview() {
+    dashBgToken++;
+    dashBgAppliedWpId = "";
+    revokeDashBgCustomUrl();
+    document.getElementById("nb-dash-host-bg")?.remove();
+    const rootEl = document.documentElement;
+    if (rootEl) {
+      rootEl.removeAttribute("data-nb-dash-bg");
+      rootEl.style.removeProperty("--nb-dash-bg-accent");
+      rootEl.style.removeProperty("--nb-dash-bg-strength");
+      rootEl.style.removeProperty("--nb-dash-bg-opacity");
+      rootEl.style.removeProperty("--nb-dash-bg-blur");
+      rootEl.style.removeProperty("--nb-dash-card-alpha");
+      rootEl.style.removeProperty("--nb-dash-card-alpha-hi");
+      rootEl.style.removeProperty("--nb-dash-card-alpha-light");
+      rootEl.style.removeProperty("--nb-dash-card-alpha-light-hi");
+      rootEl.style.colorScheme = rootEl.dataset.theme || "dark";
+    }
+  }
+
+  function applyDashboardHostBgPreview(strength, blur, cardTransparency) {
+    const rootEl = document.documentElement;
+    if (!rootEl || !splashState.enabled || !splashState.hostBgEnabled) {
+      clearDashboardHostBgPreview();
+      return;
+    }
+    const useStrength = Math.max(10, Math.min(85, Number(strength) || 35));
+    const useBlur = Math.max(0, Math.min(24, Number(blur) || 0));
+    const useCardTrans = applyDashCardTransparencyVars(
+      rootEl,
+      cardTransparency !== undefined ? cardTransparency : splashState.hostBgCardTransparency
+    );
+
+    if (isEmbeddedInHost) {
+      dashBgToken++;
+      dashBgAppliedWpId = "";
+      revokeDashBgCustomUrl();
+      document.getElementById("nb-dash-host-bg")?.remove();
+      rootEl.setAttribute("data-nb-dash-bg", "passthrough");
+      rootEl.style.setProperty("--nb-dash-bg-strength", `${useStrength}%`);
+      rootEl.style.setProperty("--nb-dash-bg-opacity", String(useStrength / 100));
+      rootEl.style.setProperty("--nb-dash-bg-blur", `${useBlur}px`);
+      if (hostSyncedColorScheme === "dark" || hostSyncedColorScheme === "light") {
+        rootEl.style.colorScheme = hostSyncedColorScheme;
+      }
+      try {
+        window.parent?.postMessage({ type: "nb-host-bg-hello", cardTransparency: useCardTrans }, "*");
+      } catch {}
+      return;
+    }
+
+    rootEl.setAttribute("data-nb-dash-bg", "wallpaper");
+    rootEl.style.setProperty("--nb-dash-bg-strength", `${useStrength}%`);
+    rootEl.style.setProperty("--nb-dash-bg-opacity", String(useStrength / 100));
+    rootEl.style.setProperty("--nb-dash-bg-blur", `${useBlur}px`);
+
+    const wpId = String(
+      splashState.activeWallpaperId || splashState.wallpapers?.[0]?.id || splashBuiltins?.[0]?.id || ""
+    ).trim();
+    if (!wpId || !document.body) return;
+
+    let wrap = document.getElementById("nb-dash-host-bg");
+    if (!wrap) {
+      wrap = document.createElement("div");
+      wrap.id = "nb-dash-host-bg";
+      wrap.setAttribute("aria-hidden", "true");
+      wrap.innerHTML = `<img class="nb-dash-bg-img" alt="" decoding="async" />`;
+      document.body.insertBefore(wrap, document.body.firstChild);
+    }
+    const imgEl = wrap.querySelector(".nb-dash-bg-img");
+    if (!imgEl) return;
+    if (wpId === dashBgAppliedWpId && imgEl.classList.contains("is-loaded")) return;
+
+    dashBgAppliedWpId = wpId;
+    if (splashThumbCache.has(wpId)) {
+      revokeDashBgCustomUrl();
+      imgEl.onerror = null;
+      imgEl.onload = () => imgEl.classList.add("is-loaded");
+      imgEl.src = splashThumbCache.get(wpId);
+      if (imgEl.complete && imgEl.naturalWidth > 0) imgEl.classList.add("is-loaded");
+      return;
+    }
+    const myTok = ++dashBgToken;
+    const isBuiltin = wpId.startsWith("builtin_");
+    imgEl.classList.remove("is-loaded");
+    apiFetch(`/api/suite-splash/media?id=${encodeURIComponent(wpId)}`, { method: "GET" })
+      .then((res) => (res && res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || myTok !== dashBgToken || !imgEl.isConnected) return;
+        const assign = (srcUrl, isObj) => {
+          imgEl.onload = () => {
+            if (myTok === dashBgToken && imgEl.isConnected) imgEl.classList.add("is-loaded");
+          };
+          imgEl.onerror = () => {
+            if (isObj && typeof FileReader !== "undefined") {
+              try {
+                const reader = new FileReader();
+                reader.onload = () => {
+                  if (typeof reader.result === "string" && myTok === dashBgToken && imgEl.isConnected) {
+                    if (!isBuiltin) revokeDashBgCustomUrl();
+                    imgEl.onerror = null;
+                    imgEl.src = reader.result;
+                  }
+                };
+                reader.readAsDataURL(blob);
+              } catch {}
+            }
+          };
+          imgEl.src = srcUrl;
+          if (imgEl.complete && imgEl.naturalWidth > 0 && myTok === dashBgToken) {
+            imgEl.classList.add("is-loaded");
+          }
+        };
+        try {
+          const objUrl = URL.createObjectURL(blob);
+          if (isBuiltin) {
+            splashThumbCache.set(wpId, objUrl);
+          } else {
+            revokeDashBgCustomUrl();
+            dashBgCustomObjectUrl = objUrl;
+          }
+          assign(objUrl, true);
+        } catch {
+          if (typeof FileReader !== "undefined") {
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (typeof reader.result === "string") assign(reader.result, false);
+            };
+            reader.readAsDataURL(blob);
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  let splashHostBgStrengthTimer = null;
+  document.getElementById("nb-splash-hostbg-strength")?.addEventListener("input", (e) => {
+    const v = Math.max(10, Math.min(85, Number(e.currentTarget.value) || 35));
+    const curBlur = Math.max(0, Math.min(24, Number(document.getElementById("nb-splash-hostbg-blur")?.value) || 0));
+    const curCardTrans = clampDashCardTrans(document.getElementById("nb-splash-hostbg-card-transparency")?.value);
+    const valEl = document.getElementById("nb-splash-hostbg-strength-val");
+    if (valEl) valEl.textContent = `${v}%`;
+    if (isEmbeddedInHost) {
+      try { window.parent?.postMessage({ type: "nb-host-bg-live", strength: v, blur: curBlur, cardTransparency: curCardTrans }, "*"); } catch {}
+    } else {
+      document.documentElement?.style?.setProperty("--nb-dash-bg-strength", `${v}%`);
+      document.documentElement?.style?.setProperty("--nb-dash-bg-opacity", String(v / 100));
+    }
+    clearTimeout(splashHostBgStrengthTimer);
+    splashHostBgStrengthTimer = setTimeout(() => {
+      saveSplashPatch({ hostBgStrength: v, hostBgMode: "wallpaper" }, `背景可见度已设为 ${v}%`);
+    }, 180);
+  });
+  let splashHostBgCardTransTimer = null;
+  document.getElementById("nb-splash-hostbg-card-transparency")?.addEventListener("input", (e) => {
+    const v = clampDashCardTrans(e.currentTarget.value);
+    const curStrength = Math.max(10, Math.min(85, Number(document.getElementById("nb-splash-hostbg-strength")?.value) || 35));
+    const curBlur = Math.max(0, Math.min(24, Number(document.getElementById("nb-splash-hostbg-blur")?.value) || 0));
+    const valEl = document.getElementById("nb-splash-hostbg-card-transparency-val");
+    if (valEl) valEl.textContent = `${v}%`;
+    splashState.hostBgCardTransparency = v;
+    writeDashCardTransFallback(v);
+    applyDashCardTransparencyVars(document.documentElement, v);
+    if (isEmbeddedInHost) {
+      try { window.parent?.postMessage({ type: "nb-host-bg-live", strength: curStrength, blur: curBlur, cardTransparency: v }, "*"); } catch {}
+    }
+    clearTimeout(splashHostBgCardTransTimer);
+    splashHostBgCardTransTimer = setTimeout(() => {
+      saveSplashPatch({ hostBgCardTransparency: v, hostBgMode: "wallpaper" }, `卡片透明度已设为 ${v}%`);
+    }, 180);
+  });
+  let splashHostBgBlurTimer = null;
+  document.getElementById("nb-splash-hostbg-blur")?.addEventListener("input", (e) => {
+    const v = Math.max(0, Math.min(24, Number(e.currentTarget.value) || 0));
+    const curStrength = Math.max(10, Math.min(85, Number(document.getElementById("nb-splash-hostbg-strength")?.value) || 35));
+    const curCardTrans = clampDashCardTrans(document.getElementById("nb-splash-hostbg-card-transparency")?.value);
+    const valEl = document.getElementById("nb-splash-hostbg-blur-val");
+    if (valEl) valEl.textContent = `${v}px`;
+    if (isEmbeddedInHost) {
+      try { window.parent?.postMessage({ type: "nb-host-bg-live", strength: curStrength, blur: v, cardTransparency: curCardTrans }, "*"); } catch {}
+    } else {
+      document.documentElement?.style?.setProperty("--nb-dash-bg-blur", `${v}px`);
+    }
+    clearTimeout(splashHostBgBlurTimer);
+    splashHostBgBlurTimer = setTimeout(() => {
+      saveSplashPatch({ hostBgBlur: v, hostBgMode: "wallpaper" }, `背景柔和虚化已设为 ${v}px`);
+    }, 180);
   });
   document.getElementById("nb-splash-random")?.addEventListener("change", (e) => {
     saveSplashPatch({ randomOnTrigger: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启每次随机切换壁纸" : "已固定使用当前选中壁纸");

@@ -502,8 +502,8 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.ok(cCss.includes("[data-radix-popper-content-wrapper] > [role=\"menu\"]"), "custom.css must apply 0ms base surface directly to Radix menu wrapper child");
     assert.ok(cCss.includes("mask-composite: exclude"), "custom.css must render Radix menu/popover ring via ::before mask-composite");
     assert.ok(cCss.includes(':not([data-state="closed"])::before'), "custom.css must gate Radix ::before flowing ring with :not([data-state=\"closed\"])");
-    assert.match(cCss, /\[data-nb-menu-surface="model"\][\s\S]*background:\s*var\(--nb-sb-bg\)/);
-    assert.match(cCss, /\[data-nb-menu-surface="usage"\][\s\S]*background:\s*var\(--nb-sb-bg\)/);
+    assert.match(cCss, /\[data-nb-menu-surface="model"\][\s\S]*background:\s*var\(--nb-popup-bg,\s*var\(--nb-sb-bg\)\)/);
+    assert.match(cCss, /\[data-nb-menu-surface="usage"\][\s\S]*background:\s*var\(--nb-popup-bg,\s*var\(--nb-sb-bg\)\)/);
     assert.match(cJs, /function findMenuCardBox\(/);
     assert.match(cJs, /function classifyHostMutations\(/);
     assert.equal(fs.existsSync(path.resolve("plugin_data/gravity-hub/i18n.override.json")), false, "plugin_data/gravity-hub/i18n.override.json must be removed from release assets");
