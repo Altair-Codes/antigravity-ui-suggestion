@@ -1,14 +1,26 @@
 {
-  "version": "2.2.42",
-  "publishedAt": "2026-12-25T11:30:00+08:00",
+  "version": "2.2.43",
+  "publishedAt": "2026-12-25T15:05:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "修复 macOS 26.2 Intel / Antigravity 2.43.1 启动白屏：彻底移除 initLastRoutePersistence() 中的启动跳转与 scheduleSidecarBootWatchdog() 启动看门狗，改为原生启动并通过「历史目录」手动打开历史会话；扩展面板自愈改为仅在用户实际点击中枢/目录/文库或对应标签时按需执行",
-    "自动迁移旧版 suite-last-route.json 的 enabled 为 false（完整保留 route / title / savedAt 历史记录），移除面板「启用自动恢复」开关，并确保新安装与升级均不触发启动跳转",
-    "全面移除套件对宿主界面的汉化（迁移至 Antigravity 官方「设置 → 外观 → 语言」）：清理 custom.js / user/custom.js / main.mjs 中的翻译字典、注入与 MutationObserver，移除宿主语言开关与 i18n.override.json 发布资产（保留已有用户备份文件不删除，新版本停止读取），同步加固官方简体中文与英文下的控件定位；首次升级后请完整重启一次 Antigravity"
+    "新增默认关闭的启动与切号动态壁纸系统（引力中枢 → 视觉与流光舱）：支持 PNG / JPG / GIF（动图无损直出）/ WebP / AVIF / BMP / SVG 及真实图片内容的 .img 本地上传与路径导入，支持点击或 Esc 随时跳过及 prefers-reduced-motion 无障碍降级",
+    "内置 100 款互不重复的 4K/2K/1080p SFW 精选壁纸库（43 张真 4K 3840×2160 + 20 张真 2K 2560×1440 + 37 张 1080p，涵盖原神、崩坏3、星穹铁道、绝区零·方舟、国漫风华、日漫精选、游戏女神、碧蓝·FGO·NIKKE、百变小樱与猫和老鼠），配备 10 分类筛选、角色/穿搭关键词实时搜索、IntersectionObserver 视口懒加载与缩略图缓存",
+    "重构启动动画为「星海流光聚焦」5 秒电影节奏：彻底移除僵硬的 Sobel 黑白线稿定格与 1.1s 静止等待，改为第 0 毫秒立即进入全彩柔焦绽放 + 斜向光幕扫过 + 全程连续 Ken Burns 镜头慢推（默认停留 5.0s，可选 3.0s / 5.0s / 6.5s / 8.0s）；修复冷启动 Splash 引导缺失",
+    "消除 macOS Dock 与 Windows 任务栏双图标：安装与热更新默认保留并自动还原单一官方 Antigravity.app / Antigravity.exe（附加 --remote-debugging-port=0），并将套件一键热更下载/克隆超时加固至 180s（Windows 解压 90s）以稳健兼容 97 MB 超清资源包"
   ],
   "releases": [
+    {
+      "version": "2.2.43",
+      "publishedAt": "2026-12-25T15:05:00+08:00",
+      "title": "新增 100 款 4K/2K 启动与切号动态壁纸库、自定义上传及 0ms 全彩流光转场",
+      "highlights": [
+        "新增默认关闭的启动与切号动态壁纸系统（引力中枢 → 视觉与流光舱）：支持 PNG / JPG / GIF（动图无损直出）/ WebP / AVIF / BMP / SVG 及真实图片内容的 .img 本地上传与路径导入，支持点击或 Esc 随时跳过及 prefers-reduced-motion 无障碍降级",
+        "内置 100 款互不重复的 4K/2K/1080p SFW 精选壁纸库（43 张真 4K 3840×2160 + 20 张真 2K 2560×1440 + 37 张 1080p，涵盖原神、崩坏3、星穹铁道、绝区零·方舟、国漫风华、日漫精选、游戏女神、碧蓝·FGO·NIKKE、百变小樱与猫和老鼠），配备 10 分类筛选、角色/穿搭关键词实时搜索、IntersectionObserver 视口懒加载与缩略图缓存",
+        "重构启动动画为「星海流光聚焦」5 秒电影节奏：彻底移除僵硬的 Sobel 黑白线稿定格与 1.1s 静止等待，改为第 0 毫秒立即进入全彩柔焦绽放 + 斜向光幕扫过 + 全程连续 Ken Burns 镜头慢推（默认停留 5.0s，可选 3.0s / 5.0s / 6.5s / 8.0s）；修复冷启动 Splash 引导缺失",
+        "消除 macOS Dock 与 Windows 任务栏双图标：安装与热更新默认保留并自动还原单一官方 Antigravity.app / Antigravity.exe（附加 --remote-debugging-port=0），并将套件一键热更下载/克隆超时加固至 180s（Windows 解压 90s）以稳健兼容 97 MB 超清资源包"
+      ]
+    },
     {
       "version": "2.2.42",
       "publishedAt": "2026-12-25T11:30:00+08:00",

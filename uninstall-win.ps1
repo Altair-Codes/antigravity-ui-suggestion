@@ -33,19 +33,29 @@ foreach ($name in $SuiteNames) {
 
 $BootLog = Join-Path $SidecarDataRoot "gravity-suite-boot.log"
 if (Test-Path -LiteralPath $BootLog) { $RemoveTargets.Add($BootLog) }
+$LauncherDir = Join-Path $env:USERPROFILE ".gemini\antigravity\launcher"
+$SavedTargetTxt = Join-Path $LauncherDir "launcher-target.txt"
+$SavedNativeExe = ""
+if (Test-Path -LiteralPath $SavedTargetTxt) {
+  try { $SavedNativeExe = (Get-Content -LiteralPath $SavedTargetTxt -Raw -Encoding UTF8).Trim() } catch {}
+}
+if (Test-Path -LiteralPath $LauncherDir) { $RemoveTargets.Add($LauncherDir) }
 
 $ShortcutTargets = New-Object System.Collections.Generic.List[string]
 try {
   $WshShell = New-Object -ComObject WScript.Shell
   $LnkRoots = @(
     [Environment]::GetFolderPath("Desktop"),
-    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs")
+    (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"),
+    (Join-Path $env:APPDATA "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+    [Environment]::GetFolderPath("CommonDesktopDirectory"),
+    (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
   )
   foreach ($root in $LnkRoots) {
     if ($root -and (Test-Path -LiteralPath $root)) {
       Get-ChildItem -Path $root -Filter "*Antigravity*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
         $sc = $WshShell.CreateShortcut($_.FullName)
-        if ($sc.Arguments -match "remote-debugging-port") {
+        if (($sc.Arguments -match "remote-debugging-port") -or ($sc.TargetPath -match 'Antigravity Gravity\.exe$')) {
           $ShortcutTargets.Add($_.FullName)
         }
       }
@@ -120,14 +130,36 @@ if (-not $Force) {
 foreach ($lnk in $ShortcutTargets) {
   try {
     $sc = $WshShell.CreateShortcut($lnk)
+    $dirty = $false
     $nextArgs = ($sc.Arguments -replace '(?i)(^|\s)--remote-debugging-port(=\S+)?', ' ').Trim()
     if ($nextArgs -ne $sc.Arguments) {
       $sc.Arguments = $nextArgs
+      $dirty = $true
+    }
+    if ($sc.TargetPath -match 'Antigravity Gravity\.exe$') {
+      $restoreExe = ""
+      if ($SavedNativeExe -and (Test-Path -LiteralPath $SavedNativeExe)) { $restoreExe = $SavedNativeExe }
+      elseif ($RunningExe -and (Test-Path -LiteralPath $RunningExe)) { $restoreExe = $RunningExe }
+      else {
+        foreach ($candAsar in $AsarCandidates) {
+          $maybeExe = Join-Path (Split-Path -Parent (Split-Path -Parent $candAsar)) "Antigravity.exe"
+          if (Test-Path -LiteralPath $maybeExe) { $restoreExe = $maybeExe; break }
+        }
+      }
+      if ($restoreExe) {
+        $sc.TargetPath = $restoreExe
+        $sc.IconLocation = "$restoreExe,0"
+        $sc.WorkingDirectory = Split-Path -Parent $restoreExe
+        $sc.Description = "Antigravity"
+        $dirty = $true
+      }
+    }
+    if ($dirty) {
       $sc.Save()
-      Write-Host "  ✓ 已移除快捷方式调试参数: $lnk" -ForegroundColor Green
+      Write-Host "  ✓ 已还原官方快捷方式: $lnk" -ForegroundColor Green
     }
   } catch {
-    Write-Host "  ⚠️ 移除快捷方式参数失败: $lnk" -ForegroundColor Yellow
+    Write-Host "  ⚠️ 还原快捷方式失败: $lnk" -ForegroundColor Yellow
   }
 }
 

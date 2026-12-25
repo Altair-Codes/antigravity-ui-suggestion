@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { createHistoryIndex } from "./history-index.mjs";
 import { createAccountOAuthManager } from "./account-oauth.mjs";
@@ -838,6 +839,8 @@ export function initSuiteExtensions({
   probeHostLsQuota = null,
   queryHostAgentBusy = null,
   isCdpConnected = null,
+  syncHostSplashConfig = null,
+  pushHostSplashEvent = null,
   quotaSweepCooldownMs = 5 * 60 * 1000,
   quotaSweepPollDelaysMs = [250, 650, 1000, 1200],
   quotaSweepRestoreDelaysMs = [250, 600, 900, 1200],
@@ -912,6 +915,132 @@ export function initSuiteExtensions({
   const quotaCacheFile = path.join(dataDir, "suite-quota-cache.json");
   const tpsMonitorFile = path.join(dataDir, "suite-tps-monitor.json");
   const historyPrefsFile = path.join(dataDir, "suite-history-prefs.json");
+  const splashConfigFile = path.join(dataDir, "suite-splash.json");
+  const splashWallpapersDir = path.join(dataDir, "splash-wallpapers");
+  const builtinSplashDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "presets-splash");
+  const SPLASH_MAX_FILE_BYTES = 16 * 1024 * 1024;
+  const SPLASH_MAX_WALLPAPERS = 20;
+  const SPLASH_PENDING_TTL_MS = 25000;
+  const BUILTIN_SPLASH_PRESETS = [
+    // === 原有 20 款（保持 id / filename / category 不变） ===
+    { id: "builtin_genshin_raiden", category: "genshin", categoryLabel: "原神", name: "雷电将军 · 一心净土", enTag: "R A I D E N  S H O G U N", greeting: "欢迎回来，旅行者", accent: "#b388ff", tags: "原神 御姐 紫黑 雷电 华服 高跟", filename: "genshin_raiden.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_furina", category: "genshin", categoryLabel: "原神", name: "芙宁娜 · 众水之诗", enTag: "F U R I N A", greeting: "欢迎回来，旅行者", accent: "#60c5ff", tags: "原神 可爱 礼服 白丝 蓝金 枫丹", filename: "genshin_furina.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_hutao", category: "genshin", categoryLabel: "原神", name: "胡桃 · 蝶引来生", enTag: "H U  T A O", greeting: "欢迎回来，旅行者", accent: "#ff7058", tags: "原神 可爱 黑红 蝴蝶 璃月", filename: "genshin_hutao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_nahida", category: "genshin", categoryLabel: "原神", name: "纳西妲 · 净善梦境", enTag: "N A H I D A", greeting: "欢迎回来，旅行者", accent: "#6ee7b7", tags: "原神 清新 碧绿 须弥 梦境", filename: "genshin_nahida.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_kazuha", category: "genshin", categoryLabel: "原神", name: "稻妻花火 · 万叶夏夜", enTag: "I N A Z U M A  N I G H T", greeting: "欢迎回来，旅行者", accent: "#fb923c", tags: "原神 稻妻 花火 枫叶 夜景", filename: "genshin_kazuha.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_zhongli", category: "genshin", categoryLabel: "原神", name: "钟离 · 尘世闲游", enTag: "Z H O N G L I", greeting: "欢迎回来，旅行者", accent: "#f5c26b", tags: "原神 璃月 黑金 岩神 优雅", filename: "genshin_zhongli.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_elysia", category: "honkai3", categoryLabel: "崩坏3", name: "爱莉希雅 · 粉色星海", enTag: "E L Y S I A", greeting: "欢迎回来，舰长", accent: "#f48fb1", tags: "崩坏3 粉发 礼服 优雅 浪漫", filename: "honkai_elysia.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_kiana", category: "honkai3", categoryLabel: "崩坏3", name: "琪亚娜 · 薪炎星火", enTag: "K I A N A  K A S L A N A", greeting: "欢迎回来，舰长", accent: "#a78bfa", tags: "崩坏3 白发 长靴 披风 薪炎", filename: "honkai_kiana.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_mei", category: "honkai3", categoryLabel: "崩坏3", name: "雷电芽衣 · 午后星光", enTag: "R A I D E N  M E I", greeting: "欢迎回来，舰长", accent: "#f43f5e", tags: "崩坏3 御姐 黑发 丝袜 午后", filename: "honkai_mei.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_bronya", category: "honkai3", categoryLabel: "崩坏3", name: "布洛妮娅 · 静谧真理", enTag: "B R O N Y A", greeting: "欢迎回来，舰长", accent: "#38bdf8", tags: "崩坏3 冰蓝 礼裙 白丝 科幻", filename: "honkai_bronya.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_fuhua", category: "honkai3", categoryLabel: "崩坏3", name: "符华 · 苍玄墨夜", enTag: "F U  H U A", greeting: "欢迎回来，舰长", accent: "#fb7185", tags: "崩坏3 墨夜 国风 优雅 侠气", filename: "honkai_fuhua.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_sakura_star", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 封印解除", enTag: "K I N O M O T O  S A K U R A", greeting: "封印解除，欢迎回来", accent: "#f9a8d4", tags: "百变小樱 可爱 粉色 魔法 日漫", filename: "sakura_star.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_sakura_clear", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 飞翔星翼", enTag: "C L E A R  C A R D", greeting: "绝对没问题，欢迎回来", accent: "#c4b5fd", tags: "百变小樱 可爱 白裙 白丝 星翼", filename: "sakura_clear.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_sakura_circle", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 樱花和风", enTag: "C A R D C A P T O R", greeting: "隐藏着星星力量的钥匙", accent: "#fcd34d", tags: "百变小樱 可爱 和风 樱花 魔法", filename: "sakura_circle.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_tj_chase", category: "tomjerry", categoryLabel: "猫和老鼠", name: "猫和老鼠 · 经典追逐", enTag: "T O M  &  J E R R Y", greeting: "欢迎回来，好戏开场", accent: "#60a5fa", tags: "猫和老鼠 经典 搞笑 可爱 动画", filename: "tj_chase.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_tj_duo", category: "tomjerry", categoryLabel: "猫和老鼠", name: "猫和老鼠 · 欢喜拍档", enTag: "T O M  &  J E R R Y", greeting: "欢迎回来，灵感满格", accent: "#fbbf24", tags: "猫和老鼠 经典 暖色 治愈 拍档", filename: "tj_duo.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_tj_minimal", category: "tomjerry", categoryLabel: "猫和老鼠", name: "猫和老鼠 · 极简互动", enTag: "M I D N I G H T  J E R R Y", greeting: "欢迎回来，轻松开启", accent: "#fde047", tags: "猫和老鼠 极简 暗色 可爱 杰瑞", filename: "tj_minimal.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_kimi", category: "anime", categoryLabel: "日漫精选", name: "你的名字 · 彗星黄昏", enTag: "K I M I  N O  N A  W A", greeting: "黄昏之时，欢迎回来", accent: "#93c5fd", tags: "日漫 新海诚 彗星 黄昏 星空", filename: "anime_kimi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_train", category: "anime", categoryLabel: "日漫精选", name: "千与千寻 · 海上小屋", enTag: "S P I R I T E D  A W A Y", greeting: "下一站，灵感启程", accent: "#67e8f9", tags: "日漫 宫崎骏 治愈 海面 吉卜力", filename: "anime_train.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_miku", category: "anime", categoryLabel: "日漫精选", name: "初音未来 · 星空暮色", enTag: "H A T S U N E  M I K U", greeting: "欢迎回来，创作者", accent: "#2dd4bf", tags: "日漫 初音未来 可爱 长靴 星空", filename: "anime_miku.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 10 款：原神御姐与礼服系列 ===
+    { id: "builtin_genshin_ningguang", category: "genshin", categoryLabel: "原神", name: "凝光 · 纱中幽兰", enTag: "N I N G G U A N G", greeting: "欢迎回来，旅行者", accent: "#f5c26b", tags: "原神 御姐 晚礼服 高跟 璃月 优雅", filename: "genshin_ningguang.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_yelan", category: "genshin", categoryLabel: "原神", name: "夜兰 · 兰生幽谷", enTag: "Y E L A N", greeting: "欢迎回来，旅行者", accent: "#38bdf8", tags: "原神 御姐 黑丝 高跟 魅影 蓝黑", filename: "genshin_yelan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_keqing", category: "genshin", categoryLabel: "原神", name: "刻晴 · 霓裾翩跹", enTag: "K E Q I N G", greeting: "欢迎回来，旅行者", accent: "#c084fc", tags: "原神 可爱 黑丝 晚礼服 高跟 紫金", filename: "genshin_keqing.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_yae", category: "genshin", categoryLabel: "原神", name: "八重神子 · 浮世笑百姿", enTag: "Y A E  M I K O", greeting: "欢迎回来，旅行者", accent: "#f48fb1", tags: "原神 御姐 巫女 粉发 优雅 狐耳", filename: "genshin_yae.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_lisa", category: "genshin", categoryLabel: "原神", name: "丽莎 · 蔷薇魔女", enTag: "L I S A  M I N C I", greeting: "欢迎回来，旅行者", accent: "#a78bfa", tags: "原神 御姐 黑丝 高跟 魔女 紫金", filename: "genshin_lisa.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_jean", category: "genshin", categoryLabel: "原神", name: "琴 · 蒲公英骑士", enTag: "J E A N  G U N N H I L D R", greeting: "欢迎回来，旅行者", accent: "#7dd3fc", tags: "原神 御姐 长靴 骑士 蒙德 优雅", filename: "genshin_jean.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_beidou", category: "genshin", categoryLabel: "原神", name: "北斗 · 无冕龙王", enTag: "B E I D O U", greeting: "欢迎回来，旅行者", accent: "#fb7185", tags: "原神 御姐 长靴 红黑 旗袍 飒爽", filename: "genshin_beidou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_shenhe", category: "genshin", categoryLabel: "原神", name: "申鹤 · 孤辰茕怀", enTag: "S H E N H E", greeting: "欢迎回来，旅行者", accent: "#a5f3fc", tags: "原神 御姐 黑丝 仙姿 白发 清冷", filename: "genshin_shenhe.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_arlecchino", category: "genshin", categoryLabel: "原神", name: "阿蕾奇诺 · 厄月孤灯", enTag: "A R L E C C H I N O", greeting: "欢迎回来，旅行者", accent: "#f43f5e", tags: "原神 御姐 西装 长靴 高跟 仆人", filename: "genshin_arlecchino.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_genshin_clorinde", category: "genshin", categoryLabel: "原神", name: "克洛琳德 · 秉烛猎影", enTag: "C L O R I N D E", greeting: "欢迎回来，旅行者", accent: "#818cf8", tags: "原神 御姐 黑丝 长靴 枫丹 优雅", filename: "genshin_clorinde.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 5 款：崩坏3 优雅礼服与丝袜系列 ===
+    { id: "builtin_honkai_rita", category: "honkai3", categoryLabel: "崩坏3", name: "丽塔 · 失落迷迭", enTag: "R I T A  R O S S W E I S S E", greeting: "欢迎回来，舰长", accent: "#c084fc", tags: "崩坏3 御姐 黑丝 蕾丝 高跟 礼裙", filename: "honkai_rita.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_himeko", category: "honkai3", categoryLabel: "崩坏3", name: "姬子 · 真红玫瑰", enTag: "M U R A T A  H I M E K O", greeting: "欢迎回来，舰长", accent: "#f43f5e", tags: "崩坏3 御姐 晚礼服 高跟 红黑 成熟", filename: "honkai_himeko.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_durandal", category: "honkai3", categoryLabel: "崩坏3", name: "幽兰黛尔 · 天元骑英", enTag: "D U R A N D A L", greeting: "欢迎回来，舰长", accent: "#fbbf24", tags: "崩坏3 御姐 白丝 骑士 长靴 华贵", filename: "honkai_durandal.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_aponia", category: "honkai3", categoryLabel: "崩坏3", name: "阿波尼亚 · 深罪之槛", enTag: "A P O N I A", greeting: "欢迎回来，舰长", accent: "#e9d5ff", tags: "崩坏3 御姐 白丝 光翼 蕾丝 圣洁", filename: "honkai_aponia.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_honkai_eden", category: "honkai3", categoryLabel: "崩坏3", name: "伊甸 · 黄金璀璨", enTag: "E D E N", greeting: "欢迎回来，舰长", accent: "#fb7185", tags: "崩坏3 御姐 晚礼服 丝绒 高跟 歌姬", filename: "honkai_eden.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 5 款：崩坏：星穹铁道 ===
+    { id: "builtin_hsr_kafka", category: "hsr", categoryLabel: "星穹铁道", name: "卡芙卡 · 蛛网余韵", enTag: "K A F K A", greeting: "欢迎回来，开拓者", accent: "#c084fc", tags: "星穹铁道 御姐 黑丝 高跟 大衣 紫红", filename: "hsr_kafka.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_hsr_blackswan", category: "hsr", categoryLabel: "星穹铁道", name: "黑天鹅 · 溯忆星纱", enTag: "B L A C K  S W A N", greeting: "欢迎回来，开拓者", accent: "#a78bfa", tags: "星穹铁道 御姐 黑丝 礼裙 塔罗 紫蓝", filename: "hsr_blackswan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_hsr_jade", category: "hsr", categoryLabel: "星穹铁道", name: "翡翠 · 慈玉典押", enTag: "J A D E", greeting: "欢迎回来，开拓者", accent: "#d8b4fe", tags: "星穹铁道 御姐 黑丝 高跟 礼帽 优雅", filename: "hsr_jade.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_hsr_acheron", category: "hsr", categoryLabel: "星穹铁道", name: "黄泉 · 残梦尽染", enTag: "A C H E R O N", greeting: "欢迎回来，开拓者", accent: "#e879f9", tags: "星穹铁道 御姐 长靴 紫刀 冷艳", filename: "hsr_acheron.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_hsr_firefly", category: "hsr", categoryLabel: "星穹铁道", name: "流萤 · 萤火初夏", enTag: "F I R E F L Y", greeting: "欢迎回来，开拓者", accent: "#67e8f9", tags: "星穹铁道 可爱 白丝 礼裙 温柔 星海", filename: "hsr_firefly.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 10 款：绝区零 / 明日方舟 ===
+    { id: "builtin_zzz_janedoe", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "简·杜 · 暗夜游刃", enTag: "J A N E  D O E", greeting: "欢迎回来，绳匠", accent: "#f43f5e", tags: "绝区零 御姐 黑丝 高跟 长靴 都市", filename: "zzz_janedoe.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_zzz_yanagi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "月城柳 · 苍月执刃", enTag: "T S U K I S H I R O  Y A N A G I", greeting: "欢迎回来，绳匠", accent: "#f48fb1", tags: "绝区零 御姐 黑丝 眼镜 高跟 干练", filename: "zzz_yanagi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_zzz_miyabi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "星见雅 · 霜刃狐影", enTag: "H O S H I M I  M I Y A B I", greeting: "欢迎回来，绳匠", accent: "#38bdf8", tags: "绝区零 黑丝 长靴 狐耳 清冷", filename: "zzz_miyabi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_zzz_evelyn", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "伊芙琳 · 夜幕契约", enTag: "E V E L Y N", greeting: "欢迎回来，绳匠", accent: "#fb923c", tags: "绝区零 御姐 黑丝 高跟 晚装 金发", filename: "zzz_evelyn.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_zzz_astrayao", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "耀嘉音 · 璀璨星途", enTag: "A S T R A  Y A O", greeting: "欢迎回来，绳匠", accent: "#fbbf24", tags: "绝区零 晚礼服 高跟 歌姬 可爱 华丽", filename: "zzz_astrayao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_ak_kaltsit", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "凯尔希 · 残烬医影", enTag: "K A L ' T S I T", greeting: "欢迎回来，博士", accent: "#6ee7b7", tags: "明日方舟 御姐 长裙 白发 冷峻 医者", filename: "ak_kaltsit.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_ak_w", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "W · 绯红狂欢", enTag: "W  A R K N I G H T S", greeting: "欢迎回来，博士", accent: "#f43f5e", tags: "明日方舟 长靴 黑红 坏笑 帅气", filename: "ak_w.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_ak_schwarz", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "黑 · 汐斯塔曜影", enTag: "S C H W A R Z", greeting: "欢迎回来，博士", accent: "#60a5fa", tags: "明日方舟 御姐 黑丝 长靴 锐利", filename: "ak_schwarz.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_ak_skadi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "斯卡蒂 · 浊心海歌", enTag: "S K A D I", greeting: "欢迎回来，博士", accent: "#fb7185", tags: "明日方舟 御姐 礼服 白发 红裙 深海", filename: "ak_skadi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_ak_surtr", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "史尔特尔 · 熔烬玫瑰", enTag: "S U R T R", greeting: "欢迎回来，博士", accent: "#ff7058", tags: "明日方舟 御姐 黑丝 长靴 红发 烈焰", filename: "ak_surtr.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 20 款：国漫风华 ===
+    { id: "builtin_dh_medusa", category: "donghua", categoryLabel: "国漫风华", name: "美杜莎 · 斗破女王", enTag: "M E D U S A", greeting: "欢迎回来，尊者", accent: "#c084fc", tags: "国漫 斗破苍穹 御姐 礼裙 高跟 女王", filename: "dh_medusa.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yunyun", category: "donghua", categoryLabel: "国漫风华", name: "云韵 · 云岚宗主", enTag: "Y U N  Y U N", greeting: "欢迎回来，尊者", accent: "#67e8f9", tags: "国漫 斗破苍穹 御姐 华服 高跟 清冷", filename: "dh_yunyun.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_xiaoyixian", category: "donghua", categoryLabel: "国漫风华", name: "小医仙 · 白发厄难", enTag: "X I A O  Y I  X I A N", greeting: "欢迎回来，尊者", accent: "#a5f3fc", tags: "国漫 斗破苍穹 白发 仙裙 飘逸", filename: "dh_xiaoyixian.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yaoye", category: "donghua", categoryLabel: "国漫风华", name: "夭夜 · 帝国长公主", enTag: "Y A O  Y E", greeting: "欢迎回来，尊者", accent: "#fbbf24", tags: "国漫 斗破苍穹 御姐 战裙 金红 公主", filename: "dh_yaoye.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_bibidong", category: "donghua", categoryLabel: "国漫风华", name: "比比东 · 武魂教皇", enTag: "B I  B I  D O N G", greeting: "欢迎回来，大人", accent: "#a78bfa", tags: "国漫 斗罗大陆 御姐 高跟 权杖 紫金", filename: "dh_bibidong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_qianrenxue", category: "donghua", categoryLabel: "国漫风华", name: "千仞雪 · 六翼天使", enTag: "Q I A N  R E N  X U E", greeting: "欢迎回来，大人", accent: "#fcd34d", tags: "国漫 斗罗大陆 御姐 白丝 高跟 金羽", filename: "dh_qianrenxue.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_bosaixi", category: "donghua", categoryLabel: "国漫风华", name: "波塞西 · 海神祭司", enTag: "B O  S A I  X I", greeting: "欢迎回来，大人", accent: "#38bdf8", tags: "国漫 斗罗大陆 御姐 长裙 优雅 碧海", filename: "dh_bosaixi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_liuerlong", category: "donghua", categoryLabel: "国漫风华", name: "柳二龙 · 赤焰龙威", enTag: "L I U  E R  L O N G", greeting: "欢迎回来，大人", accent: "#ff7058", tags: "国漫 斗罗大陆 御姐 长靴 飒爽 红衣", filename: "dh_liuerlong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_baiyuekui", category: "donghua", categoryLabel: "国漫风华", name: "白月魁 · 灵笼白老板", enTag: "B A I  Y U E  K U I", greeting: "欢迎回来，幸存者", accent: "#e2e8f0", tags: "国漫 灵笼 御姐 白发 长靴 飒爽", filename: "dh_baiyuekui.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yanlingji", category: "donghua", categoryLabel: "国漫风华", name: "焰灵姬 · 火魅天行", enTag: "Y A N  L I N G  J I", greeting: "欢迎回来，公子", accent: "#f43f5e", tags: "国漫 天行九歌 御姐 红裙 绝美 火舞", filename: "dh_yanlingji.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_zinv", category: "donghua", categoryLabel: "国漫风华", name: "紫女 · 紫兰轩主", enTag: "Z I  N V", greeting: "欢迎回来，公子", accent: "#c084fc", tags: "国漫 天行九歌 御姐 紫裙 链蛇 优雅", filename: "dh_zinv.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_nongyu", category: "donghua", categoryLabel: "国漫风华", name: "弄玉 · 空谷抚琴", enTag: "N O N G  Y U", greeting: "欢迎回来，公子", accent: "#6ee7b7", tags: "国漫 天行九歌 碧裙 古琴 柔美", filename: "dh_nongyu.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_dasiming", category: "donghua", categoryLabel: "国漫风华", name: "大司命 · 阴阳赤焰", enTag: "D A  S I  M I N G", greeting: "欢迎回来，公子", accent: "#fb7185", tags: "国漫 秦时明月 御姐 红黑 高跟 华服", filename: "dh_dasiming.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yaoyue", category: "donghua", categoryLabel: "国漫风华", name: "邀月 · 移花宫主", enTag: "Y A O  Y U E", greeting: "欢迎回来，公子", accent: "#93c5fd", tags: "国漫 古风 御姐 月白 华服 清冷", filename: "dh_yaoyue.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yunxi", category: "donghua", categoryLabel: "国漫风华", name: "云曦 · 天人仙姿", enTag: "Y U N  X I", greeting: "欢迎回来，尊者", accent: "#d8b4fe", tags: "国漫 完美世界 紫衣 仙裙 柔美", filename: "dh_yunxi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_yuechan", category: "donghua", categoryLabel: "国漫风华", name: "月婵 · 补天圣女", enTag: "Y U E  C H A N", greeting: "欢迎回来，尊者", accent: "#f8fafc", tags: "国漫 完美世界 白衣 白丝 圣洁 仙气", filename: "dh_yuechan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_liushen", category: "donghua", categoryLabel: "国漫风华", name: "柳神 · 风华绝代", enTag: "L I U  S H E N", greeting: "欢迎回来，尊者", accent: "#34d399", tags: "国漫 完美世界 御姐 翠绿 仙姿 神韵", filename: "dh_liushen.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_honghong", category: "donghua", categoryLabel: "国漫风华", name: "涂山红红 · 妖皇之姿", enTag: "T U S H A N  H O N G", greeting: "欢迎回来，道士哥哥", accent: "#fb923c", tags: "国漫 狐妖小红娘 御姐 狐耳 华服 可爱", filename: "dh_honghong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_haitang", category: "donghua", categoryLabel: "国漫风华", name: "海棠朵朵 · 北齐圣女", enTag: "H A I  T A N G", greeting: "欢迎回来，公子", accent: "#7dd3fc", tags: "国漫 古风 侠女 素衣 洒脱", filename: "dh_haitang.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_dh_silili", category: "donghua", categoryLabel: "国漫风华", name: "司理理 · 绯衣倾城", enTag: "S I  L I  L I", greeting: "欢迎回来，公子", accent: "#f43f5e", tags: "国漫 古风 红衣 华服 绝美 优雅", filename: "dh_silili.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 10 款：日漫经典御姐 ===
+    { id: "builtin_anime_yor", category: "anime", categoryLabel: "日漫精选", name: "约尔·福杰 · 荆棘公主", enTag: "Y O R  F O R G E R", greeting: "欢迎回来，创作者", accent: "#fb7185", tags: "日漫 间谍过家家 御姐 晚礼服 长靴 高跟", filename: "anime_yor.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_makima", category: "anime", categoryLabel: "日漫精选", name: "玛奇玛 · 绯瞳支配", enTag: "M A K I M A", greeting: "欢迎回来，创作者", accent: "#f43f5e", tags: "日漫 电锯人 御姐 西装 优雅 气场", filename: "anime_makima.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_hancock", category: "anime", categoryLabel: "日漫精选", name: "波雅·汉库克 · 九蛇女帝", enTag: "B O A  H A N C O C K", greeting: "欢迎回来，创作者", accent: "#f43f5e", tags: "日漫 海贼王 御姐 旗袍 高跟 女帝", filename: "anime_hancock.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_robin", category: "anime", categoryLabel: "日漫精选", name: "妮可·罗宾 · 恶魔之子", enTag: "N I C O  R O B I N", greeting: "欢迎回来，创作者", accent: "#818cf8", tags: "日漫 海贼王 御姐 礼服 优雅 黑发", filename: "anime_robin.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_nami", category: "anime", categoryLabel: "日漫精选", name: "娜美 · 晴海航海士", enTag: "N A M I", greeting: "欢迎回来，创作者", accent: "#fb923c", tags: "日漫 海贼王 橙发 明朗 长靴 活力", filename: "anime_nami.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_tsunade", category: "anime", categoryLabel: "日漫精选", name: "纲手 · 木叶五代", enTag: "T S U N A D E", greeting: "欢迎回来，创作者", accent: "#6ee7b7", tags: "日漫 火影忍者 御姐 和服 高跟 飒爽", filename: "anime_tsunade.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_meiterumi", category: "anime", categoryLabel: "日漫精选", name: "照美冥 · 雾隐水影", enTag: "M E I  T E R U M I", greeting: "欢迎回来，创作者", accent: "#38bdf8", tags: "日漫 火影忍者 御姐 蓝裙 成熟 水影", filename: "anime_meiterumi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_konan", category: "anime", categoryLabel: "日漫精选", name: "小南 · 纸舞天使", enTag: "K O N A N", greeting: "欢迎回来，创作者", accent: "#93c5fd", tags: "日漫 火影忍者 御姐 紫发 折纸 优雅", filename: "anime_konan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_rangiku", category: "anime", categoryLabel: "日漫精选", name: "松本乱菊 · 灰猫十番", enTag: "R A N G I K U", greeting: "欢迎回来，创作者", accent: "#fbbf24", tags: "日漫 死神 御姐 金发 死霸装 飒爽", filename: "anime_rangiku.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_anime_yoruichi", category: "anime", categoryLabel: "日漫精选", name: "四枫院夜一 · 瞬神猫影", enTag: "Y O R U I C H I", greeting: "欢迎回来，创作者", accent: "#a78bfa", tags: "日漫 死神 御姐 瞬步 紫发 干练", filename: "anime_yoruichi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 10 款：经典游戏女神 ===
+    { id: "builtin_game_2b", category: "games", categoryLabel: "游戏女神", name: "2B · 机械挽歌", enTag: "Y O R H A  2 B", greeting: "欢迎回来，操作员", accent: "#e2e8f0", tags: "游戏 尼尔 御姐 黑丝 高跟 长靴 哥特", filename: "game_2b.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_a2", category: "games", categoryLabel: "游戏女神", name: "A2 · 孤羽银锋", enTag: "Y O R H A  A 2", greeting: "欢迎回来，操作员", accent: "#cbd5e1", tags: "游戏 尼尔 御姐 银发 长靴 冷艳", filename: "game_a2.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_tifa", category: "games", categoryLabel: "游戏女神", name: "蒂法 · 第七天堂", enTag: "T I F A  L O C K H A R T", greeting: "欢迎回来，伙伴", accent: "#60a5fa", tags: "游戏 最终幻想7 御姐 格斗 黑发 长靴", filename: "game_tifa.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_aerith", category: "games", categoryLabel: "游戏女神", name: "爱丽丝 · 花海祈愿", enTag: "A E R I T H", greeting: "欢迎回来，伙伴", accent: "#f9a8d4", tags: "游戏 最终幻想7 礼裙 红衣 可爱 温柔", filename: "game_aerith.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_chunli", category: "games", categoryLabel: "游戏女神", name: "春丽 · 华灯旋腿", enTag: "C H U N - L I", greeting: "欢迎回来，挑战者", accent: "#38bdf8", tags: "游戏 街霸 御姐 旗袍 黑丝 长靴 经典", filename: "game_chunli.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_cammy", category: "games", categoryLabel: "游戏女神", name: "嘉米 · 苍鹰特工", enTag: "C A M M Y", greeting: "欢迎回来，挑战者", accent: "#6ee7b7", tags: "游戏 街霸 金发 长靴 飒爽 经典", filename: "game_cammy.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_mai", category: "games", categoryLabel: "游戏女神", name: "不知火舞 · 绯扇流光", enTag: "M A I  S H I R A N U I", greeting: "欢迎回来，挑战者", accent: "#f43f5e", tags: "游戏 拳皇 御姐 和风 红白 经典", filename: "game_mai.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_morrigan", category: "games", categoryLabel: "游戏女神", name: "莫莉卡 · 夜翼幻影", enTag: "M O R R I G A N", greeting: "欢迎回来，夜行者", accent: "#34d399", tags: "游戏 恶魔战士 御姐 黑丝 翼装 暗夜", filename: "game_morrigan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_bayonetta", category: "games", categoryLabel: "游戏女神", name: "贝优妮塔 · 暗月魔女", enTag: "B A Y O N E T T A", greeting: "欢迎回来，夜行者", accent: "#a78bfa", tags: "游戏 猎天使魔女 御姐 高跟 眼镜 优雅", filename: "game_bayonetta.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_game_adawong", category: "games", categoryLabel: "游戏女神", name: "艾达·王 · 绯影特工", enTag: "A D A  W O N G", greeting: "欢迎回来，特工", accent: "#f43f5e", tags: "游戏 生化危机 御姐 旗袍 高跟 红黑", filename: "game_adawong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+
+    // === 新增 10 款：碧蓝航线 / FGO / NIKKE ===
+    { id: "builtin_gacha_atago", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "爱宕 · 暮色犬侍", enTag: "A T A G O", greeting: "欢迎回来，指挥官", accent: "#f48fb1", tags: "碧蓝航线 御姐 黑丝 制服 高跟 犬耳", filename: "gacha_atago.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_takao", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "高雄 · 苍刃凛风", enTag: "T A K A O", greeting: "欢迎回来，指挥官", accent: "#93c5fd", tags: "碧蓝航线 御姐 黑丝 长刀 制服 凛冽", filename: "gacha_takao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_belfast", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "贝尔法斯特 · 皇家女仆", enTag: "B E L F A S T", greeting: "欢迎回来，主人", accent: "#cbd5e1", tags: "碧蓝航线 御姐 白丝 礼裙 银发 优雅", filename: "gacha_belfast.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_eugen", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "欧根亲王 · 铁血玫瑰", enTag: "P R I N Z  E U G E N", greeting: "欢迎回来，指挥官", accent: "#fb7185", tags: "碧蓝航线 御姐 长靴 银发 优雅 礼装", filename: "gacha_eugen.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_taihou", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "大凤 · 朱华晚宴", enTag: "T A I H O U", greeting: "欢迎回来，指挥官", accent: "#f43f5e", tags: "碧蓝航线 御姐 晚礼服 高跟 红黑 华贵", filename: "gacha_taihou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_scathach", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "斯卡哈 · 影之国女王", enTag: "S C A T H A C H", greeting: "欢迎回来，御主", accent: "#a78bfa", tags: "FGO 御姐 黑丝 长靴 枪兵 冷艳", filename: "gacha_scathach.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_tamamo", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "玉藻前 · 玉藻巫女", enTag: "T A M A M O", greeting: "欢迎回来，御主", accent: "#f9a8d4", tags: "FGO 狐耳 巫女 可爱 粉蓝 优雅", filename: "gacha_tamamo.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_raikou", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "源赖光 · 雷霆华装", enTag: "M I N A M O T O  R A I K O U", greeting: "欢迎回来，御主", accent: "#c084fc", tags: "FGO 御姐 紫装 和风 高跟 华丽", filename: "gacha_raikou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_rapi", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "拉毗 · 破晓战线", enTag: "R A P I  N I K K E", greeting: "欢迎回来，指挥官", accent: "#fb7185", tags: "NIKKE 御姐 黑丝 长靴 制服 干练", filename: "gacha_rapi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    { id: "builtin_gacha_rosanna", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "罗珊娜 · 暗夜女王", enTag: "R O S A N N A", greeting: "欢迎回来，指挥官", accent: "#e2e8f0", tags: "NIKKE 御姐 礼裙 高跟 黑金 气场", filename: "gacha_rosanna.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true }
+  ];
+  let pendingSplashEvent = null;
 
   function migrateLastRouteDisabledOnBoot() {
     try {
@@ -1235,6 +1364,573 @@ export function initSuiteExtensions({
     };
     writeJsonSafe(accountPrefsFile, next);
     return { ok: true, ...next };
+  }
+
+  // ===== GPT 风格启动与切换账号动画 + 自定义壁纸库 =====
+  function detectImageFormat(buf, rawName = "", rawMime = "") {
+    if (!Buffer.isBuffer(buf) || buf.length < 2) return null;
+    if (
+      buf.length >= 8 &&
+      buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+      buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+    ) {
+      return { ext: ".png", mime: "image/png" };
+    }
+    if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+      return { ext: ".jpg", mime: "image/jpeg" };
+    }
+    if (buf.length >= 6) {
+      const hdr6 = buf.subarray(0, 6).toString("ascii");
+      if (hdr6 === "GIF87a" || hdr6 === "GIF89a") {
+        return { ext: ".gif", mime: "image/gif" };
+      }
+    }
+    if (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    ) {
+      return { ext: ".webp", mime: "image/webp" };
+    }
+    if (buf[0] === 0x42 && buf[1] === 0x4d) {
+      return { ext: ".bmp", mime: "image/bmp" };
+    }
+    if (buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+      const brand = buf.subarray(8, 12).toString("ascii");
+      if (brand === "avif" || brand === "avis" || brand === "mif1") {
+        return { ext: ".avif", mime: "image/avif" };
+      }
+    }
+    const lowerName = String(rawName || "").trim().toLowerCase();
+    const lowerMime = String(rawMime || "").trim().toLowerCase();
+    if (lowerName.endsWith(".svg") || lowerMime === "image/svg+xml") {
+      const head = buf.subarray(0, Math.min(buf.length, 1024)).toString("utf8");
+      if (/<svg[\s>]/i.test(head) && !/<script[\s>]/i.test(buf.toString("utf8"))) {
+        return { ext: ".svg", mime: "image/svg+xml" };
+      }
+    }
+    return null;
+  }
+
+  function resolveSplashFilePath(filename) {
+    const clean = String(filename || "").trim();
+    if (!clean || clean.includes("/") || clean.includes("\\") || clean.includes("..")) return "";
+    const baseDir = path.resolve(splashWallpapersDir);
+    const fullPath = path.resolve(baseDir, clean);
+    if (!fullPath.startsWith(baseDir + path.sep)) return "";
+    return fullPath;
+  }
+
+  function resolveBuiltinFilePath(filename) {
+    const clean = String(filename || "").trim();
+    if (!clean || clean.includes("/") || clean.includes("\\") || clean.includes("..")) return "";
+    const baseDir = path.resolve(builtinSplashDir);
+    const fullPath = path.resolve(baseDir, clean);
+    if (!fullPath.startsWith(baseDir + path.sep)) return "";
+    return fullPath;
+  }
+
+  function getAvailableBuiltinWallpapers() {
+    const out = [];
+    for (const item of BUILTIN_SPLASH_PRESETS) {
+      const fullPath = resolveBuiltinFilePath(item.filename);
+      if (!fullPath) continue;
+      let st = null;
+      try {
+        if (!fs.existsSync(fullPath)) continue;
+        st = fs.statSync(fullPath);
+        if (!st.isFile() || st.size <= 0) continue;
+      } catch {
+        continue;
+      }
+      out.push({
+        ...item,
+        size: Number(st.size) || 0
+      });
+    }
+    return out;
+  }
+
+  function findSplashWallpaperMeta(cfg, idRaw, builtinsList = null) {
+    const id = String(idRaw || "").trim();
+    if (!id) return null;
+    const customHit = Array.isArray(cfg?.wallpapers) ? cfg.wallpapers.find((w) => w.id === id) : null;
+    if (customHit) {
+      const baseTitle = String(customHit.name || "").replace(/\.[^.]+$/, "").trim();
+      const spacedTag = baseTitle
+        ? baseTitle.toUpperCase().slice(0, 28)
+        : "CUSTOM WALLPAPER";
+      return {
+        ...customHit,
+        isBuiltin: false,
+        category: "custom",
+        categoryLabel: "自定义",
+        enTag: spacedTag,
+        greeting: "欢迎回来",
+        accent: "#8ab4f8"
+      };
+    }
+    const builtins = Array.isArray(builtinsList) ? builtinsList : getAvailableBuiltinWallpapers();
+    const builtinHit = builtins.find((b) => b.id === id);
+    return builtinHit ? { ...builtinHit } : null;
+  }
+
+  function normalizeSplashConfig(raw, builtinsList = null) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    const clampNum = (val, min, max, fallback) => {
+      const n = Number(val);
+      if (!Number.isFinite(n)) return fallback;
+      return Math.max(min, Math.min(max, Math.round(n)));
+    };
+    const allowedMimes = new Set([
+      "image/png",
+      "image/jpeg",
+      "image/gif",
+      "image/webp",
+      "image/bmp",
+      "image/avif",
+      "image/svg+xml"
+    ]);
+    const listRaw = Array.isArray(src.wallpapers) ? src.wallpapers : [];
+    const seenIds = new Set();
+    const wallpapers = [];
+    for (const item of listRaw) {
+      if (!item || typeof item !== "object") continue;
+      const id = String(item.id || "").trim();
+      if (!/^wp_[a-z0-9_]+$/i.test(id) || seenIds.has(id)) continue;
+      const filename = String(item.filename || "").trim();
+      const fullPath = resolveSplashFilePath(filename);
+      if (!fullPath) continue;
+      let st = null;
+      try {
+        if (!fs.existsSync(fullPath)) continue;
+        st = fs.statSync(fullPath);
+        if (!st.isFile()) continue;
+      } catch {
+        continue;
+      }
+      const mime = allowedMimes.has(String(item.mime || "").toLowerCase())
+        ? String(item.mime).toLowerCase()
+        : "application/octet-stream";
+      const safeName = String(item.name || filename).replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120) || filename;
+      seenIds.add(id);
+      wallpapers.push({
+        id,
+        name: safeName,
+        filename,
+        mime,
+        ext: path.extname(filename).toLowerCase(),
+        size: Number(st.size) || Number(item.size) || 0,
+        createdAt: Number(item.createdAt) || Date.now()
+      });
+      if (wallpapers.length >= SPLASH_MAX_WALLPAPERS) break;
+    }
+    const builtins = Array.isArray(builtinsList) ? builtinsList : getAvailableBuiltinWallpapers();
+    let activeWallpaperId = String(src.activeWallpaperId || "").trim();
+    const hasCustomActive = wallpapers.some((w) => w.id === activeWallpaperId);
+    const hasBuiltinActive = builtins.some((b) => b.id === activeWallpaperId);
+    if (!hasCustomActive && !hasBuiltinActive) {
+      const preferredBuiltin = builtins.find((b) => b.id === "builtin_honkai_elysia") || builtins[0];
+      activeWallpaperId = wallpapers[0]?.id || preferredBuiltin?.id || "";
+    }
+    return {
+      enabled: Boolean(src.enabled),
+      style: src.style === "classic" ? "classic" : "starlight",
+      onStartup: src.onStartup !== false,
+      onAccountSwitch: src.onAccountSwitch !== false,
+      activeWallpaperId,
+      randomOnTrigger: Boolean(src.randomOnTrigger),
+      fitMode: src.fitMode === "contain" ? "contain" : "cover",
+      overlayDim: clampNum(src.overlayDim, 0, 85, 48),
+      overlayBlur: clampNum(src.overlayBlur, 0, 24, 0),
+      durationMs: clampNum(src.durationMs, 1500, 10000, 5000),
+      wallpapers,
+      updatedAt: Number(src.updatedAt) || 0
+    };
+  }
+
+  function getSplashConfig() {
+    const raw = readJsonSafe(splashConfigFile, null);
+    return normalizeSplashConfig(raw);
+  }
+
+  function getActivePendingSplashEvent(now = Date.now()) {
+    if (!pendingSplashEvent) return null;
+    if (Number(pendingSplashEvent.expiresAt || 0) <= now) {
+      pendingSplashEvent = null;
+      return null;
+    }
+    return { ...pendingSplashEvent };
+  }
+
+  function getSplashState() {
+    const builtins = getAvailableBuiltinWallpapers();
+    const raw = readJsonSafe(splashConfigFile, null);
+    const cfg = normalizeSplashConfig(raw, builtins);
+    const activeWallpaper = findSplashWallpaperMeta(cfg, cfg.activeWallpaperId, builtins);
+    return {
+      ok: true,
+      config: cfg,
+      builtins,
+      activeWallpaper,
+      pendingEvent: getActivePendingSplashEvent(),
+      maskAccounts: Boolean(getAccountPrefs().maskAccounts),
+      maxFileBytes: SPLASH_MAX_FILE_BYTES,
+      maxWallpapers: SPLASH_MAX_WALLPAPERS
+    };
+  }
+
+  function getSplashBootstrapPayload() {
+    const builtins = getAvailableBuiltinWallpapers();
+    const raw = readJsonSafe(splashConfigFile, null);
+    const cfg = normalizeSplashConfig(raw, builtins);
+    const pendingEvent = getActivePendingSplashEvent();
+    const activeWallpaper = findSplashWallpaperMeta(cfg, pendingEvent?.wallpaperId || cfg.activeWallpaperId, builtins);
+    return {
+      config: cfg,
+      builtins,
+      activeWallpaper,
+      pendingEvent,
+      maskAccounts: Boolean(getAccountPrefs().maskAccounts)
+    };
+  }
+
+  function pickSplashWallpaperId(cfg, preferredId = "", builtinsList = null) {
+    const builtins = Array.isArray(builtinsList) ? builtinsList : getAvailableBuiltinWallpapers();
+    const pool = [...(Array.isArray(cfg?.wallpapers) ? cfg.wallpapers : []), ...builtins];
+    if (preferredId && pool.some((w) => w.id === preferredId)) return preferredId;
+    if (cfg?.randomOnTrigger && pool.length > 1) {
+      const idx = Math.floor(Math.random() * pool.length);
+      return pool[idx]?.id || "";
+    }
+    return cfg?.activeWallpaperId || cfg?.wallpapers?.[0]?.id || builtins[0]?.id || "";
+  }
+
+  function notifySplashConfigSynced() {
+    if (typeof syncHostSplashConfig === "function") {
+      try {
+        Promise.resolve(syncHostSplashConfig(getSplashBootstrapPayload())).catch(() => {});
+      } catch {}
+    }
+  }
+
+  function saveSplashConfig(patch = {}) {
+    const builtins = getAvailableBuiltinWallpapers();
+    const cur = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    const src = patch && typeof patch === "object" ? patch : {};
+    const merged = normalizeSplashConfig({
+      ...cur,
+      ...(src.enabled !== undefined ? { enabled: Boolean(src.enabled) } : {}),
+      ...(src.style !== undefined ? { style: src.style === "classic" ? "classic" : "starlight" } : {}),
+      ...(src.onStartup !== undefined ? { onStartup: Boolean(src.onStartup) } : {}),
+      ...(src.onAccountSwitch !== undefined ? { onAccountSwitch: Boolean(src.onAccountSwitch) } : {}),
+      ...(src.activeWallpaperId !== undefined ? { activeWallpaperId: String(src.activeWallpaperId || "") } : {}),
+      ...(src.randomOnTrigger !== undefined ? { randomOnTrigger: Boolean(src.randomOnTrigger) } : {}),
+      ...(src.fitMode !== undefined ? { fitMode: src.fitMode === "contain" ? "contain" : "cover" } : {}),
+      ...(src.overlayDim !== undefined ? { overlayDim: src.overlayDim } : {}),
+      ...(src.overlayBlur !== undefined ? { overlayBlur: src.overlayBlur } : {}),
+      ...(src.durationMs !== undefined ? { durationMs: src.durationMs } : {}),
+      wallpapers: cur.wallpapers,
+      updatedAt: Date.now()
+    }, builtins);
+    writeJsonSafe(splashConfigFile, merged);
+    notifySplashConfigSynced();
+    return getSplashState();
+  }
+
+  function uploadSplashWallpaper({ name = "", mime = "", dataBase64 = "", localPath = "", setActive = true } = {}) {
+    const cur = getSplashConfig();
+    if (cur.wallpapers.length >= SPLASH_MAX_WALLPAPERS) {
+      return { ok: false, error: `壁纸库已达上限（最多 ${SPLASH_MAX_WALLPAPERS} 张），请先删除不需要的壁纸` };
+    }
+    let buf = null;
+    let displayName = String(name || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+    let effectiveMime = String(mime || "").trim();
+
+    if (typeof localPath === "string" && localPath.trim()) {
+      let targetPath = localPath.trim().replace(/^["']|["']$/g, "");
+      if (targetPath === "~" || targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
+        targetPath = path.join(os.homedir(), targetPath.slice(1));
+      }
+      targetPath = path.resolve(targetPath);
+      if (!fs.existsSync(targetPath)) {
+        return { ok: false, error: "指定的本地图片路径不存在" };
+      }
+      let st = null;
+      try {
+        st = fs.statSync(targetPath);
+      } catch {
+        return { ok: false, error: "无法读取指定的本地图片文件" };
+      }
+      if (!st.isFile()) {
+        return { ok: false, error: "指定路径不是有效的图片文件" };
+      }
+      if (st.size <= 0) {
+        return { ok: false, error: "图片文件为空" };
+      }
+      if (st.size > SPLASH_MAX_FILE_BYTES) {
+        return { ok: false, error: `图片体积超过上限（最大 ${Math.round(SPLASH_MAX_FILE_BYTES / (1024 * 1024))} MB）` };
+      }
+      try {
+        buf = fs.readFileSync(targetPath);
+      } catch (err) {
+        return { ok: false, error: `读取图片失败：${err instanceof Error ? err.message : String(err)}` };
+      }
+      if (!displayName) displayName = path.basename(targetPath);
+    } else if (typeof dataBase64 === "string" && dataBase64.trim()) {
+      let b64 = dataBase64.trim();
+      const dataUrlMatch = /^data:([^;,]+)?(?:;[^,]*)*;base64,([\s\S]+)$/i.exec(b64);
+      if (dataUrlMatch) {
+        if (!effectiveMime && dataUrlMatch[1]) effectiveMime = dataUrlMatch[1].trim();
+        b64 = dataUrlMatch[2];
+      }
+      const cleanB64 = b64.replace(/\s+/g, "");
+      const approxBytes = Math.floor((cleanB64.length * 3) / 4);
+      if (approxBytes > SPLASH_MAX_FILE_BYTES + 1024) {
+        return { ok: false, error: `图片体积超过上限（最大 ${Math.round(SPLASH_MAX_FILE_BYTES / (1024 * 1024))} MB）` };
+      }
+      try {
+        buf = Buffer.from(cleanB64, "base64");
+      } catch {
+        return { ok: false, error: "图片 Base64 数据解析失败" };
+      }
+      if (!buf || buf.length <= 0) {
+        return { ok: false, error: "图片内容为空" };
+      }
+      if (buf.length > SPLASH_MAX_FILE_BYTES) {
+        return { ok: false, error: `图片体积超过上限（最大 ${Math.round(SPLASH_MAX_FILE_BYTES / (1024 * 1024))} MB）` };
+      }
+    } else {
+      return { ok: false, error: "请选择图片文件或填写本地图片路径" };
+    }
+
+    const fmt = detectImageFormat(buf, displayName, effectiveMime);
+    if (!fmt) {
+      return { ok: false, error: "不支持的图片格式或文件头校验失败（支持 PNG、JPG、GIF、WebP、AVIF、BMP、SVG 及真实图片内容的 .img）" };
+    }
+
+    const id = `wp_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    const filename = `${id}${fmt.ext}`;
+    const fullPath = resolveSplashFilePath(filename);
+    if (!fullPath) {
+      return { ok: false, error: "生成壁纸文件路径失败" };
+    }
+    try {
+      fs.mkdirSync(splashWallpapersDir, { recursive: true });
+      const tmpPath = `${fullPath}.tmp`;
+      fs.writeFileSync(tmpPath, buf);
+      fs.renameSync(tmpPath, fullPath);
+    } catch (err) {
+      return { ok: false, error: `保存壁纸失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    const entry = {
+      id,
+      name: (displayName || filename).slice(0, 120),
+      filename,
+      mime: fmt.mime,
+      ext: fmt.ext,
+      size: buf.length,
+      createdAt: Date.now()
+    };
+    const nextWallpapers = [entry, ...cur.wallpapers].slice(0, SPLASH_MAX_WALLPAPERS);
+    const nextActiveId = setActive !== false || !cur.activeWallpaperId ? id : cur.activeWallpaperId;
+    const nextCfg = normalizeSplashConfig({
+      ...cur,
+      wallpapers: nextWallpapers,
+      activeWallpaperId: nextActiveId,
+      updatedAt: Date.now()
+    });
+    writeJsonSafe(splashConfigFile, nextCfg);
+    notifySplashConfigSynced();
+    return {
+      ok: true,
+      wallpaper: entry,
+      ...getSplashState()
+    };
+  }
+
+  function deleteSplashWallpaper(idRaw) {
+    const id = String(idRaw || "").trim();
+    if (id.startsWith("builtin_")) {
+      return { ok: false, error: "内置精选壁纸不可删除" };
+    }
+    if (!/^wp_[a-z0-9_]+$/i.test(id)) {
+      return { ok: false, error: "无效的壁纸 ID" };
+    }
+    const builtins = getAvailableBuiltinWallpapers();
+    const cur = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    const target = cur.wallpapers.find((w) => w.id === id);
+    if (!target) {
+      return { ok: false, error: "未找到该壁纸" };
+    }
+    const fullPath = resolveSplashFilePath(target.filename);
+    if (fullPath) {
+      try {
+        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+      } catch {}
+    }
+    const remaining = cur.wallpapers.filter((w) => w.id !== id);
+    const fallbackBuiltin = builtins.find((b) => b.id === "builtin_honkai_elysia") || builtins[0];
+    const nextActiveId = cur.activeWallpaperId === id
+      ? (remaining[0]?.id || fallbackBuiltin?.id || "")
+      : cur.activeWallpaperId;
+    const nextCfg = normalizeSplashConfig({
+      ...cur,
+      wallpapers: remaining,
+      activeWallpaperId: nextActiveId,
+      updatedAt: Date.now()
+    }, builtins);
+    writeJsonSafe(splashConfigFile, nextCfg);
+    if (pendingSplashEvent && pendingSplashEvent.wallpaperId === id) {
+      pendingSplashEvent = null;
+    }
+    notifySplashConfigSynced();
+    return getSplashState();
+  }
+
+  function readSplashMedia(idRaw) {
+    const id = String(idRaw || "").trim();
+    if (id.startsWith("builtin_")) {
+      const preset = BUILTIN_SPLASH_PRESETS.find((b) => b.id === id);
+      if (!preset) {
+        return { ok: false, status: 404, error: "内置壁纸不存在" };
+      }
+      const fullPath = resolveBuiltinFilePath(preset.filename);
+      if (!fullPath || !fs.existsSync(fullPath)) {
+        return { ok: false, status: 404, error: "内置壁纸文件不存在" };
+      }
+      try {
+        const buffer = fs.readFileSync(fullPath);
+        return {
+          ok: true,
+          buffer,
+          mime: preset.mime || "image/jpeg",
+          filename: preset.filename,
+          item: { ...preset, size: buffer.length }
+        };
+      } catch {
+        return { ok: false, status: 500, error: "读取内置壁纸失败" };
+      }
+    }
+    if (!/^wp_[a-z0-9_]+$/i.test(id)) {
+      return { ok: false, status: 404, error: "壁纸文件不存在" };
+    }
+    const cfg = getSplashConfig();
+    const item = cfg.wallpapers.find((w) => w.id === id);
+    if (!item) {
+      return { ok: false, status: 404, error: "壁纸文件不存在" };
+    }
+    const fullPath = resolveSplashFilePath(item.filename);
+    if (!fullPath || !fs.existsSync(fullPath)) {
+      return { ok: false, status: 404, error: "壁纸文件不存在" };
+    }
+    try {
+      const buffer = fs.readFileSync(fullPath);
+      return {
+        ok: true,
+        buffer,
+        mime: item.mime || "application/octet-stream",
+        filename: item.filename,
+        item
+      };
+    } catch {
+      return { ok: false, status: 500, error: "读取壁纸文件失败" };
+    }
+  }
+
+  function notifySplashAccountSwitch({ fromEmail = "", toEmail = "", reloadWindow = true, source = "manual" } = {}) {
+    const builtins = getAvailableBuiltinWallpapers();
+    const cfg = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    if (!cfg.enabled || !cfg.onAccountSwitch) {
+      pendingSplashEvent = null;
+      return { triggered: false, reason: "disabled" };
+    }
+    const now = Date.now();
+    const wallpaperId = pickSplashWallpaperId(cfg, "", builtins);
+    const wallpaperMeta = findSplashWallpaperMeta(cfg, wallpaperId, builtins);
+    const ev = {
+      id: `sw_${now}_${crypto.randomBytes(3).toString("hex")}`,
+      kind: "account-switch",
+      phase: reloadWindow ? "switching" : "complete",
+      reloadWindow: Boolean(reloadWindow),
+      fromEmail: String(fromEmail || "").trim(),
+      toEmail: String(toEmail || "").trim(),
+      source: String(source || "manual"),
+      wallpaperId,
+      wallpaperMeta,
+      at: now,
+      expiresAt: now + SPLASH_PENDING_TTL_MS
+    };
+    if (reloadWindow) {
+      pendingSplashEvent = ev;
+    } else {
+      pendingSplashEvent = null;
+    }
+    if (typeof pushHostSplashEvent === "function") {
+      try {
+        Promise.resolve(
+          pushHostSplashEvent({
+            event: ev,
+            config: cfg,
+            builtins,
+            wallpaperMeta,
+            maskAccounts: Boolean(getAccountPrefs().maskAccounts)
+          })
+        ).catch(() => {});
+      } catch {}
+    }
+    return { triggered: true, event: ev };
+  }
+
+  async function previewSplashAnimation({ kind = "startup", wallpaperId = "" } = {}) {
+    const builtins = getAvailableBuiltinWallpapers();
+    const cfg = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    const isSwitch = kind === "account-switch" || kind === "switch";
+    const resolvedWallpaperId = pickSplashWallpaperId(cfg, String(wallpaperId || "").trim(), builtins);
+    const wallpaperMeta = findSplashWallpaperMeta(cfg, resolvedWallpaperId, builtins);
+    const now = Date.now();
+    const curEmail = String(getAuthoritativeActiveEmail(now) || cachedQuota?.email || "current@example.com").trim();
+    const ev = {
+      id: `pv_${now}_${crypto.randomBytes(3).toString("hex")}`,
+      kind: isSwitch ? "account-switch" : "startup",
+      phase: "complete",
+      preview: true,
+      reloadWindow: false,
+      fromEmail: isSwitch ? curEmail : "",
+      toEmail: isSwitch ? "workspace@gravity.dev" : curEmail,
+      source: "preview",
+      wallpaperId: resolvedWallpaperId,
+      wallpaperMeta,
+      at: now,
+      expiresAt: now + SPLASH_PENDING_TTL_MS
+    };
+    if (typeof pushHostSplashEvent !== "function") {
+      return { ok: false, error: "当前未连接 Antigravity 宿主窗口（CDP 未挂载）" };
+    }
+    const delivered = Boolean(
+      await pushHostSplashEvent({
+        event: ev,
+        config: { ...cfg, enabled: true },
+        builtins,
+        wallpaperMeta,
+        maskAccounts: Boolean(getAccountPrefs().maskAccounts)
+      })
+    );
+    if (!delivered) {
+      return { ok: false, error: "当前未连接 Antigravity 宿主窗口，请确认以引力启动模式打开后再预览" };
+    }
+    return { ok: true, event: ev };
+  }
+
+  function ackSplashEvent(eventIdRaw = "") {
+    const eventId = String(eventIdRaw || "").trim();
+    if (!pendingSplashEvent) return { ok: true, cleared: false };
+    if (!eventId || pendingSplashEvent.id === eventId) {
+      pendingSplashEvent = null;
+      return { ok: true, cleared: true };
+    }
+    return { ok: true, cleared: false };
   }
 
   function isDeprecatedPoolKey(keyOrLabel) {
@@ -2511,6 +3207,13 @@ export function initSuiteExtensions({
     });
     resetBreachStreak();
 
+    notifySplashAccountSwitch({
+      fromEmail,
+      toEmail,
+      reloadWindow: Boolean(cfg.reloadWindow),
+      source: "auto"
+    });
+
     if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
       waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
     } else if (
@@ -2925,7 +3628,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.42", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.43", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -3035,7 +3738,7 @@ export function initSuiteExtensions({
       let fetchMethod = "git";
       try {
         await new Promise((resolve, reject) => {
-          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }, (err, stdout, stderr) => {
+          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 180000, windowsHide: true }, (err, stdout, stderr) => {
             if (err) reject(new Error(String(stderr || stdout || err.message).slice(-600)));
             else resolve(stdout || "");
           });
@@ -3061,9 +3764,9 @@ export function initSuiteExtensions({
           try {
             const curlBin = process.platform === "win32" ? "curl.exe" : "curl";
             const curlArgs = process.platform === "win32"
-              ? ["-fsSL", "--ssl-no-revoke", "--max-time", "45", "-o", archivePath, url]
-              : ["-fsSL", "--max-time", "45", "-o", archivePath, url];
-            await execAsync(curlBin, curlArgs, { cwd: safeCwd, env: childEnv, timeout: 50000, windowsHide: true });
+              ? ["-fsSL", "--ssl-no-revoke", "--max-time", "180", "-o", archivePath, url]
+              : ["-fsSL", "--max-time", "180", "-o", archivePath, url];
+            await execAsync(curlBin, curlArgs, { cwd: safeCwd, env: childEnv, timeout: 185000, windowsHide: true });
             downloaded = true;
             break;
           } catch (cErr) {
@@ -3071,7 +3774,7 @@ export function initSuiteExtensions({
           }
           try {
             const ac = typeof AbortController === "function" ? new AbortController() : null;
-            const tm = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 45000) : null;
+            const tm = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 180000) : null;
             try {
               const resp = await fetch(url, { redirect: "follow", signal: ac ? ac.signal : undefined });
               if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -3110,7 +3813,7 @@ export function initSuiteExtensions({
                 "-Command",
                 `Expand-Archive -LiteralPath '${escPs(archivePath)}' -DestinationPath '${escPs(tmpDir)}' -Force; $sub = Get-ChildItem -LiteralPath '${escPs(tmpDir)}' -Directory | Select-Object -First 1; if ($sub) { Get-ChildItem -LiteralPath $sub.FullName -Force | Move-Item -Destination '${escPs(tmpDir)}' -Force; Remove-Item -LiteralPath $sub.FullName -Force }`
               ],
-              { cwd: safeCwd, env: childEnv, timeout: 45000, windowsHide: true }
+              { cwd: safeCwd, env: childEnv, timeout: 90000, windowsHide: true }
             );
           }
         } else {
@@ -4364,17 +5067,92 @@ sleep 0.8
     return { asarPath: null, exePath: runningExe, appPath };
   }
 
+  function restoreMacDockToNative() {
+    if (process.platform !== "darwin") return false;
+    const dockPlist = path.join(os.homedir(), "Library", "Preferences", "com.apple.dock.plist");
+    if (!fs.existsSync(dockPlist) || !fs.existsSync("/usr/bin/osascript")) return false;
+    const nativeApp = fs.existsSync("/Applications/Antigravity.app")
+      ? "/Applications/Antigravity.app"
+      : path.join(os.homedir(), "Applications", "Antigravity.app");
+    const tmpPlist = path.join(os.tmpdir(), `gravity-dock-restore-${process.pid}.plist`);
+    const jxa = [
+      'ObjC.import("Foundation");',
+      "function run(argv) {",
+      "  const outPath = argv[0]; const nativePath = argv[1];",
+      "  const task = $.NSTask.alloc.init;",
+      '  task.launchPath = "/usr/bin/defaults";',
+      '  task.arguments = ["export", "com.apple.dock", "-"];',
+      "  const pipe = $.NSPipe.pipe; task.standardOutput = pipe; task.launch;",
+      "  const data = pipe.fileHandleForReading.readDataToEndOfFile; task.waitUntilExit;",
+      '  if (task.terminationStatus !== 0 || !data || data.length === 0) return "error";',
+      "  const plist = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(data, $.NSPropertyListMutableContainersAndLeaves, Ref(), Ref());",
+      '  if (!plist) return "error";',
+      '  const apps = plist.objectForKey("persistent-apps"); if (!apps) return "unchanged";',
+      '  const nativeUrl = "file://" + nativePath.split("/").map(encodeURIComponent).join("/") + "/";',
+      "  let hasNative = false;",
+      "  for (let i = 0; i < apps.count; i++) {",
+      '    const td = apps.objectAtIndex(i).objectForKey("tile-data");',
+      '    const fd = td && td.objectForKey("file-data");',
+      '    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";',
+      '    if (decodeURIComponent(u).replace(/\\/+$/, "").endsWith("/Applications/Antigravity.app")) { hasNative = true; break; }',
+      "  }",
+      "  let changed = false, inserted = hasNative;",
+      "  for (let i = apps.count - 1; i >= 0; i--) {",
+      '    const td = apps.objectAtIndex(i).objectForKey("tile-data");',
+      '    const fd = td && td.objectForKey("file-data");',
+      '    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";',
+      '    const dec = decodeURIComponent(u).replace(/\\/+$/, "");',
+      '    if (dec.endsWith("/Applications/Antigravity Gravity.app") || dec.endsWith("/Applications/Antigravity Nebula.app") || dec.endsWith("/Applications/Antigravity Aura.app")) {',
+      "      if (inserted) { apps.removeObjectAtIndex(i); changed = true; }",
+      "      else {",
+      '        const tile = $.NSMutableDictionary.dictionary; tile.setObjectForKey("file-tile", "tile-type");',
+      "        const ntd = $.NSMutableDictionary.dictionary, nfd = $.NSMutableDictionary.dictionary;",
+      '        nfd.setObjectForKey(nativeUrl, "_CFURLString");',
+      '        nfd.setObjectForKey($.NSNumber.numberWithInt(15), "_CFURLStringType");',
+      '        ntd.setObjectForKey(nfd, "file-data"); ntd.setObjectForKey("Antigravity", "file-label");',
+      '        ntd.setObjectForKey("com.google.antigravity", "bundle-identifier");',
+      '        ntd.setObjectForKey($.NSNumber.numberWithInt(41), "file-type");',
+      '        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "dock-extra");',
+      '        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "is-beta");',
+      '        tile.setObjectForKey(ntd, "tile-data"); apps.replaceObjectAtIndexWithObject(i, tile);',
+      "        inserted = true; changed = true;",
+      "      }",
+      "    }",
+      "  }",
+      '  if (!changed) return "unchanged";',
+      "  const out = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(plist, $.NSPropertyListBinaryFormat_v1_0, 0, Ref());",
+      '  return (out && out.writeToFileAtomically(outPath, true)) ? "changed" : "error";',
+      "}"
+    ].join("\n");
+    try {
+      const res = execFileSync("/usr/bin/osascript", ["-l", "JavaScript", "-e", jxa, tmpPlist, nativeApp], {
+        cwd: getSafeExecCwd(),
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"]
+      }).trim();
+      if (res === "changed" && fs.existsSync(tmpPlist)) {
+        execFileSync("/usr/bin/defaults", ["import", "com.apple.dock", tmpPlist], { cwd: getSafeExecCwd(), timeout: 5000, stdio: "ignore" });
+        try { execFileSync("/usr/bin/killall", ["Dock"], { cwd: getSafeExecCwd(), timeout: 3000, stdio: "ignore" }); } catch {}
+        return true;
+      }
+    } catch {} finally {
+      try { fs.rmSync(tmpPlist, { force: true }); } catch {}
+    }
+    return false;
+  }
+
   function findWindowsShortcutsWithCdp() {
     if (process.platform !== "win32") return [];
     const ps = [
       "$ErrorActionPreference = 'SilentlyContinue'",
       "$wsh = New-Object -ComObject WScript.Shell",
-      "$roots = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'))",
+      "$roots = @([Environment]::GetFolderPath('Desktop'), (Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'), (Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar'), [Environment]::GetFolderPath('CommonDesktopDirectory'), (Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs'))",
       "foreach ($r in $roots) {",
       "  if ($r -and (Test-Path $r)) {",
       "    Get-ChildItem -Path $r -Filter '*Antigravity*.lnk' -Recurse | ForEach-Object {",
       "      $sc = $wsh.CreateShortcut($_.FullName)",
-      "      if ($sc.Arguments -match 'remote-debugging-port') { Write-Output $_.FullName }",
+      "      if (($sc.Arguments -match 'remote-debugging-port') -or ($sc.TargetPath -match 'Antigravity Gravity\\.exe$')) { Write-Output $_.FullName }",
       "    }",
       "  }",
       "}"
@@ -4394,15 +5172,28 @@ sleep 0.8
 
   function stripWindowsShortcutCdpArg(lnkPath) {
     if (process.platform !== "win32" || !lnkPath) return false;
-    const esc = String(lnkPath).replace(/'/g, "''");
+    const esc = (s) => String(s || "").replace(/'/g, "''");
+    const targetTxt = path.join(os.homedir(), ".gemini", "antigravity", "launcher", "launcher-target.txt");
+    const { exePath } = findAntigravityAsarAndExe();
+    const savedExe = fs.existsSync(targetTxt) ? String(fs.readFileSync(targetTxt, "utf8") || "").trim() : "";
+    const restoreExe = esc(savedExe || exePath || "");
     const ps = [
       "$ErrorActionPreference = 'Stop'",
-      `$p = '${esc}'`,
+      `$p = '${esc(lnkPath)}'`,
       "if (Test-Path -LiteralPath $p) {",
       "  $wsh = New-Object -ComObject WScript.Shell",
       "  $sc = $wsh.CreateShortcut($p)",
+      "  $dirty = $false",
       "  $next = ($sc.Arguments -replace '(?i)(^|\\s)--remote-debugging-port(=\\S+)?', ' ').Trim()",
-      "  if ($next -ne $sc.Arguments) { $sc.Arguments = $next; $sc.Save() }",
+      "  if ($next -ne $sc.Arguments) { $sc.Arguments = $next; $dirty = $true }",
+      `  if ($sc.TargetPath -match 'Antigravity Gravity\\.exe$' -and '${restoreExe}' -and (Test-Path -LiteralPath '${restoreExe}')) {`,
+      `    $sc.TargetPath = '${restoreExe}'`,
+      `    $sc.IconLocation = '${restoreExe},0'`,
+      `    $sc.WorkingDirectory = Split-Path -Parent '${restoreExe}'`,
+      "    $sc.Description = 'Antigravity'",
+      "    $dirty = $true",
+      "  }",
+      "  if ($dirty) { $sc.Save() }",
       "}"
     ].join("\n");
     try {
@@ -4555,10 +5346,20 @@ sleep 0.8
     }
 
     if (process.platform === "win32") {
+      const winLauncherDir = path.join(home, ".gemini", "antigravity", "launcher");
+      if (fs.existsSync(winLauncherDir)) {
+        pushItem({
+          category: "launcher",
+          label: "Windows 引力启动器目录 (Antigravity Gravity.exe)",
+          path: winLauncherDir,
+          action: "remove",
+          kind: "dir"
+        });
+      }
       for (const lnk of findWindowsShortcutsWithCdp()) {
         pushItem({
           category: "shortcut",
-          label: `移除快捷方式调试参数 (${path.basename(lnk)})`,
+          label: `还原快捷方式至官方 Antigravity (${path.basename(lnk)})`,
           path: lnk,
           action: "strip-cdp-arg",
           kind: "file"
@@ -4683,6 +5484,9 @@ ${relaunchLine}
       try { await disableThemeBeforeUninstall(); } catch {}
     }
     try { historyIndex.close(); } catch {}
+    if (process.platform === "darwin") {
+      try { restoreMacDockToNative(); } catch {}
+    }
 
     const removed = [];
     const restored = [];
@@ -4791,6 +5595,21 @@ ${relaunchLine}
     }
 
     const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    if (urlObj.pathname === "/api/suite-splash/media" && req.method === "GET") {
+      const m = readSplashMedia(urlObj.searchParams.get("id") || "");
+      if (!m.ok) {
+        res.writeHead(m.status || 404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ ok: false, error: m.error || "壁纸文件不存在" }));
+        return;
+      }
+      res.writeHead(200, {
+        "Content-Type": m.mime,
+        "Cache-Control": "public, max-age=31536000, immutable"
+      });
+      res.end(m.buffer);
+      return;
+    }
+
     let bodyObj = {};
     if (req.method === "POST") {
       const raw = await new Promise((resolve) => {
@@ -4856,6 +5675,12 @@ ${relaunchLine}
         result = getAccountPrefs();
       } else if (urlObj.pathname === "/api/suite-account-prefs" && req.method === "POST") {
         result = saveAccountPrefs(bodyObj);
+      } else if (urlObj.pathname === "/api/suite-splash" && req.method === "GET") {
+        result = getSplashState();
+      } else if (urlObj.pathname === "/api/suite-splash" && req.method === "POST") {
+        result = saveSplashConfig(bodyObj);
+      } else if (urlObj.pathname === "/api/suite-splash/ack" && req.method === "POST") {
+        result = ackSplashEvent(bodyObj.eventId);
       } else if (urlObj.pathname === "/api/suite-tps-monitor" && req.method === "GET") {
         result = getTpsMonitorState();
       } else if (urlObj.pathname === "/api/suite-tps-monitor" && req.method === "POST") {
@@ -5090,6 +5915,27 @@ ${relaunchLine}
     Oe.api("/api/suite-auto-compact", (e) => saveAutoCompactState(parseBody(e)), "POST");
     Oe.api("/api/suite-account-prefs", () => getAccountPrefs(), "GET");
     Oe.api("/api/suite-account-prefs", (e) => saveAccountPrefs(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash", () => getSplashState(), "GET");
+    Oe.api("/api/suite-splash", (e) => saveSplashConfig(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/upload", (e) => uploadSplashWallpaper(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/delete", (e) => deleteSplashWallpaper(parseBody(e)?.id), "POST");
+    Oe.api("/api/suite-splash/preview", async (e) => await previewSplashAnimation(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/ack", (e) => ackSplashEvent(parseBody(e)?.eventId), "POST");
+    Oe.api("/api/suite-splash/media", (e, req) => {
+      const id = String(e?.id || (req?.url ? new URL(String(req.url), "http://127.0.0.1").searchParams.get("id") : "") || "");
+      const m = readSplashMedia(id);
+      if (!m.ok) {
+        return new ResponseClass(JSON.stringify({ ok: false, error: m.error || "壁纸文件不存在" }), {
+          contentType: "application/json; charset=utf-8",
+          status: m.status || 404
+        });
+      }
+      return new ResponseClass(m.buffer, {
+        contentType: m.mime,
+        status: 200,
+        headers: { "Cache-Control": "public, max-age=31536000, immutable" }
+      });
+    }, "GET");
     Oe.api("/api/suite-tps-monitor", () => getTpsMonitorState(), "GET");
     Oe.api("/api/suite-tps-monitor", (e) => saveTpsMonitorState(parseBody(e)), "POST");
     Oe.api("/api/suite-relaunch-cdp", () => relaunchAntigravityWithCdp(), "POST");
@@ -5171,6 +6017,15 @@ ${relaunchLine}
     getQuotaCache: () => cachedQuota,
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
+    getSplashBootstrapPayload,
+    notifySplashAccountSwitch,
+    getSplashState,
+    saveSplashConfig,
+    uploadSplashWallpaper,
+    deleteSplashWallpaper,
+    readSplashMedia,
+    previewSplashAnimation,
+    ackSplashEvent,
     getAuthoritativeActiveEmail,
     waitForLsAccountAdoptionAndReload,
     triggerLsAuthSync,

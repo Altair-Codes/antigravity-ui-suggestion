@@ -115,6 +115,117 @@ if [ "$AUTO_YES" -ne 1 ]; then
   esac
 fi
 
+restore_mac_dock_to_native() {
+  if [ "${GRAVITY_SKIP_DOCK_SYNC:-0}" = "1" ]; then
+    return 0
+  fi
+  local dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
+  if [ ! -f "$dock_plist" ] || [ ! -x /usr/bin/osascript ]; then
+    return 0
+  fi
+  local native_app="/Applications/Antigravity.app"
+  [ -d "$native_app" ] || native_app="$HOME/Applications/Antigravity.app"
+  local tmp_plist
+  tmp_plist="$(mktemp -t gravity-dock-restore.XXXXXX.plist)"
+  local result
+  result="$(/usr/bin/osascript -l JavaScript - "$tmp_plist" "$native_app" <<'JXA' 2>/dev/null || echo "error"
+ObjC.import("Foundation");
+function run(argv) {
+  const outPath = argv[0];
+  const nativePath = argv[1];
+  const task = $.NSTask.alloc.init;
+  task.launchPath = "/usr/bin/defaults";
+  task.arguments = ["export", "com.apple.dock", "-"];
+  const pipe = $.NSPipe.pipe;
+  task.standardOutput = pipe;
+  task.launch;
+  const data = pipe.fileHandleForReading.readDataToEndOfFile;
+  task.waitUntilExit;
+  if (task.terminationStatus !== 0 || !data || data.length === 0) return "error";
+  const fmt = Ref();
+  const err = Ref();
+  const plist = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(
+    data,
+    $.NSPropertyListMutableContainersAndLeaves,
+    fmt,
+    err
+  );
+  if (!plist) return "error";
+  const apps = plist.objectForKey("persistent-apps");
+  if (!apps) return "unchanged";
+
+  const nativeUrl = "file://" + nativePath.split("/").map(encodeURIComponent).join("/") + "/";
+  let hasNative = false;
+  for (let i = 0; i < apps.count; i++) {
+    const td = apps.objectAtIndex(i).objectForKey("tile-data");
+    const fd = td && td.objectForKey("file-data");
+    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";
+    const decoded = decodeURIComponent(u).replace(/\/+$/, "");
+    if (decoded.endsWith("/Applications/Antigravity.app")) {
+      hasNative = true;
+      break;
+    }
+  }
+
+  let changed = false;
+  let inserted = hasNative;
+  for (let i = apps.count - 1; i >= 0; i--) {
+    const td = apps.objectAtIndex(i).objectForKey("tile-data");
+    const fd = td && td.objectForKey("file-data");
+    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";
+    const decoded = decodeURIComponent(u).replace(/\/+$/, "");
+    const isGravity =
+      decoded.endsWith("/Applications/Antigravity Gravity.app") ||
+      decoded.endsWith("/Applications/Antigravity Nebula.app") ||
+      decoded.endsWith("/Applications/Antigravity Aura.app");
+    if (isGravity) {
+      if (inserted) {
+        apps.removeObjectAtIndex(i);
+        changed = true;
+      } else {
+        const tile = $.NSMutableDictionary.dictionary;
+        tile.setObjectForKey("file-tile", "tile-type");
+        const ntd = $.NSMutableDictionary.dictionary;
+        const nfd = $.NSMutableDictionary.dictionary;
+        nfd.setObjectForKey(nativeUrl, "_CFURLString");
+        nfd.setObjectForKey($.NSNumber.numberWithInt(15), "_CFURLStringType");
+        ntd.setObjectForKey(nfd, "file-data");
+        ntd.setObjectForKey("Antigravity", "file-label");
+        ntd.setObjectForKey("com.google.antigravity", "bundle-identifier");
+        ntd.setObjectForKey($.NSNumber.numberWithInt(41), "file-type");
+        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "dock-extra");
+        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "is-beta");
+        tile.setObjectForKey(ntd, "tile-data");
+        apps.replaceObjectAtIndexWithObject(i, tile);
+        inserted = true;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return "unchanged";
+  const outErr = Ref();
+  const outData = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(
+    plist,
+    $.NSPropertyListBinaryFormat_v1_0,
+    0,
+    outErr
+  );
+  if (!outData || !outData.writeToFileAtomically(outPath, true)) return "error";
+  return "changed";
+}
+JXA
+)"
+  if [ "$result" = "changed" ] && [ -s "$tmp_plist" ]; then
+    if /usr/bin/defaults import com.apple.dock "$tmp_plist" >/dev/null 2>&1; then
+      /usr/bin/killall Dock >/dev/null 2>&1 || true
+      echo "  ✓ 已将 macOS Dock 固定项还原为官方 Antigravity.app"
+    fi
+  fi
+  rm -f "$tmp_plist"
+}
+
+restore_mac_dock_to_native
+
 for p in ${REMOVE_TARGETS[@]+"${REMOVE_TARGETS[@]}"}; do
   rm -rf -- "$p"
   echo "  ✓ 已删除: $p"

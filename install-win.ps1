@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.42 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.43 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeExe = ""
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
@@ -144,7 +144,7 @@ if (Test-Path $VerFile) {
   Copy-Item -Force $VerFile (Join-Path $GravityUserSeedDst "suite-version.json")
 }
 
-# 4. 为桌面、开始菜单、任务栏固定图标与公共目录的 Antigravity 快捷方式加上 --remote-debugging-port=0（热更新同样同步修补）
+# 4. 保持桌面、开始菜单、任务栏固定图标与公共目录快捷方式直接指向官方 Antigravity.exe（避免双任务栏图标），并附带 --remote-debugging-port=0
 try {
   $WshShell = New-Object -ComObject WScript.Shell
   $lnkRoots = @(
@@ -154,24 +154,100 @@ try {
     [Environment]::GetFolderPath("CommonDesktopDirectory"),
     (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs")
   )
+
+  # 探测官方 Antigravity.exe 真实路径（用于还原旧版 Antigravity Gravity.exe 快捷方式）
+  $nativeExe = ""
+  try {
+    $runningProc = Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($runningProc -and $runningProc.Path -and (Test-Path -LiteralPath $runningProc.Path)) {
+      $nativeExe = $runningProc.Path
+    }
+  } catch {}
+  if (-not $nativeExe) {
+    $savedTargetTxt = Join-Path $env:USERPROFILE ".gemini\antigravity\launcher\launcher-target.txt"
+    if (Test-Path -LiteralPath $savedTargetTxt) {
+      try {
+        $savedPath = (Get-Content -LiteralPath $savedTargetTxt -Raw -Encoding UTF8).Trim()
+        if ($savedPath -and (Test-Path -LiteralPath $savedPath) -and ($savedPath -notmatch 'Antigravity Gravity\.exe$')) {
+          $nativeExe = $savedPath
+        }
+      } catch {}
+    }
+  }
+  if (-not $nativeExe) {
+    $exeCandidates = @()
+    if ($env:LOCALAPPDATA) {
+      $exeCandidates += (Join-Path $env:LOCALAPPDATA "Programs\Antigravity\Antigravity.exe")
+      $exeCandidates += (Join-Path $env:LOCALAPPDATA "Programs\antigravity\Antigravity.exe")
+      $exeCandidates += (Join-Path $env:LOCALAPPDATA "Programs\Google Antigravity\Antigravity.exe")
+    }
+    if ($env:ProgramFiles) {
+      $exeCandidates += (Join-Path $env:ProgramFiles "Antigravity\Antigravity.exe")
+      $exeCandidates += (Join-Path $env:ProgramFiles "Google Antigravity\Antigravity.exe")
+    }
+    if (${env:ProgramFiles(x86)}) {
+      $exeCandidates += (Join-Path ${env:ProgramFiles(x86)} "Antigravity\Antigravity.exe")
+    }
+    foreach ($ec in $exeCandidates) {
+      if ($ec -and (Test-Path -LiteralPath $ec)) { $nativeExe = $ec; break }
+    }
+  }
+  if (-not $nativeExe) {
+    foreach ($root in $lnkRoots) {
+      if ($root -and (Test-Path -LiteralPath $root)) {
+        $found = Get-ChildItem -Path $root -Filter "*Antigravity*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+          try {
+            $sc = $WshShell.CreateShortcut($_.FullName)
+            if ($sc.TargetPath -and ($sc.TargetPath -notmatch 'Antigravity Gravity\.exe$') -and (Test-Path -LiteralPath $sc.TargetPath)) {
+              $sc.TargetPath
+            }
+          } catch {}
+        } | Select-Object -First 1
+        if ($found) { $nativeExe = $found; break }
+      }
+    }
+  }
+
+  $restoredCount = 0
+  $patchedCount = 0
   foreach ($root in $lnkRoots) {
     if ($root -and (Test-Path $root)) {
       Get-ChildItem -Path $root -Filter "*Antigravity*.lnk" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
         try {
           $sc = $WshShell.CreateShortcut($_.FullName)
+          $dirty = $false
+          if ($sc.TargetPath -match 'Antigravity Gravity\.exe$') {
+            if ($nativeExe) {
+              $sc.TargetPath = $nativeExe
+              $sc.IconLocation = "$nativeExe,0"
+              $sc.WorkingDirectory = Split-Path -Parent $nativeExe
+              $sc.Description = "Antigravity"
+              $dirty = $true
+              $restoredCount++
+            }
+          }
           if ($sc.Arguments -notmatch "remote-debugging-port") {
             $sc.Arguments = (($sc.Arguments + " --remote-debugging-port=0").Trim())
+            $dirty = $true
+            $patchedCount++
+          }
+          if ($dirty) {
             $sc.Save()
           }
         } catch {}
       }
     }
   }
+  if ($restoredCount -gt 0) {
+    Write-Host "  • 已将 $restoredCount 个旧版 Antigravity Gravity.exe 快捷方式还原为官方 Antigravity.exe（保持单一任务栏图标）" -ForegroundColor Gray
+  } elseif ($patchedCount -gt 0) {
+    Write-Host "  • 已为 $patchedCount 个官方 Antigravity.exe 快捷方式补充 --remote-debugging-port=0" -ForegroundColor Gray
+  }
 } catch {}
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.42) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.43) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
   exit 0
 }
 
@@ -268,4 +344,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.42) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.43) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green

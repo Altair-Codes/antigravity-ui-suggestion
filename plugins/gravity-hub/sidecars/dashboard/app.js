@@ -5411,6 +5411,605 @@
   renderTpsMonitorSection();
   bindDataTooltips(document.body);
 
+  // ===== GPT / 星海流光聚焦启动与切号动画 + 内置 100 款 4K/2K 与自定义壁纸库 =====
+  let splashState = {
+    enabled: false,
+    style: "starlight",
+    onStartup: true,
+    onAccountSwitch: true,
+    activeWallpaperId: "",
+    randomOnTrigger: false,
+    fitMode: "cover",
+    overlayDim: 48,
+    overlayBlur: 0,
+    durationMs: 5000,
+    wallpapers: []
+  };
+  let splashBuiltins = [];
+  let splashCategoryFilter = "all";
+  let splashSearchQuery = "";
+  let splashMaxBytes = 16 * 1024 * 1024;
+  let splashMaxWallpapers = 20;
+  let splashCustomThumbUrls = [];
+  const splashThumbCache = new Map();
+  let splashThumbObserver = null;
+
+  function revokeSplashThumbs() {
+    if (splashThumbObserver) {
+      try { splashThumbObserver.disconnect(); } catch {}
+      splashThumbObserver = null;
+    }
+    while (splashCustomThumbUrls.length > 0) {
+      const u = splashCustomThumbUrls.pop();
+      try { URL.revokeObjectURL(u); } catch {}
+    }
+  }
+
+  function formatSplashBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${n} B`;
+  }
+
+  function loadSplashThumbIntoImg(imgEl, isBuiltin) {
+    if (!imgEl || !imgEl.isConnected) return;
+    const id = imgEl.getAttribute("data-thumb-id");
+    if (!id || imgEl.dataset.thumbLoaded === "1" || imgEl.dataset.thumbLoading === "1") return;
+    if (isBuiltin && splashThumbCache.has(id)) {
+      imgEl.src = splashThumbCache.get(id);
+      imgEl.dataset.thumbLoaded = "1";
+      return;
+    }
+    imgEl.dataset.thumbLoading = "1";
+    const mediaUrl = `/api/suite-splash/media?id=${encodeURIComponent(id)}`;
+    apiFetch(mediaUrl, { method: "GET" })
+      .then((res) => (res && res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob) return;
+        try {
+          const objUrl = URL.createObjectURL(blob);
+          if (isBuiltin) {
+            splashThumbCache.set(id, objUrl);
+          } else {
+            splashCustomThumbUrls.push(objUrl);
+          }
+          if (imgEl.isConnected) {
+            imgEl.src = objUrl;
+            imgEl.dataset.thumbLoaded = "1";
+          }
+        } catch {
+          if (imgEl.isConnected) {
+            imgEl.src = mediaUrl;
+            imgEl.dataset.thumbLoaded = "1";
+          }
+        }
+      })
+      .catch(() => {
+        if (imgEl.isConnected) imgEl.src = mediaUrl;
+      })
+      .finally(() => {
+        delete imgEl.dataset.thumbLoading;
+      });
+  }
+
+  function attachSplashThumbLoader(containerEl, isBuiltin = false) {
+    if (!containerEl) return;
+    const imgs = Array.from(containerEl.querySelectorAll("img[data-thumb-id]"));
+    if (imgs.length === 0) return;
+    if (!isBuiltin || typeof IntersectionObserver !== "function") {
+      imgs.forEach((imgEl) => loadSplashThumbIntoImg(imgEl, isBuiltin));
+      return;
+    }
+    const pending = [];
+    for (const imgEl of imgs) {
+      const id = imgEl.getAttribute("data-thumb-id");
+      if (id && splashThumbCache.has(id)) {
+        imgEl.src = splashThumbCache.get(id);
+        imgEl.dataset.thumbLoaded = "1";
+      } else {
+        pending.push(imgEl);
+      }
+    }
+    if (pending.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const target = entry.target;
+          observer.unobserve(target);
+          loadSplashThumbIntoImg(target, true);
+        }
+      },
+      { root: containerEl, rootMargin: "240px 0px" }
+    );
+    splashThumbObserver = observer;
+    pending.forEach((imgEl) => observer.observe(imgEl));
+  }
+
+  function renderSplashSection() {
+    const enabledEl = document.getElementById("nb-splash-enabled");
+    const onStartupEl = document.getElementById("nb-splash-on-startup");
+    const onSwitchEl = document.getElementById("nb-splash-on-switch");
+    const randomEl = document.getElementById("nb-splash-random");
+    const dimEl = document.getElementById("nb-splash-dim");
+    const dimValEl = document.getElementById("nb-splash-dim-val");
+    const blurEl = document.getElementById("nb-splash-blur");
+    const blurValEl = document.getElementById("nb-splash-blur-val");
+    const badgeEl = document.getElementById("nb-splash-status-badge");
+    const emptyAlertEl = document.getElementById("nb-splash-empty-alert");
+    const bodyEl = document.getElementById("nb-splash-body");
+    const builtinCountBadgeEl = document.getElementById("nb-splash-builtin-count-badge");
+    const countBadgeEl = document.getElementById("nb-splash-count-badge");
+    const builtinGalleryEl = document.getElementById("nb-splash-builtin-gallery");
+    const galleryEl = document.getElementById("nb-splash-gallery");
+
+    const wallpapers = Array.isArray(splashState.wallpapers) ? splashState.wallpapers : [];
+    const builtins = Array.isArray(splashBuiltins) ? splashBuiltins : [];
+    const totalAvailable = wallpapers.length + builtins.length;
+    if (enabledEl) enabledEl.checked = Boolean(splashState.enabled);
+    if (onStartupEl) onStartupEl.checked = splashState.onStartup !== false;
+    if (onSwitchEl) onSwitchEl.checked = splashState.onAccountSwitch !== false;
+    if (randomEl) randomEl.checked = Boolean(splashState.randomOnTrigger);
+    if (dimEl) dimEl.value = String(Number(splashState.overlayDim) || 0);
+    if (dimValEl) dimValEl.textContent = `${Number(splashState.overlayDim) || 0}%`;
+    if (blurEl) blurEl.value = String(Number(splashState.overlayBlur) || 0);
+    if (blurValEl) blurValEl.textContent = `${Number(splashState.overlayBlur) || 0}px`;
+
+    const curStyle = splashState.style === "classic" ? "classic" : "starlight";
+    document.querySelectorAll("#nb-splash-style-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.style === curStyle);
+    });
+    const catCounts = { all: builtins.length };
+    for (const b of builtins) {
+      const c = String(b.category || "");
+      if (c) catCounts[c] = (catCounts[c] || 0) + 1;
+    }
+    document.querySelectorAll("#nb-splash-cat-seg button").forEach((b) => {
+      const cat = b.dataset.cat || "all";
+      if (!b.dataset.baseLabel) {
+        b.dataset.baseLabel = String(b.textContent || "").replace(/\s*\(\d+\)\s*$/, "").trim();
+      }
+      b.textContent = `${b.dataset.baseLabel} (${catCounts[cat] || 0})`;
+      b.classList.toggle("active", cat === splashCategoryFilter);
+    });
+    document.querySelectorAll("#nb-splash-fit-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.fit === (splashState.fitMode === "contain" ? "contain" : "cover"));
+    });
+    const durStr = String(Number(splashState.durationMs) || 5000);
+    document.querySelectorAll("#nb-splash-duration-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.duration === durStr);
+    });
+
+    if (badgeEl) {
+      if (!splashState.enabled) {
+        badgeEl.textContent = "默认关闭 · 原生启动";
+        badgeEl.className = "nb-badge";
+      } else if (totalAvailable === 0) {
+        badgeEl.textContent = "已开启 · 待添加壁纸";
+        badgeEl.className = "nb-badge warn";
+      } else {
+        badgeEl.textContent = `已启用 · ${builtins.length} 内置${wallpapers.length > 0 ? ` + ${wallpapers.length} 自定义` : ""}`;
+        badgeEl.className = "nb-badge ok";
+      }
+    }
+    if (emptyAlertEl) {
+      emptyAlertEl.style.display = splashState.enabled && totalAvailable === 0 ? "block" : "none";
+    }
+    if (bodyEl) {
+      bodyEl.classList.toggle("is-dimmed", !splashState.enabled);
+    }
+    if (builtinCountBadgeEl) {
+      builtinCountBadgeEl.textContent = `${builtins.length} 款`;
+    }
+    if (countBadgeEl) {
+      countBadgeEl.textContent = `${wallpapers.length} / ${splashMaxWallpapers}`;
+    }
+
+    revokeSplashThumbs();
+
+    // 渲染内置精选壁纸库（分类 + 搜索联合过滤 + 视口懒加载）
+    if (builtinGalleryEl) {
+      const qTerms = String(splashSearchQuery || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const filtered = builtins.filter((b) => {
+        if (splashCategoryFilter !== "all" && b.category !== splashCategoryFilter) return false;
+        if (qTerms.length === 0) return true;
+        const hay = `${b.name || ""} ${b.categoryLabel || ""} ${b.enTag || ""} ${b.greeting || ""} ${b.tags || ""}`.toLowerCase();
+        return qTerms.every((t) => hay.includes(t));
+      });
+      if (filtered.length === 0) {
+        builtinGalleryEl.innerHTML = `<div class="nb-splash-gallery-empty">${qTerms.length > 0 ? "未找到匹配的壁纸，请尝试其他角色或元素关键词。" : "当前分类暂无内置壁纸。"}</div>`;
+      } else {
+        builtinGalleryEl.innerHTML = filtered
+          .map((item) => {
+            const isActive = item.id === splashState.activeWallpaperId;
+            return `
+              <div class="nb-splash-item ${isActive ? "is-active" : ""}" data-builtin-id="${esc(item.id)}" role="button" tabindex="0" style="--wp-accent:${esc(item.accent || "#8ab4f8")}" title="${esc(item.name)} — ${esc(item.tags || item.greeting || "")}">
+                <div class="nb-splash-thumb-wrap">
+                  <img class="nb-splash-thumb" data-thumb-id="${esc(item.id)}" alt="${esc(item.name)}" loading="lazy" decoding="async" />
+                  <span class="nb-splash-cat-tag">${esc(item.categoryLabel || "精选")}</span>
+                  ${isActive ? `<span class="nb-splash-active-tag">当前</span>` : ""}
+                </div>
+                <div class="nb-splash-item-meta">
+                  <div class="nb-splash-item-name">${esc(item.name)}</div>
+                  <div class="nb-splash-item-sub">${esc(item.tags || item.greeting || "")}</div>
+                </div>
+                <div class="nb-splash-item-actions">
+                  <button type="button" class="nb-mini-btn" data-wp-preview="${esc(item.id)}">▶ 预览</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+        attachSplashThumbLoader(builtinGalleryEl, true);
+
+        builtinGalleryEl.querySelectorAll(".nb-splash-item[data-builtin-id]").forEach((card) => {
+          card.addEventListener("click", (ev) => {
+            if (ev.target?.closest?.("button")) return;
+            const id = card.dataset.builtinId;
+            if (id && id !== splashState.activeWallpaperId) {
+              saveSplashPatch({ activeWallpaperId: id }, "已切换当前启动与切号壁纸");
+            }
+          });
+        });
+        builtinGalleryEl.querySelectorAll("button[data-wp-preview]").forEach((btn) => {
+          btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            triggerSplashPreview("startup", btn.dataset.wpPreview || "");
+          });
+        });
+      }
+    }
+
+    // 渲染用户自定义上传壁纸库
+    if (!galleryEl) return;
+    if (wallpapers.length === 0) {
+      galleryEl.innerHTML = `<div class="nb-splash-gallery-empty">暂无自定义壁纸，可直接使用上方 ${builtins.length} 款内置精选壁纸或点击「选择图片」导入 PNG / JPG / GIF / WebP。</div>`;
+      return;
+    }
+
+    galleryEl.innerHTML = wallpapers
+      .map((item) => {
+        const isActive = item.id === splashState.activeWallpaperId;
+        const extLabel = String(item.ext || "").replace(/^\./, "").toUpperCase() || "IMG";
+        return `
+          <div class="nb-splash-item ${isActive ? "is-active" : ""}" data-wp-id="${esc(item.id)}" role="button" tabindex="0" title="${esc(item.name)}">
+            <div class="nb-splash-thumb-wrap">
+              <img class="nb-splash-thumb" data-thumb-id="${esc(item.id)}" alt="${esc(item.name)}" loading="lazy" />
+              <span class="nb-splash-ext-tag">${esc(extLabel)}</span>
+              ${isActive ? `<span class="nb-splash-active-tag">当前</span>` : ""}
+            </div>
+            <div class="nb-splash-item-meta">
+              <div class="nb-splash-item-name">${esc(item.name)}</div>
+              <div class="nb-splash-item-sub">${esc(formatSplashBytes(item.size))}</div>
+            </div>
+            <div class="nb-splash-item-actions">
+              <button type="button" class="nb-mini-btn" data-wp-preview="${esc(item.id)}">预览</button>
+              <button type="button" class="nb-mini-btn danger" data-wp-delete="${esc(item.id)}">移除</button>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    attachSplashThumbLoader(galleryEl, false);
+
+    galleryEl.querySelectorAll(".nb-splash-item[data-wp-id]").forEach((card) => {
+      card.addEventListener("click", (ev) => {
+        if (ev.target?.closest?.("button")) return;
+        const id = card.dataset.wpId;
+        if (id && id !== splashState.activeWallpaperId) {
+          saveSplashPatch({ activeWallpaperId: id }, "已切换当前启动与切号壁纸");
+        }
+      });
+    });
+
+    galleryEl.querySelectorAll("button[data-wp-preview]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        triggerSplashPreview("startup", btn.dataset.wpPreview || "");
+      });
+    });
+
+    galleryEl.querySelectorAll("button[data-wp-delete]").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const id = btn.dataset.wpDelete;
+        if (!id) return;
+        if (btn.dataset.confirm !== "1") {
+          btn.dataset.confirm = "1";
+          btn.textContent = "确认移除?";
+          setTimeout(() => {
+            if (btn.isConnected && btn.dataset.confirm === "1") {
+              delete btn.dataset.confirm;
+              btn.textContent = "移除";
+            }
+          }, 2600);
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const r = await apiFetch("/api/suite-splash/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id })
+          });
+          const j = await r.json().catch(() => null);
+          if (j && j.ok && j.config) {
+            splashState = j.config;
+            if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
+            renderSplashSection();
+            showToast("已移除该壁纸");
+          } else {
+            showToast(`移除失败：${j?.error || "未知错误"}`);
+          }
+        } catch {
+          showToast("移除壁纸请求失败");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  async function loadSplashConfig() {
+    try {
+      const r = await apiFetch("/api/suite-splash", { method: "GET" });
+      if (!r || !r.ok) return;
+      const j = await r.json().catch(() => null);
+      if (j && j.ok && j.config) {
+        splashState = j.config;
+        if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
+        if (Number(j.maxFileBytes) > 0) splashMaxBytes = Number(j.maxFileBytes);
+        if (Number(j.maxWallpapers) > 0) splashMaxWallpapers = Number(j.maxWallpapers);
+        renderSplashSection();
+      }
+    } catch {}
+  }
+
+  async function saveSplashPatch(patch, toastMsg) {
+    try {
+      const r = await apiFetch("/api/suite-splash", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch)
+      });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok && j.config) {
+        splashState = j.config;
+        if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
+        renderSplashSection();
+        if (toastMsg) showToast(toastMsg);
+        return true;
+      }
+      showToast(`保存失败：${j?.error || "未知错误"}`);
+    } catch {
+      showToast("保存启动动画配置失败");
+    }
+    return false;
+  }
+
+  async function triggerSplashPreview(kind, wallpaperId = "") {
+    try {
+      const r = await apiFetch("/api/suite-splash/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind, wallpaperId })
+      });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok) {
+        showToast(kind === "account-switch" ? "⇄ 已在主窗口播放切号动画预览" : "▶ 已在主窗口播放启动动画预览");
+      } else {
+        showToast(j?.error || "预览失败：请先以引力模式打开主窗口");
+      }
+    } catch {
+      showToast("发送预览请求失败");
+    }
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("读取图片文件失败"));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadSplashFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+    let successCount = 0;
+    let lastError = "";
+    for (const file of files) {
+      if (file.size > splashMaxBytes) {
+        lastError = `${file.name} 超过体积上限（最大 ${Math.round(splashMaxBytes / (1024 * 1024))} MB）`;
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const r = await apiFetch("/api/suite-splash/upload", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: file.name,
+            mime: file.type || "",
+            dataBase64: dataUrl,
+            setActive: true
+          })
+        });
+        const j = await r.json().catch(() => null);
+        if (j && j.ok && j.config) {
+          splashState = j.config;
+          if (Array.isArray(j.builtins)) splashBuiltins = j.builtins;
+          successCount++;
+        } else {
+          lastError = j?.error || `${file.name} 导入失败`;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : "读取文件失败";
+      }
+    }
+    renderSplashSection();
+    if (successCount > 0 && !lastError) {
+      showToast(`✨ 已导入 ${successCount} 张自定义壁纸`);
+    } else if (successCount > 0 && lastError) {
+      showToast(`已导入 ${successCount} 张；部分失败：${lastError}`);
+    } else if (lastError) {
+      showToast(lastError);
+    }
+  }
+
+  document.getElementById("nb-splash-enabled")?.addEventListener("change", async (e) => {
+    const on = Boolean(e.currentTarget.checked);
+    const hasWp = (Array.isArray(splashState.wallpapers) && splashState.wallpapers.length > 0) || splashBuiltins.length > 0;
+    const msg = on
+      ? (hasWp ? "✨ 已开启星海启动与切号动画" : "已开启启动动画：请选择或拖入本地 PNG / JPG / GIF 壁纸")
+      : "已关闭启动与切号动画（恢复原生启动）";
+    const ok = await saveSplashPatch({ enabled: on }, msg);
+    if (ok && on && !hasWp) {
+      document.getElementById("nb-splash-dropzone")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  });
+  document.querySelectorAll("#nb-splash-style-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const style = btn.dataset.style === "classic" ? "classic" : "starlight";
+      saveSplashPatch({ style }, style === "starlight" ? "✨ 已切换为星海流光聚焦（全彩丝滑过渡）" : "◎ 已切换为极简居中光环");
+    });
+  });
+  document.querySelectorAll("#nb-splash-cat-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      splashCategoryFilter = btn.dataset.cat || "all";
+      renderSplashSection();
+    });
+  });
+  let splashSearchTimer = null;
+  document.getElementById("nb-splash-builtin-search")?.addEventListener("input", (e) => {
+    const val = String(e.currentTarget.value || "");
+    clearTimeout(splashSearchTimer);
+    splashSearchTimer = setTimeout(() => {
+      splashSearchQuery = val;
+      renderSplashSection();
+    }, 120);
+  });
+  document.getElementById("nb-splash-on-startup")?.addEventListener("change", (e) => {
+    saveSplashPatch({ onStartup: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启启动动画" : "已关闭启动动画");
+  });
+  document.getElementById("nb-splash-on-switch")?.addEventListener("change", (e) => {
+    saveSplashPatch({ onAccountSwitch: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启切号过渡动画" : "已关闭切号过渡动画");
+  });
+  document.getElementById("nb-splash-random")?.addEventListener("change", (e) => {
+    saveSplashPatch({ randomOnTrigger: Boolean(e.currentTarget.checked) }, e.currentTarget.checked ? "已开启每次随机切换壁纸" : "已固定使用当前选中壁纸");
+  });
+  document.querySelectorAll("#nb-splash-fit-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fitMode = btn.dataset.fit === "contain" ? "contain" : "cover";
+      saveSplashPatch({ fitMode }, fitMode === "contain" ? "壁纸已设为完整居中" : "壁纸已设为铺满裁切");
+    });
+  });
+  document.querySelectorAll("#nb-splash-duration-seg button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const durationMs = Number(btn.dataset.duration) || 5000;
+      saveSplashPatch({ durationMs }, `动画停留时长已设为 ${(durationMs / 1000).toFixed(1)}s`);
+    });
+  });
+  let splashDimTimer = null;
+  document.getElementById("nb-splash-dim")?.addEventListener("input", (e) => {
+    const v = Number(e.currentTarget.value) || 0;
+    const valEl = document.getElementById("nb-splash-dim-val");
+    if (valEl) valEl.textContent = `${v}%`;
+    clearTimeout(splashDimTimer);
+    splashDimTimer = setTimeout(() => {
+      saveSplashPatch({ overlayDim: v }, `背景暗度已设为 ${v}%`);
+    }, 240);
+  });
+  let splashBlurTimer = null;
+  document.getElementById("nb-splash-blur")?.addEventListener("input", (e) => {
+    const v = Number(e.currentTarget.value) || 0;
+    const valEl = document.getElementById("nb-splash-blur-val");
+    if (valEl) valEl.textContent = `${v}px`;
+    clearTimeout(splashBlurTimer);
+    splashBlurTimer = setTimeout(() => {
+      saveSplashPatch({ overlayBlur: v }, `背景虚化已设为 ${v}px`);
+    }, 240);
+  });
+  document.getElementById("nb-btn-splash-preview-startup")?.addEventListener("click", () => triggerSplashPreview("startup"));
+  document.getElementById("nb-btn-splash-preview-switch")?.addEventListener("click", () => triggerSplashPreview("account-switch"));
+
+  const splashFileInput = document.getElementById("nb-splash-file-input");
+  const splashDropzone = document.getElementById("nb-splash-dropzone");
+  document.getElementById("nb-btn-splash-pick")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    splashFileInput?.click();
+  });
+  splashDropzone?.addEventListener("click", () => splashFileInput?.click());
+  splashDropzone?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      splashFileInput?.click();
+    }
+  });
+  splashFileInput?.addEventListener("change", (e) => {
+    const files = e.currentTarget.files;
+    if (files && files.length > 0) uploadSplashFiles(files);
+    e.currentTarget.value = "";
+  });
+  if (splashDropzone) {
+    ["dragenter", "dragover"].forEach((evt) => {
+      splashDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        splashDropzone.classList.add("is-dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((evt) => {
+      splashDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (evt === "dragleave" && splashDropzone.contains(e.relatedTarget)) return;
+        splashDropzone.classList.remove("is-dragover");
+      });
+    });
+    splashDropzone.addEventListener("drop", (e) => {
+      const files = e.dataTransfer?.files;
+      if (files && files.length > 0) uploadSplashFiles(files);
+    });
+  }
+
+  document.getElementById("nb-btn-splash-import-path")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const input = document.getElementById("nb-splash-path-input");
+    const localPath = String(input?.value || "").trim();
+    if (!localPath) {
+      showToast("请先输入本机图片文件路径");
+      input?.focus();
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const r = await apiFetch("/api/suite-splash/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ localPath, setActive: true })
+      });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok && j.config) {
+        splashState = j.config;
+        if (input) input.value = "";
+        renderSplashSection();
+        showToast(`✨ 已导入壁纸：${j.wallpaper?.name || "图片"}`);
+      } else {
+        showToast(j?.error || "导入路径失败");
+      }
+    } catch {
+      showToast("导入路径请求失败");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  loadSplashConfig();
+
   setInterval(() => {
     if (!document.hidden) refreshStatus();
   }, 8000);

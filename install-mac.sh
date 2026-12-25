@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.42)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.43)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.42 · 纯 Node.js 增强三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.43 · 纯 Node.js 增强三扩展)..."
 fi
 
 NODE_BIN=""
@@ -307,23 +307,22 @@ if [ -f "$HERE/version.json" ]; then
   cp "$HERE/version.json" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/suite-version.json"
 fi
 
-if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.42) 热更新完成！首次升级请完整退出 (Cmd + Q) 并重启一次 Antigravity 以清除旧窗口残留的注入翻译。"
-  exit 0
-fi
-
-# 4. 保护官方代码签名：不修改 app.asar（若存在旧版 .bak 则还原），创建无侵入启动器 Antigravity Gravity.app
-ASAR_DIR="/Applications/Antigravity.app/Contents/Resources"
-if [ -f "$ASAR_DIR/app.asar.bak" ]; then
-  mv -f "$ASAR_DIR/app.asar.bak" "$ASAR_DIR/app.asar" && echo "  • 已还原官方纯净 app.asar（保障官方热更新签名完整）"
-fi
-LAUNCHER="/Applications/Antigravity Gravity.app"
-rm -rf "$LAUNCHER"
-mkdir -p "$LAUNCHER/Contents/MacOS" "$LAUNCHER/Contents/Resources"
-if [ -f "$ASAR_DIR/icon.icns" ]; then
-  cp "$ASAR_DIR/icon.icns" "$LAUNCHER/Contents/Resources/icon.icns"
-fi
-cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
+# 4. 原地创建/更新无侵入启动器 Antigravity Gravity.app（保护 inode 与 Dock 书签，不修改官方 app.asar 签名）
+ensure_mac_gravity_launcher() {
+  local dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
+  if [ "$UPDATE_ONLY" -eq 1 ] && [ ! -f "$dock_plist" ]; then
+    return 0
+  fi
+  local asar_dir="/Applications/Antigravity.app/Contents/Resources"
+  if [ -f "$asar_dir/app.asar.bak" ]; then
+    mv -f "$asar_dir/app.asar.bak" "$asar_dir/app.asar" && echo "  • 已还原官方纯净 app.asar（保障官方热更新签名完整）"
+  fi
+  local launcher="/Applications/Antigravity Gravity.app"
+  mkdir -p "$launcher/Contents/MacOS" "$launcher/Contents/Resources" || return 0
+  if [ -f "$asar_dir/icon.icns" ]; then
+    cp "$asar_dir/icon.icns" "$launcher/Contents/Resources/icon.icns"
+  fi
+  cat > "$launcher/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -345,9 +344,9 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.42</string>
+  <string>2.2.43</string>
   <key>CFBundleVersion</key>
-  <string>24</string>
+  <string>25</string>
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
@@ -355,7 +354,7 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-cat > "$LAUNCHER/Contents/MacOS/launch" <<'SH'
+  cat > "$launcher/Contents/MacOS/launch" <<'SH'
 #!/bin/sh
 # Antigravity Gravity 引力套件无侵入 CDP 启动器（不修改 app.asar，100% 保护官方热更新签名）
 LOG="/tmp/antigravity-gravity-launcher.log"
@@ -432,9 +431,130 @@ fi
 log "Launching ${APP} with --remote-debugging-port=0"
 exec /usr/bin/open -a "$APP" --args --remote-debugging-port=0
 SH
-chmod +x "$LAUNCHER/Contents/MacOS/launch"
-codesign --force --sign - "$LAUNCHER" >/dev/null 2>&1 || true
-echo "  • 已创建引力无侵入启动器：$LAUNCHER（不改动 Antigravity.app 官方签名）"
+  chmod +x "$launcher/Contents/MacOS/launch"
+  codesign --force --sign - "$launcher" >/dev/null 2>&1 || true
+  echo "  • 已原地更新引力无侵入启动器：${launcher}（保留 inode 与 Dock 书签）"
+}
+
+restore_mac_dock_if_replaced() {
+  if [ "${GRAVITY_SKIP_DOCK_SYNC:-0}" = "1" ]; then
+    return 0
+  fi
+  local dock_plist="$HOME/Library/Preferences/com.apple.dock.plist"
+  if [ ! -f "$dock_plist" ] || [ ! -x /usr/bin/osascript ]; then
+    return 0
+  fi
+  local native_app="/Applications/Antigravity.app"
+  [ -d "$native_app" ] || native_app="$HOME/Applications/Antigravity.app"
+  [ -d "$native_app" ] || return 0
+  local tmp_plist
+  tmp_plist="$(mktemp -t gravity-dock-restore.XXXXXX.plist)"
+  local result
+  result="$(/usr/bin/osascript -l JavaScript - "$tmp_plist" "$native_app" <<'JXA' 2>/dev/null || echo "error"
+ObjC.import("Foundation");
+function run(argv) {
+  const outPath = argv[0];
+  const nativePath = argv[1];
+  const task = $.NSTask.alloc.init;
+  task.launchPath = "/usr/bin/defaults";
+  task.arguments = ["export", "com.apple.dock", "-"];
+  const pipe = $.NSPipe.pipe;
+  task.standardOutput = pipe;
+  task.launch;
+  const data = pipe.fileHandleForReading.readDataToEndOfFile;
+  task.waitUntilExit;
+  if (task.terminationStatus !== 0 || !data || data.length === 0) return "error";
+  const fmt = Ref();
+  const err = Ref();
+  const plist = $.NSPropertyListSerialization.propertyListWithDataOptionsFormatError(
+    data,
+    $.NSPropertyListMutableContainersAndLeaves,
+    fmt,
+    err
+  );
+  if (!plist) return "error";
+  const apps = plist.objectForKey("persistent-apps");
+  if (!apps) return "unchanged";
+
+  const nativeUrl = "file://" + nativePath.split("/").map(encodeURIComponent).join("/") + "/";
+  let hasNative = false;
+  for (let i = 0; i < apps.count; i++) {
+    const td = apps.objectAtIndex(i).objectForKey("tile-data");
+    const fd = td && td.objectForKey("file-data");
+    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";
+    const decoded = decodeURIComponent(u).replace(/\/+$/, "");
+    if (decoded.endsWith("/Applications/Antigravity.app")) {
+      hasNative = true;
+      break;
+    }
+  }
+
+  let changed = false;
+  let inserted = hasNative;
+  for (let i = apps.count - 1; i >= 0; i--) {
+    const td = apps.objectAtIndex(i).objectForKey("tile-data");
+    const fd = td && td.objectForKey("file-data");
+    const u = fd ? String(ObjC.unwrap(fd.objectForKey("_CFURLString")) || "") : "";
+    const decoded = decodeURIComponent(u).replace(/\/+$/, "");
+    const isGravity =
+      decoded.endsWith("/Applications/Antigravity Gravity.app") ||
+      decoded.endsWith("/Applications/Antigravity Nebula.app") ||
+      decoded.endsWith("/Applications/Antigravity Aura.app");
+    if (isGravity) {
+      if (inserted) {
+        apps.removeObjectAtIndex(i);
+        changed = true;
+      } else {
+        const tile = $.NSMutableDictionary.dictionary;
+        tile.setObjectForKey("file-tile", "tile-type");
+        const ntd = $.NSMutableDictionary.dictionary;
+        const nfd = $.NSMutableDictionary.dictionary;
+        nfd.setObjectForKey(nativeUrl, "_CFURLString");
+        nfd.setObjectForKey($.NSNumber.numberWithInt(15), "_CFURLStringType");
+        ntd.setObjectForKey(nfd, "file-data");
+        ntd.setObjectForKey("Antigravity", "file-label");
+        ntd.setObjectForKey("com.google.antigravity", "bundle-identifier");
+        ntd.setObjectForKey($.NSNumber.numberWithInt(41), "file-type");
+        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "dock-extra");
+        ntd.setObjectForKey($.NSNumber.numberWithBool(false), "is-beta");
+        tile.setObjectForKey(ntd, "tile-data");
+        apps.replaceObjectAtIndexWithObject(i, tile);
+        inserted = true;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return "unchanged";
+  const outErr = Ref();
+  const outData = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(
+    plist,
+    $.NSPropertyListBinaryFormat_v1_0,
+    0,
+    outErr
+  );
+  if (!outData || !outData.writeToFileAtomically(outPath, true)) return "error";
+  return "changed";
+}
+JXA
+)"
+  if [ "$result" = "changed" ] && [ -s "$tmp_plist" ]; then
+    if /usr/bin/defaults import com.apple.dock "$tmp_plist" >/dev/null 2>&1; then
+      /usr/bin/killall Dock >/dev/null 2>&1 || true
+      echo "  • 已将 macOS Dock 固定项还原为官方 Antigravity.app（保持单一原生图标）"
+    fi
+  elif [ "$result" = "unchanged" ]; then
+    echo "  • macOS Dock 固定项已保持官方 Antigravity.app（无需刷新 Dock）"
+  fi
+  rm -f "$tmp_plist"
+}
+
+ensure_mac_gravity_launcher
+restore_mac_dock_if_replaced
+
+if [ "$UPDATE_ONLY" -eq 1 ]; then
+  echo "✅ 引力套件 (Gravity Suite v2.2.43) 热更新完成！首次升级请完整退出 (Cmd + Q) 并重启一次 Antigravity 以清除旧窗口残留的注入翻译。"
+  exit 0
+fi
 
 # 5. 如未安装官方 Antigravity CLI (agy)，自动安装并配置 PATH
 if ! command -v agy >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/agy" ]; then
@@ -445,4 +565,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.42) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开，在官方「设置 → 外观 → 语言」选择「简体中文」即可。"
+echo "✅ 引力套件 (Gravity Suite v2.2.43) 安装完成！请完全退出 Antigravity (Cmd + Q) 并直接从 Dock 中的官方 Antigravity 图标重新打开（避免双图标），在官方「设置 → 外观 → 语言」选择「简体中文」即可。"

@@ -3066,9 +3066,10 @@ test("v2.2.42 startup white-screen fix, suite-last-route migration, official lan
     const macMigratedLr = JSON.parse(fs.readFileSync(path.join(dataDst, "suite-last-route.json"), "utf8"));
     assert.equal(macMigratedLr.enabled, false, "install-mac.sh must migrate suite-last-route.json enabled to false");
     assert.equal(macMigratedLr.route, "/c/keep-me?tab=bgtask__9", "install-mac.sh must preserve route");
+    const curVer = JSON.parse(fs.readFileSync(path.resolve("version.json"), "utf8")).version;
     for (const p of ["gravity-hub", "gravity-explorer", "gravity-vault"]) {
       const pj = JSON.parse(fs.readFileSync(path.join(fakeHome, ".gemini/config/plugins", p, "plugin.json"), "utf8"));
-      assert.equal(pj.version, "2.2.42", `${p}/plugin.json must be 2.2.42 after macOS update`);
+      assert.equal(pj.version, curVer, `${p}/plugin.json must be ${curVer} after macOS update`);
     }
 
     // 5. Windows 脚本静态契约检查（UTF-8 BOM、停止部署词典、迁移 suite-last-route.json）
@@ -3077,7 +3078,7 @@ test("v2.2.42 startup white-screen fix, suite-last-route migration, official lan
     const psTxt = psBuf.toString("utf8");
     assert.ok(!psTxt.includes('"custom.css", "custom.js", "i18n.override.json"'), "install-win.ps1 must not deploy i18n.override.json");
     assert.ok(psTxt.includes("suite-last-route.json") && psTxt.includes("enabled = $false"), "install-win.ps1 must migrate suite-last-route.json enabled to false");
-    assert.ok(psTxt.includes("v2.2.42"), "install-win.ps1 must reference v2.2.42");
+    assert.ok(psTxt.includes(`v${curVer}`), `install-win.ps1 must reference v${curVer}`);
 
     // 6. main.mjs coreRuntimeJs mock 执行：De() 不改写宿主文案、不创建 i18n MutationObserver
     const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");

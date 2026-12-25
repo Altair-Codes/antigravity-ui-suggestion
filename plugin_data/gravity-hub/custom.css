@@ -4526,6 +4526,658 @@ html[data-nb-fx-perf-mode="static"] body [data-nb-popover="hover-card"][data-nb-
   }
 }
 
+/* =====================================================================
+ * Section 16: GPT 风格启动与切换账号全屏动画（支持自定义壁纸与动图 GIF）
+ * ===================================================================== */
+@keyframes nbSplashOverlayIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes nbSplashStageIn {
+  0% { opacity: 0; transform: translateY(14px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes nbSplashKenBurns {
+  0% { transform: scale(1.0); }
+  100% { transform: scale(1.06); }
+}
+@keyframes nbSplashAuraPulse {
+  0%, 100% { opacity: 0.56; transform: translate(-50%, -50%) scale(0.92); }
+  50% { opacity: 0.92; transform: translate(-50%, -50%) scale(1.1); }
+}
+@keyframes nbSplashOrbitSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes nbSplashOrbitSpinRev {
+  0% { transform: rotate(360deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes nbSplashPulseWave {
+  0% { opacity: 0.65; transform: scale(0.86); }
+  100% { opacity: 0; transform: scale(1.58); }
+}
+@keyframes nbSplashStarBreathe {
+  0%, 100% { transform: scale(0.94) rotate(0deg); opacity: 0.92; }
+  50% { transform: scale(1.08) rotate(10deg); opacity: 1; }
+}
+@keyframes nbSplashProgressSweep {
+  0% { transform: translateX(-100%) scaleX(0.45); }
+  50% { transform: translateX(10%) scaleX(0.7); }
+  100% { transform: translateX(115%) scaleX(0.45); }
+}
+@keyframes nbSplashProgressFill {
+  0% { transform: scaleX(0.08); }
+  100% { transform: scaleX(1); }
+}
+
+#nb-gravity-splash-root {
+  --nb-splash-dim: 0.48;
+  --nb-splash-blur: 0px;
+  --nb-splash-bg: #07080d;
+  --nb-splash-fg: #f8fafc;
+  --nb-splash-sub: rgba(226, 232, 240, 0.78);
+  --nb-splash-pill-bg: rgba(15, 23, 42, 0.58);
+  --nb-splash-pill-border: rgba(255, 255, 255, 0.16);
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483645 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: var(--nb-splash-bg) !important;
+  color: var(--nb-splash-fg) !important;
+  overflow: hidden !important;
+  user-select: none !important;
+  cursor: pointer !important;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 520ms cubic-bezier(0.22, 1, 0.36, 1), transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: nbSplashOverlayIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  font-family: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif !important;
+}
+#nb-gravity-splash-root.is-instant {
+  animation: none !important;
+}
+#nb-gravity-splash-root[data-scheme="light"] {
+  --nb-splash-bg: #f6f8fc;
+  --nb-splash-fg: #0f172a;
+  --nb-splash-sub: rgba(30, 41, 59, 0.74);
+  --nb-splash-pill-bg: rgba(255, 255, 255, 0.72);
+  --nb-splash-pill-border: rgba(15, 23, 42, 0.12);
+}
+#nb-gravity-splash-root.nb-splash-leaving {
+  pointer-events: none !important;
+  opacity: 0 !important;
+  transform: scale(1.02) !important;
+}
+
+#nb-gravity-splash-root .nb-splash-bg-wrap {
+  position: absolute !important;
+  inset: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+#nb-gravity-splash-root .nb-splash-bg-ambient,
+#nb-gravity-splash-root .nb-splash-bg-img {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  opacity: 0;
+  transition: opacity 320ms ease;
+  filter: blur(var(--nb-splash-blur));
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root .nb-splash-bg-ambient {
+  display: none !important;
+  object-fit: cover !important;
+  transform: scale(1.12);
+  filter: blur(28px) saturate(1.18) !important;
+  opacity: 0;
+}
+#nb-gravity-splash-root[data-fit="cover"] .nb-splash-bg-img {
+  object-fit: cover !important;
+  animation: nbSplashKenBurns 4200ms ease-out forwards;
+}
+#nb-gravity-splash-root[data-fit="contain"] .nb-splash-bg-ambient {
+  display: block !important;
+}
+#nb-gravity-splash-root[data-fit="contain"] .nb-splash-bg-ambient.is-loaded {
+  opacity: 0.56 !important;
+}
+#nb-gravity-splash-root[data-fit="contain"] .nb-splash-bg-img {
+  object-fit: contain !important;
+  filter: none !important;
+}
+#nb-gravity-splash-root .nb-splash-bg-img.is-loaded {
+  opacity: 1 !important;
+}
+
+#nb-gravity-splash-root .nb-splash-scrim {
+  position: absolute !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+  background:
+    radial-gradient(circle at 50% 46%, rgba(8, 10, 18, calc(var(--nb-splash-dim) * 0.42)) 0%, rgba(5, 7, 12, calc(var(--nb-splash-dim) * 0.92)) 78%, rgba(3, 5, 10, calc(var(--nb-splash-dim) * 1.05)) 100%),
+    rgba(6, 8, 14, calc(var(--nb-splash-dim) * 0.48)) !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-scrim {
+  background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.3) 0%, rgba(235, 241, 252, 0.85) 100%) !important;
+}
+
+#nb-gravity-splash-root .nb-splash-aura {
+  position: absolute !important;
+  left: 50% !important;
+  top: 46% !important;
+  width: min(56vw, 520px) !important;
+  height: min(56vw, 520px) !important;
+  border-radius: 50% !important;
+  pointer-events: none !important;
+  background: radial-gradient(circle, rgba(138, 180, 248, 0.34) 0%, rgba(197, 138, 249, 0.24) 38%, rgba(126, 242, 200, 0.14) 64%, transparent 78%) !important;
+  filter: blur(42px) !important;
+  animation: nbSplashAuraPulse 3.2s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root[data-has-wallpaper="1"] .nb-splash-aura {
+  opacity: 0.48 !important;
+}
+
+#nb-gravity-splash-root .nb-splash-stage {
+  position: relative !important;
+  z-index: 2 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  text-align: center !important;
+  padding: 28px 34px !important;
+  max-width: min(88vw, 560px) !important;
+  animation: nbSplashStageIn 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+#nb-gravity-splash-root.is-instant .nb-splash-stage {
+  animation: none !important;
+}
+
+#nb-gravity-splash-root .nb-splash-emblem {
+  position: relative !important;
+  width: 108px !important;
+  height: 108px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  margin-bottom: 22px !important;
+}
+#nb-gravity-splash-root .nb-splash-emblem-core {
+  position: relative !important;
+  z-index: 3 !important;
+  width: 72px !important;
+  height: 72px !important;
+  border-radius: 50% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.22), rgba(17, 24, 39, 0.72)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+  backdrop-filter: blur(18px) saturate(1.4) !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-emblem-core {
+  background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.96), rgba(226, 232, 240, 0.85)) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+}
+#nb-gravity-splash-root .nb-splash-star {
+  animation: nbSplashStarBreathe 2.8s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root .nb-splash-orbit {
+  position: absolute !important;
+  border-radius: 50% !important;
+  pointer-events: none !important;
+  will-change: transform;
+}
+#nb-gravity-splash-root .nb-splash-orbit-outer {
+  inset: 0 !important;
+  border: 1.5px solid transparent !important;
+  border-top-color: rgba(138, 180, 248, 0.9) !important;
+  border-right-color: rgba(197, 138, 249, 0.52) !important;
+  animation: nbSplashOrbitSpin 2.4s linear infinite !important;
+}
+#nb-gravity-splash-root .nb-splash-orbit-inner {
+  inset: 10px !important;
+  border: 1px solid transparent !important;
+  border-bottom-color: rgba(126, 242, 200, 0.82) !important;
+  border-left-color: rgba(138, 180, 248, 0.36) !important;
+  animation: nbSplashOrbitSpinRev 3.2s linear infinite !important;
+}
+#nb-gravity-splash-root[data-kind="switch"] .nb-splash-orbit-outer {
+  animation-duration: 1.15s !important;
+}
+#nb-gravity-splash-root[data-kind="switch"] .nb-splash-orbit-inner {
+  animation-duration: 1.65s !important;
+}
+#nb-gravity-splash-root .nb-splash-pulse-ring {
+  position: absolute !important;
+  inset: 14px !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(138, 180, 248, 0.55) !important;
+  pointer-events: none !important;
+  animation: nbSplashPulseWave 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite !important;
+  will-change: transform, opacity;
+}
+
+#nb-gravity-splash-root .nb-splash-title {
+  font-size: 28px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  line-height: 1.2 !important;
+  color: #f8fafc !important;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.45) !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-title {
+  color: #0f172a !important;
+  text-shadow: none !important;
+}
+
+#nb-gravity-splash-root .nb-splash-account-slot {
+  min-height: 10px !important;
+  margin-top: 12px !important;
+}
+#nb-gravity-splash-root .nb-splash-account-pill {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  justify-content: center !important;
+  padding: 6px 14px !important;
+  border-radius: 999px !important;
+  background: var(--nb-splash-pill-bg) !important;
+  border: 1px solid var(--nb-splash-pill-border) !important;
+  backdrop-filter: blur(14px) !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: #f1f5f9 !important;
+  max-width: min(82vw, 480px) !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-account-pill {
+  color: #0f172a !important;
+}
+#nb-gravity-splash-root .nb-splash-acct-from {
+  opacity: 0.65 !important;
+}
+#nb-gravity-splash-root .nb-splash-acct-arrow {
+  color: #8ab4f8 !important;
+  font-weight: 700 !important;
+}
+#nb-gravity-splash-root .nb-splash-acct-to {
+  font-weight: 600 !important;
+}
+
+#nb-gravity-splash-root .nb-splash-subtitle {
+  margin-top: 8px !important;
+  font-size: 13.5px !important;
+  line-height: 1.5 !important;
+  color: rgba(226, 232, 240, 0.82) !important;
+  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.42) !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-subtitle {
+  color: rgba(30, 41, 59, 0.72) !important;
+  text-shadow: none !important;
+}
+
+#nb-gravity-splash-root .nb-splash-progress {
+  position: relative !important;
+  width: 196px !important;
+  height: 3px !important;
+  margin-top: 22px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  overflow: hidden !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-progress {
+  background: rgba(15, 23, 42, 0.1) !important;
+}
+#nb-gravity-splash-root .nb-splash-progress-fill {
+  display: block !important;
+  width: 100% !important;
+  height: 100% !important;
+  border-radius: inherit !important;
+  background: linear-gradient(90deg, #8ab4f8, #c58af9, #7ef2c8) !important;
+  transform-origin: left center !important;
+  will-change: transform;
+}
+#nb-gravity-splash-root[data-phase="switching"] .nb-splash-progress-fill {
+  animation: nbSplashProgressSweep 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite !important;
+}
+#nb-gravity-splash-root[data-phase="complete"] .nb-splash-progress-fill {
+  animation: nbSplashProgressFill var(--nb-splash-duration, 5000ms) cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+
+#nb-gravity-splash-root .nb-splash-skip-hint {
+  position: absolute !important;
+  bottom: 22px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  font-size: 11.5px !important;
+  letter-spacing: 0.02em !important;
+  color: rgba(226, 232, 240, 0.54) !important;
+  pointer-events: none !important;
+}
+#nb-gravity-splash-root[data-scheme="light"]:not([data-has-wallpaper="1"]) .nb-splash-skip-hint {
+  color: rgba(30, 41, 59, 0.48) !important;
+}
+
+/* ===== 星海流光聚焦模式（data-style="starlight" · 0ms 即刻全彩柔焦绽放 + 斜向光幕扫过 + 连续镜头慢推） ===== */
+@keyframes nbSplashColorBloom {
+  0% {
+    opacity: 0;
+    transform: scale(1.1) translate3d(1.6%, 0, 0);
+    filter: blur(16px) brightness(0.65) saturate(0.88);
+  }
+  45% {
+    opacity: 0.94;
+    filter: blur(3px) brightness(0.96) saturate(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.03) translate3d(0, 0, 0);
+    filter: blur(var(--nb-splash-blur, 0px)) brightness(1) saturate(1.06);
+  }
+}
+@keyframes nbSplashKenBurnsFloat {
+  0% {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.085) translate3d(-1.2%, -0.6%, 0);
+  }
+}
+@keyframes nbSplashVeilSweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-65%) skewX(-18deg);
+  }
+  28% {
+    opacity: 0.58;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(135%) skewX(-18deg);
+  }
+}
+@keyframes nbSplashTitleFocus {
+  0% {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+@keyframes nbSplashStarGlint {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.65) rotate(0deg);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22) rotate(18deg);
+  }
+}
+@keyframes nbSplashStreakDrift {
+  0% {
+    opacity: 0;
+    transform: rotate(-28deg) translateX(-18%);
+  }
+  35% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0.24;
+    transform: rotate(-28deg) translateX(12%);
+  }
+}
+
+#nb-gravity-splash-root[data-style="starlight"] {
+  --nb-splash-accent: #f48fb1;
+  background: #040508 !important;
+  color: #f8fafc !important;
+  justify-content: flex-start !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-light-veil {
+  position: absolute !important;
+  inset: -10% auto -10% 0 !important;
+  width: 48vw !important;
+  z-index: 4 !important;
+  pointer-events: none !important;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--nb-splash-accent) 26%, transparent) 42%, rgba(255, 255, 255, 0.22) 52%, transparent 100%) !important;
+  filter: blur(24px) !important;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root[data-style="starlight"]:not(.is-instant).is-blooming .nb-splash-light-veil {
+  animation: nbSplashVeilSweep 1400ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-bg-img {
+  z-index: 2 !important;
+  will-change: transform, opacity, filter;
+}
+#nb-gravity-splash-root[data-style="starlight"]:not(.is-instant).is-blooming .nb-splash-bg-img.is-loaded {
+  opacity: 1 !important;
+  animation: nbSplashColorBloom 1150ms cubic-bezier(0.22, 1, 0.36, 1) forwards, nbSplashKenBurnsFloat var(--nb-splash-duration, 5000ms) 900ms ease-out forwards !important;
+}
+#nb-gravity-splash-root[data-style="starlight"].is-instant .nb-splash-bg-img.is-loaded {
+  opacity: 1 !important;
+  clip-path: none !important;
+  animation: none !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-scrim {
+  z-index: 3 !important;
+  background:
+    linear-gradient(90deg, rgba(4, 5, 10, calc(0.76 + var(--nb-splash-dim) * 0.2)) 0%, rgba(4, 5, 10, calc(0.56 + var(--nb-splash-dim) * 0.26)) 34%, rgba(6, 8, 16, calc(var(--nb-splash-dim) * 0.35)) 64%, rgba(4, 5, 10, calc(var(--nb-splash-dim) * 0.16)) 100%),
+    radial-gradient(circle at 72% 48%, transparent 18%, rgba(4, 5, 10, calc(var(--nb-splash-dim) * 0.52)) 100%) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-starlight {
+  position: absolute !important;
+  inset: 0 !important;
+  z-index: 4 !important;
+  pointer-events: none !important;
+  overflow: hidden !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-streak {
+  position: absolute !important;
+  height: 1.5px !important;
+  width: 66vw !important;
+  border-radius: 999px !important;
+  background: linear-gradient(90deg, transparent 0%, var(--nb-splash-accent) 46%, #ffffff 54%, transparent 100%) !important;
+  box-shadow: 0 0 18px var(--nb-splash-accent) !important;
+  transform: rotate(-28deg);
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-streak-a {
+  top: 22% !important;
+  left: 26% !important;
+  animation: nbSplashStreakDrift 3000ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-streak-b {
+  top: 72% !important;
+  left: 18% !important;
+  width: 52vw !important;
+  opacity: 0.45 !important;
+  animation: nbSplashStreakDrift 3400ms 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-glint {
+  position: absolute !important;
+  width: 10px !important;
+  height: 10px !important;
+  background: radial-gradient(circle, #ffffff 0%, var(--nb-splash-accent) 48%, transparent 72%) !important;
+  border-radius: 50% !important;
+  box-shadow: 0 0 14px #ffffff, 0 0 26px var(--nb-splash-accent) !important;
+  animation: nbSplashStarGlint 2.2s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-glint-1 {
+  top: 18% !important;
+  left: 52% !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-glint-2 {
+  top: 66% !important;
+  left: 44% !important;
+  width: 7px !important;
+  height: 7px !important;
+  animation-delay: 0.55s !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-glint-3 {
+  top: 34% !important;
+  left: 84% !important;
+  width: 8px !important;
+  height: 8px !important;
+  animation-delay: 1.05s !important;
+}
+
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-corner-logo {
+  position: absolute !important;
+  top: 34px !important;
+  left: clamp(28px, 4.8vw, 68px) !important;
+  z-index: 6 !important;
+  width: 52px !important;
+  height: 52px !important;
+  border-radius: 50% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  background: radial-gradient(circle at 30% 28%, rgba(255, 255, 255, 0.2), rgba(10, 14, 24, 0.65)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.44), 0 0 24px color-mix(in srgb, var(--nb-splash-accent) 28%, transparent) !important;
+  backdrop-filter: blur(14px) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-corner-logo .nb-splash-orbit-outer {
+  inset: -4px !important;
+  border-top-color: var(--nb-splash-accent) !important;
+  border-right-color: rgba(255, 255, 255, 0.48) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-hero-left {
+  position: relative !important;
+  z-index: 6 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  text-align: left !important;
+  margin-left: clamp(28px, 5vw, 76px) !important;
+  max-width: min(46vw, 480px) !important;
+  padding: 12px 0 !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-title {
+  font-size: clamp(34px, 4.4vw, 54px) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.03em !important;
+  color: #ffffff !important;
+  text-shadow: 0 6px 32px rgba(0, 0, 0, 0.62) !important;
+  animation: nbSplashTitleFocus 640ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+#nb-gravity-splash-root[data-style="starlight"].is-instant .nb-splash-title {
+  animation: none !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-subtitle {
+  margin-top: 10px !important;
+  font-size: clamp(14px, 1.35vw, 18px) !important;
+  letter-spacing: 0.04em !important;
+  color: rgba(241, 245, 249, 0.88) !important;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.56) !important;
+  animation: nbSplashTitleFocus 720ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+#nb-gravity-splash-root[data-style="starlight"].is-instant .nb-splash-subtitle {
+  animation: none !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-account-slot {
+  margin-top: 14px !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-progress {
+  width: min(38vw, 240px) !important;
+  margin-top: 20px !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-progress-fill {
+  background: linear-gradient(90deg, var(--nb-splash-accent), #ffffff, #8ab4f8) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-footer-tag {
+  position: absolute !important;
+  left: clamp(28px, 5vw, 76px) !important;
+  bottom: 42px !important;
+  z-index: 6 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 8px !important;
+  pointer-events: none !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-tag-text {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.28em !important;
+  text-transform: uppercase !important;
+  color: rgba(248, 250, 252, 0.78) !important;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.6) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-starline {
+  display: block !important;
+  position: relative !important;
+  width: min(34vw, 260px) !important;
+  height: 1px !important;
+  background: linear-gradient(90deg, #ffffff 0%, var(--nb-splash-accent) 45%, transparent 100%) !important;
+  box-shadow: 0 0 12px var(--nb-splash-accent) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-starline::after {
+  content: "" !important;
+  position: absolute !important;
+  left: 0 !important;
+  top: -3px !important;
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 50% !important;
+  background: #ffffff !important;
+  box-shadow: 0 0 10px #ffffff, 0 0 18px var(--nb-splash-accent) !important;
+}
+#nb-gravity-splash-root[data-style="starlight"] .nb-splash-skip-hint {
+  left: auto !important;
+  right: 28px !important;
+  bottom: 20px !important;
+  transform: none !important;
+  z-index: 6 !important;
+  color: rgba(226, 232, 240, 0.62) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #nb-gravity-splash-root,
+  #nb-gravity-splash-root .nb-splash-stage,
+  #nb-gravity-splash-root .nb-splash-aura,
+  #nb-gravity-splash-root .nb-splash-orbit-outer,
+  #nb-gravity-splash-root .nb-splash-orbit-inner,
+  #nb-gravity-splash-root .nb-splash-pulse-ring,
+  #nb-gravity-splash-root .nb-splash-star,
+  #nb-gravity-splash-root .nb-splash-bg-img,
+  #nb-gravity-splash-root .nb-splash-progress-fill,
+  #nb-gravity-splash-root .nb-splash-title,
+  #nb-gravity-splash-root .nb-splash-subtitle,
+  #nb-gravity-splash-root .nb-splash-streak,
+  #nb-gravity-splash-root .nb-splash-glint {
+    animation: none !important;
+  }
+  #nb-gravity-splash-root[data-style="starlight"] .nb-splash-light-veil {
+    display: none !important;
+  }
+  #nb-gravity-splash-root[data-style="starlight"] .nb-splash-bg-img.is-loaded {
+    clip-path: none !important;
+    filter: blur(var(--nb-splash-blur, 0px)) !important;
+    opacity: 1 !important;
+  }
+  #nb-gravity-splash-root {
+    transition: opacity 150ms ease !important;
+  }
+}
+
 /* ============================================================================
  * 15. 中央对话流主题沉浸分层布局（跟随 48 套日夜预设主副强调色 · 零常驻动效护栏）
  * ============================================================================ */
@@ -5009,6 +5661,4 @@ html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is([data-nb-chat
 html[data-nb-fx-chat="on"] [data-testid="autoscroll-viewport"] :is([data-nb-chat-role="user-footer"], [data-nb-chat-role="ai-footer"]) button:hover {
   background: var(--nb-chat-pill-hover) !important;
 }
-
-
 

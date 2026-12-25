@@ -173,10 +173,14 @@ try {
         "nb-tt-tps-monitor-row",
         "nb-tt-cache-hit-row",
         "nb-chat-day-nav",
-        "nb-sb-drop-guide"
+        "nb-sb-drop-guide",
+        "nb-gravity-splash-root"
       ];
       for (const id of removeIds) {
         document.getElementById(id)?.remove();
+      }
+      if (typeof window.__ag_splash_cleanup === "function") {
+        try { window.__ag_splash_cleanup(); } catch {}
       }
       document.querySelectorAll('.nb-glow-ring-shell, [data-nb-injected="1"], .nb-menu-qheader, .nb-menu-qbadge').forEach((el) => el.remove());
 
@@ -5772,5 +5776,657 @@ try {
       window.__nb_appearance_observer = appObs;
     } catch {}
   }
+
+  // ===== Section 16: GPT 风格启动与切换账号全屏动画（支持自定义 PNG/JPG/GIF/WebP 等壁纸） =====
+  (function initGravitySplashController() {
+    const SPLASH_ROOT_ID = "nb-gravity-splash-root";
+    const SPLASH_CFG_LS_KEY = "ag_gravity_splash_cfg_v1";
+    const SPLASH_BOOT_SS_KEY = "__ag_splash_boot_shown_v1";
+    const SPLASH_PENDING_SS_KEY = "__ag_splash_pending_switch_v1";
+    const SPLASH_ACKED_SS_KEY = "__ag_splash_acked_event_id_v1";
+    const DEFAULT_SPLASH_CFG = {
+      enabled: false,
+      style: "starlight",
+      onStartup: true,
+      onAccountSwitch: true,
+      activeWallpaperId: "",
+      randomOnTrigger: false,
+      fitMode: "cover",
+      overlayDim: 48,
+      overlayBlur: 0,
+      durationMs: 5000,
+      wallpapers: []
+    };
+
+    let activeCfg = { ...DEFAULT_SPLASH_CFG };
+    let builtinWallpapers = [];
+    let maskAccountsFlag = false;
+    let currentObjectUrl = "";
+    let currentFallbackTimer = null;
+    let currentFadeTimer = null;
+    let currentCompleteTimer = null;
+    let currentEscHandler = null;
+    let activeMediaToken = 0;
+
+    function maskEmailText(email) {
+      const s = String(email || "").trim();
+      if (!s) return "";
+      if (!maskAccountsFlag) return s;
+      const at = s.indexOf("@");
+      if (at <= 0) return "*".repeat(Math.min(8, s.length));
+      return "*".repeat(at) + s.slice(at);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function normalizeCfgLocal(raw) {
+      const src = raw && typeof raw === "object" ? raw : {};
+      const clamp = (v, min, max, fb) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return fb;
+        return Math.max(min, Math.min(max, Math.round(n)));
+      };
+      return {
+        enabled: Boolean(src.enabled),
+        style: src.style === "classic" ? "classic" : "starlight",
+        onStartup: src.onStartup !== false,
+        onAccountSwitch: src.onAccountSwitch !== false,
+        activeWallpaperId: String(src.activeWallpaperId || "").trim(),
+        randomOnTrigger: Boolean(src.randomOnTrigger),
+        fitMode: src.fitMode === "contain" ? "contain" : "cover",
+        overlayDim: clamp(src.overlayDim, 0, 85, 48),
+        overlayBlur: clamp(src.overlayBlur, 0, 24, 0),
+        durationMs: clamp(src.durationMs, 1500, 10000, 5000),
+        wallpapers: Array.isArray(src.wallpapers) ? src.wallpapers : []
+      };
+    }
+
+    let cachedActiveMeta = null;
+
+    function loadCachedCfg() {
+      try {
+        const txt = localStorage.getItem(SPLASH_CFG_LS_KEY);
+        if (txt) {
+          const parsed = JSON.parse(txt);
+          if (parsed && typeof parsed === "object") {
+            if (Array.isArray(parsed.__builtins)) builtinWallpapers = parsed.__builtins;
+            if (parsed.__activeWallpaper && typeof parsed.__activeWallpaper === "object") {
+              cachedActiveMeta = parsed.__activeWallpaper;
+            }
+            return normalizeCfgLocal(parsed);
+          }
+        }
+      } catch {}
+      return { ...DEFAULT_SPLASH_CFG };
+    }
+
+    function persistCachedCfg(cfg, extraBuiltins = null, extraActive = null) {
+      try {
+        const builtinsSlim = Array.isArray(extraBuiltins)
+          ? extraBuiltins
+          : (Array.isArray(builtinWallpapers) ? builtinWallpapers : []);
+        const activeMeta = extraActive || cachedActiveMeta || null;
+        if (extraActive) cachedActiveMeta = extraActive;
+        const payload = {
+          ...cfg,
+          __builtins: builtinsSlim.slice(0, 24).map((b) => ({
+            id: b.id,
+            category: b.category,
+            categoryLabel: b.categoryLabel,
+            name: b.name,
+            enTag: b.enTag,
+            greeting: b.greeting,
+            accent: b.accent,
+            mime: b.mime,
+            ext: b.ext,
+            isBuiltin: true
+          })),
+          __activeWallpaper: activeMeta
+        };
+        localStorage.setItem(SPLASH_CFG_LS_KEY, JSON.stringify(payload));
+      } catch {}
+    }
+
+    function clearTimers() {
+      if (currentFallbackTimer) {
+        clearTimeout(currentFallbackTimer);
+        currentFallbackTimer = null;
+      }
+      if (currentFadeTimer) {
+        clearTimeout(currentFadeTimer);
+        currentFadeTimer = null;
+      }
+      if (currentCompleteTimer) {
+        clearTimeout(currentCompleteTimer);
+        currentCompleteTimer = null;
+      }
+    }
+
+    function revokeCurrentObjectUrl() {
+      if (currentObjectUrl) {
+        try { URL.revokeObjectURL(currentObjectUrl); } catch {}
+        currentObjectUrl = "";
+      }
+    }
+
+    function removeEscHandler() {
+      if (currentEscHandler) {
+        try { window.removeEventListener("keydown", currentEscHandler, true); } catch {}
+        currentEscHandler = null;
+      }
+    }
+
+    function clearPendingSession() {
+      try { sessionStorage.removeItem(SPLASH_PENDING_SS_KEY); } catch {}
+    }
+
+    function markEventAcked(eventId) {
+      if (!eventId) return;
+      try { sessionStorage.setItem(SPLASH_ACKED_SS_KEY, String(eventId)); } catch {}
+      bridgeFetch("/api/suite-splash/ack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: String(eventId) })
+      }).catch(() => {});
+    }
+
+    function isEventAcked(eventId) {
+      if (!eventId) return false;
+      try { return sessionStorage.getItem(SPLASH_ACKED_SS_KEY) === String(eventId); } catch { return false; }
+    }
+
+    function dismissGravitySplash(immediate = false) {
+      clearTimers();
+      removeEscHandler();
+      const root = document.getElementById(SPLASH_ROOT_ID);
+      if (!root) {
+        revokeCurrentObjectUrl();
+        return;
+      }
+      if (immediate) {
+        activeMediaToken++;
+        revokeCurrentObjectUrl();
+        root.remove();
+        return;
+      }
+      root.classList.add("nb-splash-leaving");
+      currentFadeTimer = setTimeout(() => {
+        currentFadeTimer = null;
+        activeMediaToken++;
+        revokeCurrentObjectUrl();
+        document.getElementById(SPLASH_ROOT_ID)?.remove();
+      }, 540);
+    }
+
+    function resolveScheme() {
+      const attr = document.documentElement?.getAttribute?.("data-ag-color-scheme");
+      if (attr === "light" || attr === "dark") return attr;
+      if (document.body?.classList?.contains?.("theme-light")) return "light";
+      return "dark";
+    }
+
+    function getAllWallpapersPool(cfg) {
+      const custom = Array.isArray(cfg?.wallpapers) ? cfg.wallpapers : [];
+      const builtins = Array.isArray(builtinWallpapers) ? builtinWallpapers : [];
+      return [...custom, ...builtins];
+    }
+
+    function resolveWallpaperMeta(cfg, wallpaperId, explicitMeta = null) {
+      if (explicitMeta && typeof explicitMeta === "object" && (!wallpaperId || explicitMeta.id === wallpaperId)) {
+        return explicitMeta;
+      }
+      const pool = getAllWallpapersPool(cfg);
+      const hit = wallpaperId ? pool.find((w) => w.id === wallpaperId) : null;
+      if (hit) return hit;
+      return pool[0] || null;
+    }
+
+    function pickWallpaperId(cfg, preferredId = "") {
+      const pool = getAllWallpapersPool(cfg);
+      if (preferredId && pool.some((w) => w.id === preferredId)) return preferredId;
+      if (cfg?.randomOnTrigger && pool.length > 1) {
+        return pool[Math.floor(Math.random() * pool.length)]?.id || "";
+      }
+      if (cfg?.activeWallpaperId && pool.some((w) => w.id === cfg.activeWallpaperId)) {
+        return cfg.activeWallpaperId;
+      }
+      const elysia = pool.find((w) => w.id === "builtin_honkai_elysia");
+      return elysia?.id || pool[0]?.id || "";
+    }
+
+    // 0ms 即刻全彩流光聚焦转场：图片就绪立即激活柔焦绽放 + 斜向光幕扫过 + 连续镜头慢推，无黑白定格等待
+    function loadWallpaperIntoRoot(root, wallpaperId, meta, styleMode, instant) {
+      if (!root || !wallpaperId) return;
+      const myToken = ++activeMediaToken;
+      const mainImg = root.querySelector(".nb-splash-bg-img");
+      const ambientImg = root.querySelector(".nb-splash-bg-ambient");
+      if (!mainImg) return;
+
+      const triggerBloom = () => {
+        if (myToken !== activeMediaToken || !root.isConnected) return;
+        root.setAttribute("data-has-wallpaper", "1");
+        const applyShow = () => {
+          if (myToken !== activeMediaToken || !root.isConnected) return;
+          if (styleMode === "starlight" && !instant) {
+            root.classList.add("is-blooming");
+          }
+          mainImg.classList.add("is-loaded");
+          if (ambientImg) ambientImg.classList.add("is-loaded");
+        };
+        if (typeof requestAnimationFrame === "function" && !instant) {
+          requestAnimationFrame(applyShow);
+        } else {
+          applyShow();
+        }
+      };
+
+      const applyUrl = (url, isObjUrl, blobForFallback) => {
+        if (myToken !== activeMediaToken || !root.isConnected) {
+          if (isObjUrl) {
+            try { URL.revokeObjectURL(url); } catch {}
+          }
+          return;
+        }
+        const onLoad = () => {
+          if (myToken !== activeMediaToken) return;
+          triggerBloom();
+        };
+        const onError = () => {
+          if (isObjUrl && blobForFallback && typeof FileReader !== "undefined") {
+            try {
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === "string" && myToken === activeMediaToken && root.isConnected) {
+                  revokeCurrentObjectUrl();
+                  mainImg.onerror = null;
+                  mainImg.src = reader.result;
+                  if (ambientImg) ambientImg.src = reader.result;
+                }
+              };
+              reader.readAsDataURL(blobForFallback);
+            } catch {}
+          }
+        };
+        mainImg.onload = onLoad;
+        mainImg.onerror = onError;
+        if (ambientImg) ambientImg.src = url;
+        mainImg.src = url;
+      };
+
+      bridgeFetch(`/api/suite-splash/media?id=${encodeURIComponent(wallpaperId)}`, { method: "GET" })
+        .then((res) => (res && res.ok ? res.blob() : null))
+        .then((blob) => {
+          if (!blob || myToken !== activeMediaToken || !root.isConnected) return;
+          revokeCurrentObjectUrl();
+          try {
+            const objUrl = URL.createObjectURL(blob);
+            currentObjectUrl = objUrl;
+            applyUrl(objUrl, true, blob);
+          } catch {
+            if (typeof FileReader !== "undefined") {
+              const reader = new FileReader();
+              reader.onload = () => {
+                if (typeof reader.result === "string") applyUrl(reader.result, false, null);
+              };
+              reader.readAsDataURL(blob);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
+    function renderSplashOverlay({
+      kind = "startup",
+      phase = "complete",
+      fromEmail = "",
+      toEmail = "",
+      wallpaperId = "",
+      wallpaperMeta = null,
+      cfg = activeCfg,
+      instant = false,
+      preview = false,
+      eventId = ""
+    } = {}) {
+      if (!isSuiteActive() && !preview) return false;
+      const mountParent = document.body || document.documentElement;
+      if (!mountParent) return false;
+
+      clearTimers();
+      removeEscHandler();
+
+      const useCfg = normalizeCfgLocal(cfg || activeCfg);
+      const styleMode = useCfg.style === "classic" ? "classic" : "starlight";
+      const isSwitch = kind === "account-switch" || kind === "switch";
+      const isSwitching = isSwitch && phase === "switching";
+      const scheme = resolveScheme();
+      const dim = Math.max(0, Math.min(85, useCfg.overlayDim)) / 100;
+      const blur = Math.max(0, Math.min(24, useCfg.overlayBlur));
+      const baseHold = Math.max(1500, Math.min(10000, Number(useCfg.durationMs) || 5000));
+      const finalHoldMs = isSwitch && instant ? Math.max(2200, Math.min(baseHold, 3500)) : baseHold;
+      const resolvedWpId = wallpaperId || pickWallpaperId(useCfg);
+      const wpMeta = resolveWallpaperMeta(useCfg, resolvedWpId, wallpaperMeta);
+      const accentColor = wpMeta?.accent || "#f48fb1";
+      const enTagRaw = wpMeta?.enTag || (wpMeta?.name ? String(wpMeta.name).replace(/\.[^.]+$/, "").toUpperCase().slice(0, 28) : "G R A V I T Y");
+      const baseGreeting = wpMeta?.greeting || "欢迎回来";
+      const hasAnyWp = getAllWallpapersPool(useCfg).length > 0;
+
+      const titleText = styleMode === "starlight"
+        ? "Antigravity"
+        : (isSwitch ? (isSwitching ? "正在切换工作区账号" : "账号已就绪") : "Antigravity");
+      const subtitleText = isSwitch
+        ? (isSwitching ? "正在刷新授权凭据并衔接上下文..." : `${baseGreeting}，工作区已就绪`)
+        : (!hasAnyWp ? "可在引力中枢 → 视觉与流光舱选择或导入壁纸" : (preview ? `${baseGreeting} · 点击任意处关闭预览` : baseGreeting));
+
+      let accountHtml = "";
+      if (isSwitch && (fromEmail || toEmail)) {
+        const fTxt = maskEmailText(fromEmail);
+        const tTxt = maskEmailText(toEmail);
+        if (fTxt && tTxt && fTxt !== tTxt) {
+          accountHtml = `<div class="nb-splash-account-pill"><span class="nb-splash-acct-from">${escapeHtml(fTxt)}</span><span class="nb-splash-acct-arrow">→</span><span class="nb-splash-acct-to">${escapeHtml(tTxt)}</span></div>`;
+        } else if (tTxt || fTxt) {
+          accountHtml = `<div class="nb-splash-account-pill"><span class="nb-splash-acct-to">${escapeHtml(tTxt || fTxt)}</span></div>`;
+        }
+      }
+
+      let root = document.getElementById(SPLASH_ROOT_ID);
+      const reusingExisting = Boolean(root);
+      if (!root) {
+        root = document.createElement("div");
+        root.id = SPLASH_ROOT_ID;
+        mountParent.appendChild(root);
+      }
+
+      root.className = instant ? "is-instant" : "";
+      root.setAttribute("data-style", styleMode);
+      root.setAttribute("data-kind", isSwitch ? "switch" : "startup");
+      root.setAttribute("data-phase", isSwitching ? "switching" : "complete");
+      root.setAttribute("data-fit", useCfg.fitMode);
+      root.setAttribute("data-scheme", scheme);
+      root.setAttribute("role", "status");
+      root.setAttribute("aria-live", "polite");
+      root.style.setProperty("--nb-splash-dim", String(dim));
+      root.style.setProperty("--nb-splash-blur", `${blur}px`);
+      root.style.setProperty("--nb-splash-accent", accentColor);
+      root.style.setProperty("--nb-splash-duration", `${finalHoldMs}ms`);
+
+      const starSvg = `
+        <svg class="nb-splash-star" viewBox="0 0 48 48" width="${styleMode === "starlight" ? 26 : 40}" height="${styleMode === "starlight" ? 26 : 40}" fill="none">
+          <defs>
+            <linearGradient id="nbSplashStarGrad" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="45%" stop-color="${escapeHtml(accentColor)}"/>
+              <stop offset="100%" stop-color="#8ab4f8"/>
+            </linearGradient>
+          </defs>
+          <path d="M24 4c1.8 11.4 8.6 18.2 20 20-11.4 1.8-18.2 8.6-20 20-1.8-11.4-8.6-18.2-20-20 11.4-1.8 18.2-8.6 20-20Z" fill="url(#nbSplashStarGrad)"/>
+          <circle cx="24" cy="24" r="3.2" fill="#ffffff" fill-opacity="0.92"/>
+        </svg>
+      `;
+
+      if (!reusingExisting || root.dataset.wpId !== resolvedWpId || root.dataset.styleMode !== styleMode) {
+        root.dataset.wpId = resolvedWpId || "";
+        root.dataset.styleMode = styleMode;
+        root.removeAttribute("data-has-wallpaper");
+        root.classList.remove("is-sketch-phase", "is-blooming");
+        if (styleMode === "starlight") {
+          root.innerHTML = `
+            <div class="nb-splash-bg-wrap" aria-hidden="true">
+              <img class="nb-splash-bg-ambient" alt="" decoding="async" />
+              <img class="nb-splash-bg-img" alt="" decoding="async" />
+            </div>
+            <div class="nb-splash-scrim" aria-hidden="true"></div>
+            <div class="nb-splash-light-veil" aria-hidden="true"></div>
+            <div class="nb-splash-starlight" aria-hidden="true">
+              <span class="nb-splash-streak nb-splash-streak-a"></span>
+              <span class="nb-splash-streak nb-splash-streak-b"></span>
+              <span class="nb-splash-glint nb-splash-glint-1"></span>
+              <span class="nb-splash-glint nb-splash-glint-2"></span>
+              <span class="nb-splash-glint nb-splash-glint-3"></span>
+            </div>
+            <div class="nb-splash-corner-logo" aria-hidden="true">
+              <span class="nb-splash-orbit nb-splash-orbit-outer"></span>
+              ${starSvg}
+            </div>
+            <div class="nb-splash-hero-left">
+              <div class="nb-splash-title">${escapeHtml(titleText)}</div>
+              <div class="nb-splash-subtitle">${escapeHtml(subtitleText)}</div>
+              <div class="nb-splash-account-slot">${accountHtml}</div>
+              <div class="nb-splash-progress" aria-hidden="true"><span class="nb-splash-progress-fill"></span></div>
+            </div>
+            <div class="nb-splash-footer-tag" aria-hidden="true">
+              <span class="nb-splash-tag-text">${escapeHtml(enTagRaw)}</span>
+              <span class="nb-splash-starline"></span>
+            </div>
+            <div class="nb-splash-skip-hint">点击任意处或按 Esc 跳过</div>
+          `;
+        } else {
+          root.innerHTML = `
+            <div class="nb-splash-bg-wrap" aria-hidden="true">
+              <img class="nb-splash-bg-ambient" alt="" decoding="async" />
+              <img class="nb-splash-bg-img" alt="" decoding="async" />
+            </div>
+            <div class="nb-splash-scrim" aria-hidden="true"></div>
+            <div class="nb-splash-aura" aria-hidden="true"></div>
+            <div class="nb-splash-stage">
+              <div class="nb-splash-emblem" aria-hidden="true">
+                <span class="nb-splash-orbit nb-splash-orbit-outer"></span>
+                <span class="nb-splash-orbit nb-splash-orbit-inner"></span>
+                <span class="nb-splash-pulse-ring"></span>
+                <span class="nb-splash-emblem-core">${starSvg}</span>
+              </div>
+              <div class="nb-splash-title">${escapeHtml(titleText)}</div>
+              <div class="nb-splash-account-slot">${accountHtml}</div>
+              <div class="nb-splash-subtitle">${escapeHtml(subtitleText)}</div>
+              <div class="nb-splash-progress" aria-hidden="true"><span class="nb-splash-progress-fill"></span></div>
+            </div>
+            <div class="nb-splash-skip-hint">点击任意处或按 Esc 跳过</div>
+          `;
+        }
+        if (resolvedWpId) loadWallpaperIntoRoot(root, resolvedWpId, wpMeta, styleMode, instant);
+      } else {
+        const titleEl = root.querySelector(".nb-splash-title");
+        const slotEl = root.querySelector(".nb-splash-account-slot");
+        const subEl = root.querySelector(".nb-splash-subtitle");
+        const tagEl = root.querySelector(".nb-splash-tag-text");
+        if (titleEl) titleEl.textContent = titleText;
+        if (slotEl) slotEl.innerHTML = accountHtml;
+        if (subEl) subEl.textContent = subtitleText;
+        if (tagEl) tagEl.textContent = enTagRaw;
+      }
+
+      root.onclick = () => {
+        clearPendingSession();
+        if (eventId) markEventAcked(eventId);
+        dismissGravitySplash(false);
+      };
+
+      currentEscHandler = (e) => {
+        if (e.key === "Escape") {
+          clearPendingSession();
+          if (eventId) markEventAcked(eventId);
+          dismissGravitySplash(false);
+        }
+      };
+      window.addEventListener("keydown", currentEscHandler, true);
+
+      if (isSwitching) {
+        currentFallbackTimer = setTimeout(() => {
+          currentFallbackTimer = null;
+          clearPendingSession();
+          dismissGravitySplash(false);
+        }, 16000);
+      } else {
+        currentCompleteTimer = setTimeout(() => {
+          currentCompleteTimer = null;
+          dismissGravitySplash(false);
+        }, finalHoldMs);
+      }
+      return true;
+    }
+
+    function handleSplashTriggerPayload(payload) {
+      if (!payload || typeof payload !== "object") return false;
+      if (payload.maskAccounts !== undefined) maskAccountsFlag = Boolean(payload.maskAccounts);
+      if (Array.isArray(payload.builtins)) builtinWallpapers = payload.builtins;
+      if (payload.config) {
+        activeCfg = normalizeCfgLocal(payload.config);
+        if (!payload.event?.preview) persistCachedCfg(activeCfg);
+      }
+      const ev = payload.event;
+      if (!ev || typeof ev !== "object") return false;
+      const isPreview = Boolean(ev.preview);
+      if (!isPreview && !activeCfg.enabled) return false;
+      if (!isPreview && ev.kind === "account-switch" && !activeCfg.onAccountSwitch) return false;
+
+      if (ev.phase === "switching" && ev.reloadWindow) {
+        try {
+          sessionStorage.setItem(SPLASH_PENDING_SS_KEY, JSON.stringify({
+            id: ev.id || "",
+            kind: "account-switch",
+            fromEmail: ev.fromEmail || "",
+            toEmail: ev.toEmail || "",
+            wallpaperId: ev.wallpaperId || "",
+            wallpaperMeta: ev.wallpaperMeta || payload.wallpaperMeta || null,
+            expiresAt: Number(ev.expiresAt) || Date.now() + 25000
+          }));
+        } catch {}
+      } else {
+        clearPendingSession();
+        if (!isPreview && ev.id) markEventAcked(ev.id);
+      }
+
+      return renderSplashOverlay({
+        kind: ev.kind || "startup",
+        phase: ev.phase || "complete",
+        fromEmail: ev.fromEmail || "",
+        toEmail: ev.toEmail || "",
+        wallpaperId: ev.wallpaperId || "",
+        wallpaperMeta: ev.wallpaperMeta || payload.wallpaperMeta || null,
+        cfg: activeCfg,
+        instant: false,
+        preview: isPreview,
+        eventId: ev.id || ""
+      });
+    }
+
+    function syncSplashConfigFromHost(payload) {
+      if (!payload || typeof payload !== "object") return;
+      if (payload.maskAccounts !== undefined) maskAccountsFlag = Boolean(payload.maskAccounts);
+      if (Array.isArray(payload.builtins)) builtinWallpapers = payload.builtins;
+      if (payload.activeWallpaper && typeof payload.activeWallpaper === "object") {
+        cachedActiveMeta = payload.activeWallpaper;
+      }
+      if (payload.config) {
+        activeCfg = normalizeCfgLocal(payload.config);
+        persistCachedCfg(activeCfg, payload.builtins || null, payload.activeWallpaper || null);
+      }
+    }
+
+    function maybeRunBootSplash(sourcePayload) {
+      const now = Date.now();
+      let pendingFromSession = null;
+      try {
+        const rawPending = sessionStorage.getItem(SPLASH_PENDING_SS_KEY);
+        if (rawPending) {
+          const parsed = JSON.parse(rawPending);
+          if (parsed && Number(parsed.expiresAt || 0) > now) pendingFromSession = parsed;
+          else clearPendingSession();
+        }
+      } catch {
+        clearPendingSession();
+      }
+
+      const pendingFromPayload =
+        sourcePayload?.pendingEvent && Number(sourcePayload.pendingEvent.expiresAt || 0) > now
+          ? sourcePayload.pendingEvent
+          : null;
+      const activePending = pendingFromSession || pendingFromPayload;
+
+      if (activePending && activeCfg.enabled && activeCfg.onAccountSwitch && !isEventAcked(activePending.id)) {
+        try { sessionStorage.setItem(SPLASH_BOOT_SS_KEY, "1"); } catch {}
+        clearPendingSession();
+        markEventAcked(activePending.id);
+        renderSplashOverlay({
+          kind: "account-switch",
+          phase: "complete",
+          fromEmail: activePending.fromEmail || "",
+          toEmail: activePending.toEmail || "",
+          wallpaperId: activePending.wallpaperId || "",
+          wallpaperMeta: activePending.wallpaperMeta || sourcePayload?.activeWallpaper || cachedActiveMeta || null,
+          cfg: activeCfg,
+          instant: true,
+          eventId: activePending.id || ""
+        });
+        return true;
+      }
+
+      let alreadyBooted = false;
+      try { alreadyBooted = sessionStorage.getItem(SPLASH_BOOT_SS_KEY) === "1"; } catch {}
+      if (!alreadyBooted && activeCfg.enabled && activeCfg.onStartup && isSuiteActive()) {
+        try { sessionStorage.setItem(SPLASH_BOOT_SS_KEY, "1"); } catch {}
+        renderSplashOverlay({
+          kind: "startup",
+          phase: "complete",
+          wallpaperMeta: sourcePayload?.activeWallpaper || cachedActiveMeta || null,
+          cfg: activeCfg,
+          instant: false
+        });
+        return true;
+      }
+      return false;
+    }
+
+    // 包装切号错误回调：若切号校验失败或超时，立即撤销切号遮罩防止卡死
+    const prevErrHandler = window.__ag_account_switch_error;
+    window.__ag_account_switch_error = function wrappedSplashSwitchError(msg) {
+      clearPendingSession();
+      dismissGravitySplash(false);
+      if (typeof prevErrHandler === "function") {
+        return prevErrHandler.apply(this, arguments);
+      }
+      return undefined;
+    };
+
+    window.__ag_splash_sync_config = syncSplashConfigFromHost;
+    window.__ag_splash_trigger = handleSplashTriggerPayload;
+    window.__ag_splash_dismiss = (immediate) => {
+      clearPendingSession();
+      dismissGravitySplash(Boolean(immediate));
+    };
+    window.__ag_splash_cleanup = () => {
+      clearPendingSession();
+      dismissGravitySplash(true);
+    };
+
+    // 初始化：读取 bootstrap 快照（无则回退本地缓存），判断是否为切号跨重载或冷启动
+    const bootData = ctxObj && ctxObj.splashBootstrap;
+    if (bootData && typeof bootData === "object") {
+      syncSplashConfigFromHost(bootData);
+    } else {
+      activeCfg = loadCachedCfg();
+    }
+
+    maybeRunBootSplash(bootData || null);
+
+    // 异步向桥接层拉取最新配置，避免 bootstrap 缓存过期或缺失时漏播冷启动动画
+    if (!bootData) {
+      bridgeFetch("/api/suite-splash", { method: "GET" })
+        .then((r) => (r && r.ok ? r.json() : null))
+        .then((res) => {
+          if (res && res.ok && res.config) {
+            syncSplashConfigFromHost(res);
+            maybeRunBootSplash(res);
+          }
+        })
+        .catch(() => {});
+    }
+  })();
 })(typeof ctx !== "undefined" ? ctx : (typeof boot !== "undefined" ? boot : null));
 
