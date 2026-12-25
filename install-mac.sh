@@ -10,9 +10,9 @@ for arg in "$@"; do
 done
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.41)..."
+  echo "🔄 正在静默热更新 Antigravity 引力套件 (Gravity Suite v2.2.42)..."
 else
-  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.41 · 纯 Node.js 全中文三扩展)..."
+  echo "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.42 · 纯 Node.js 增强三扩展)..."
 fi
 
 NODE_BIN=""
@@ -194,17 +194,67 @@ for p in gravity-hub gravity-explorer gravity-vault; do
   fi
 done
 
-# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与双语汉化配置到全部数据目录（热更新时保留用户已定制的 config.json）
+# 2. 同步 Google Gemini 四色流体流光主题与零遮挡遥测舱配置到全部数据目录（停止部署宿主汉化词典，已有用户备份保留；热更新时保留用户已定制的 config.json）
 mkdir -p "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user"
-for f in custom.css custom.js i18n.override.json; do
+for f in custom.css custom.js; do
   cp "$HERE/plugin_data/gravity-hub/$f" "$GRAVITY_DATA_DST/$f"
   cp "$HERE/plugin_data/gravity-hub/$f" "$GRAVITY_SIDECAR_DATA_DST/$f"
   cp "$HERE/plugin_data/gravity-hub/$f" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/$f"
 done
+rm -f "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/i18n.override.json"
 cp "$HERE/plugin_data/gravity-hub/config.json" "$PLUGINS_DST/gravity-hub/sidecars/dashboard/user/config.json"
 for cfg_dst in "$GRAVITY_DATA_DST/config.json" "$GRAVITY_SIDECAR_DATA_DST/config.json"; do
   if [ "$UPDATE_ONLY" -eq 0 ] || [ ! -f "$cfg_dst" ]; then
     cp "$HERE/plugin_data/gravity-hub/config.json" "$cfg_dst"
+  fi
+done
+
+# 2b. 迁移旧版 suite-last-route.json：将 enabled 强制设为 false（保留历史会话 route/title/savedAt）
+migrate_last_route_js='
+const fs = require("node:fs");
+const filePath = process.argv[1];
+try {
+  const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (raw && typeof raw === "object" && raw.enabled !== false) {
+    const next = {
+      enabled: false,
+      route: typeof raw.route === "string" ? raw.route : "",
+      title: typeof raw.title === "string" ? raw.title : "",
+      savedAt: Number(raw.savedAt) || 0
+    };
+    const tmp = `${filePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", "utf8");
+    fs.renameSync(tmp, filePath);
+  }
+} catch {}
+'
+for lr_dst in "$GRAVITY_DATA_DST/suite-last-route.json" "$GRAVITY_SIDECAR_DATA_DST/suite-last-route.json"; do
+  if [ -f "$lr_dst" ]; then
+    if [ -n "$NODE_BIN" ]; then
+      "$NODE_BIN" -e "$migrate_last_route_js" "$lr_dst" || true
+    elif command -v python3 >/dev/null 2>&1; then
+      python3 - "$lr_dst" <<'PY' || true
+import json, os, sys
+p = sys.argv[1]
+try:
+    with open(p, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    if isinstance(raw, dict) and raw.get("enabled") is not False:
+        nxt = {
+            "enabled": False,
+            "route": raw.get("route") if isinstance(raw.get("route"), str) else "",
+            "title": raw.get("title") if isinstance(raw.get("title"), str) else "",
+            "savedAt": raw.get("savedAt") if isinstance(raw.get("savedAt"), (int, float)) else 0,
+        }
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(nxt, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, p)
+except Exception:
+    pass
+PY
+    fi
   fi
 done
 
@@ -258,7 +308,7 @@ if [ -f "$HERE/version.json" ]; then
 fi
 
 if [ "$UPDATE_ONLY" -eq 1 ]; then
-  echo "✅ 引力套件 (Gravity Suite v2.2.41) 热更新完成！样式已实时生效，插件核心将在下次重启后加载。"
+  echo "✅ 引力套件 (Gravity Suite v2.2.42) 热更新完成！首次升级请完整退出 (Cmd + Q) 并重启一次 Antigravity 以清除旧窗口残留的注入翻译。"
   exit 0
 fi
 
@@ -295,7 +345,7 @@ cat > "$LAUNCHER/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.2.41</string>
+  <string>2.2.42</string>
   <key>CFBundleVersion</key>
   <string>24</string>
   <key>LSMinimumSystemVersion</key>
@@ -395,4 +445,4 @@ if [ -f "$HOME/.zshrc" ] && ! grep -q '\.local/bin' "$HOME/.zshrc" 2>/dev/null; 
   printf '\n# Antigravity CLI (agy)\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$HOME/.zshrc"
 fi
 
-echo "✅ 引力套件 (Gravity Suite v2.2.41) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开。"
+echo "✅ 引力套件 (Gravity Suite v2.2.42) 安装完成！请完全退出 Antigravity (Cmd + Q) 并通过 Antigravity Gravity.app 重新打开，在官方「设置 → 外观 → 语言」选择「简体中文」即可。"

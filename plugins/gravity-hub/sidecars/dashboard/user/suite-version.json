@@ -1,14 +1,24 @@
 {
-  "version": "2.2.41",
-  "publishedAt": "2026-12-24T17:45:00+08:00",
+  "version": "2.2.42",
+  "publishedAt": "2026-12-25T11:30:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "highlights": [
-    "彻底修复左侧栏工作区拖拽卡片透明与文字重叠：custom.css 豁免侧栏原生阴影拖卡底色并提升拖卡实底选择器优先级（暗/浅 48 套预设全兼容）；custom.js 升级五级严格单实例拖卡检测（支持 z-index: 1..9、class 级 z-index/boxShadow 与起拖行识别，保持单实例基数保护绝不误标 z-index: 0 虚拟行）",
-    "消除宿主折叠旧坐标导致原生虚线框盖住 PlayVerse 或飞越「项目管理」标题的问题：原生 .border-dashed 改为半透明底并自动检测与标题/项目行的碰撞，命中错位即隐藏原生框并在真实落位空隙内渲染 React 树外 #nb-sb-drop-guide 主题引导框，同时为「项目管理」吸顶标题补齐实底与 z-index: 30",
-    "确保热重载即刻生效且拖拽全程 60fps 同步：ensureSidebarObserver 新增版本守卫 2.2.41-drag-v2 自动替换旧闭包，新增拖拽期按需 pointerdown/pointermove（rAF 节流）/pointerup 清理链路，并补齐场景 D/E/F 与 CSS/JS 静态契约回归测试（57/57 全通过）"
+    "修复 macOS 26.2 Intel / Antigravity 2.43.1 启动白屏：彻底移除 initLastRoutePersistence() 中的启动跳转与 scheduleSidecarBootWatchdog() 启动看门狗，改为原生启动并通过「历史目录」手动打开历史会话；扩展面板自愈改为仅在用户实际点击中枢/目录/文库或对应标签时按需执行",
+    "自动迁移旧版 suite-last-route.json 的 enabled 为 false（完整保留 route / title / savedAt 历史记录），移除面板「启用自动恢复」开关，并确保新安装与升级均不触发启动跳转",
+    "全面移除套件对宿主界面的汉化（迁移至 Antigravity 官方「设置 → 外观 → 语言」）：清理 custom.js / user/custom.js / main.mjs 中的翻译字典、注入与 MutationObserver，移除宿主语言开关与 i18n.override.json 发布资产（保留已有用户备份文件不删除，新版本停止读取），同步加固官方简体中文与英文下的控件定位；首次升级后请完整重启一次 Antigravity"
   ],
   "releases": [
+    {
+      "version": "2.2.42",
+      "publishedAt": "2026-12-25T11:30:00+08:00",
+      "title": "根治启动白屏（移除启动自动跳转与看门狗）并迁移宿主语言至官方简体中文",
+      "highlights": [
+        "修复 macOS 26.2 Intel / Antigravity 2.43.1 启动白屏：彻底移除 initLastRoutePersistence() 中的启动跳转与 scheduleSidecarBootWatchdog() 启动看门狗，改为原生启动并通过「历史目录」手动打开历史会话；扩展面板自愈改为仅在用户实际点击中枢/目录/文库或对应标签时按需执行",
+        "自动迁移旧版 suite-last-route.json 的 enabled 为 false（完整保留 route / title / savedAt 历史记录），移除面板「启用自动恢复」开关，并确保新安装与升级均不触发启动跳转",
+        "全面移除套件对宿主界面的汉化（迁移至 Antigravity 官方「设置 → 外观 → 语言」）：清理 custom.js / user/custom.js / main.mjs 中的翻译字典、注入与 MutationObserver，移除宿主语言开关与 i18n.override.json 发布资产（保留已有用户备份文件不删除，新版本停止读取），同步加固官方简体中文与英文下的控件定位；首次升级后请完整重启一次 Antigravity"
+      ]
+    },
     {
       "version": "2.2.41",
       "publishedAt": "2026-12-24T17:45:00+08:00",

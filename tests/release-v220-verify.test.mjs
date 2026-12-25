@@ -506,32 +506,46 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cCss, /\[data-nb-menu-surface="usage"\][\s\S]*background:\s*var\(--nb-sb-bg\)/);
     assert.match(cJs, /function findMenuCardBox\(/);
     assert.match(cJs, /function classifyHostMutations\(/);
-    assert.match(cJs, /function expandCaseInsensitiveI18nDict\(/);
-    assert.ok(cJs.includes("MENTION_MENU_I18N"), "custom.js must include MENTION_MENU_I18N for @ mention menu");
-    assert.ok(cJs.includes("nbSlashSeen"), "custom.js must cache processed slash menu labels to avoid typing lag");
-    assert.ok(cfgJson.selectors.excludeI18n.includes("[data-mention-menu]"), "config.json excludeI18n must exclude [data-mention-menu] from full-body i18n rescan");
+    assert.equal(fs.existsSync(path.resolve("plugin_data/gravity-hub/i18n.override.json")), false, "plugin_data/gravity-hub/i18n.override.json must be removed from release assets");
+    assert.equal(fs.existsSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json")), false, "user/i18n.override.json must be removed from release assets");
+    assert.equal("language" in cfgJson, false, "config.json must not ship legacy host language switch");
+    assert.equal("excludeI18n" in (cfgJson.selectors || {}), false, "config.json must not ship legacy excludeI18n selector");
+    assert.equal(
+      fs.readFileSync(path.resolve("plugin_data/gravity-hub/config.json"), "utf8"),
+      fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/config.json"), "utf8"),
+      "plugin_data/gravity-hub/config.json must match user/config.json"
+    );
+    for (const removed of [
+      "SLASH_SKILL_I18N",
+      "MENTION_MENU_I18N",
+      "POPOVER_PHRASE_MAP",
+      "LIVE_ACTIVITY_PHRASE_MAP",
+      "expandCaseInsensitiveI18nDict",
+      "translateDynamicPopoverText",
+      "translateChatChromeNode",
+      "ensureChatLiveI18nObserver"
+    ]) {
+      assert.equal(cJs.includes(removed), false, `custom.js must not contain removed host i18n symbol: ${removed}`);
+    }
     assert.ok(cCss.includes("contain: layout style"), "custom.css must isolate [data-mention-menu] layout/style recalculation");
     assert.doesNotMatch(cCss, /data-mention-menu[\s\S]{0,600}backdrop-filter:\s*blur\(16px\)/);
     assert.doesNotMatch(cCss, /data-mention-menu[^\n]*::before/);
-    assert.match(cJs, /SLASH_FIRST_BATCH\s*=\s*20/);
-    assert.ok(cJs.includes("slashChunkTimer"), "custom.js must chunk offscreen slash/mention rows");
-    assert.ok(cJs.includes("Turn Figma designs into production code"), "custom.js must translate Figma mention description");
+    assert.equal(cCss.includes("data-ag-zh-label"), false, "custom.css must not inject pseudo-element zh labels");
+    assert.equal(cCss.includes("data-ag-zh-desc"), false, "custom.css must not inject pseudo-element zh descriptions");
     assert.match(cJs, /classifyHostMutations[\s\S]*n\.querySelector\?\.\("\[data-mention-menu\]"\)/);
     assert.match(cJs, /findOpenModelMenus[\s\S]*data-mention-menu[\s\S]*matched\.filter\(/);
     assert.match(cJs, /window\.__NB_QUOTA_UI__\s*=\s*\{[\s\S]*enhanceOpenModelMenu[\s\S]*ensureModelMenuObserver/);
     assert.doesNotMatch(cJs, /header\.className\s*=\s*"nb-menu-qheader"/);
     assert.ok(cJs.includes('setAttribute("data-nb-menu-surface", "model")'), "custom.js must retain model menu theme surface tagging");
     assert.ok(cJs.includes('"data-nb-pos-rel"'), "custom.js stripAttrs and layout guards must include data-nb-pos-rel");
-    assert.match(cJs, /function decorateHostPopoversAndI18n\(/);
+    assert.match(cJs, /function decorateHostPopovers\(/);
     assert.match(cJs, /function findFloatingBox\(/);
     assert.ok(cJs.includes("document.body.children"), "custom.js must scan document.body.children portals");
     assert.ok(cJs.includes("pointerover"), "custom.js must attach passive pointerover for instant hover detection");
     assert.ok(cJs.includes('removeAttribute("data-nb-popover")'), "custom.js must deduplicate nested popover ancestors");
     const seJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
     assert.ok(seJs.includes("/api/suite-history/day-sync"), "suite-extensions.mjs must expose /api/suite-history/day-sync");
-    assert.ok(cJs.includes("ofMatch"), "custom.js must translate N of M turn counters in hover cards");
-    assert.ok(cJs.includes("characterData: true"), "custom.js observer must watch characterData changes for hover ticks");
-    assert.ok(cJs.includes("image\\s+attachment"), "custom.js must translate image attachment labels");
+    assert.ok(cJs.includes("characterData: isIsolatedSidebar"), "sidebar observer must keep characterData monitoring on isolated sidebar");
     assert.ok(!cJs.includes("nb-chat-day-popover"), "custom.js must NOT render floating preview card #nb-chat-day-popover");
     assert.ok(cCss.includes("--nb-sb-selected-solid"), "custom.css missing --nb-sb-selected-solid");
     assert.ok(cCss.includes("--color-sidebar"), "custom.css must override Tailwind v4 --color-sidebar");
@@ -555,18 +569,6 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.match(cssSrc, /\.nb-heatmap-grid\.days-365\s+\.nb-hm-cell\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1/);
     assert.match(cCss, /\[data-nb-popover="tooltip"\]/);
     assert.match(cCss, /\[data-nb-popover="hover-card"\]/);
-    const i18nOver = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
-    assert.equal(i18nOver["Archive Conversation"], "归档对话");
-    assert.ok(
-      typeof i18nOver["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use."] === "string" &&
-      i18nOver["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use."].includes("思考深度"),
-      "i18n.override.json must translate Thinking effort tooltip"
-    );
-    assert.equal(i18nOver["Enable AI credit overages"], "启用 AI 点数超额抵扣");
-    assert.equal(i18nOver["Your plan: Google AI Pro"], "当前方案：Google AI Pro");
-    for (const k of ["Browse", "Browse rules", "Context provider failed to start", "5-hour limit", "Review changes"]) {
-      assert.ok(typeof i18nOver[k] === "string" && i18nOver[k].length > 0, `i18n.override.json missing ${k}`);
-    }
     for (const ico of ["new-chat", "automation", "skills", "folder"]) {
       assert.ok(cCss.includes(`svg[data-nb-sb-ico="${ico}"]`), `custom.css missing bespoke logo ${ico}`);
     }
@@ -639,24 +641,7 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     const mainMjs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
     assert.ok(!mainMjs.includes("setInterval(s,800)"), "main.mjs must not poll route every 800ms");
     assert.ok(!mainMjs.includes("backdrop-filter:blur("), "main.mjs must not include backdrop-filter:blur(");
-
-    const userI18nMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"), "utf8");
-    const repoI18nRaw = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8");
-    assert.equal(repoI18nRaw, userI18nMirror, "plugin_data/gravity-hub/i18n.override.json must match user/i18n.override.json");
-    for (const k of [
-      "Local permissions",
-      "Run commands in sandbox; ask before sensitive operations.",
-      "From settings",
-      "Configure global network secrets and environment variables for your remote environments.",
-      "Network secrets",
-      "+ Add secret",
-      "No global network secrets saved yet.",
-      "Environment variables",
-      "+ Add variable",
-      "No global environment variables saved yet."
-    ]) {
-      assert.ok(typeof i18nOver[k] === "string" && i18nOver[k].length > 0, `i18n.override.json missing ${k}`);
-    }
+    assert.ok(!mainMjs.includes("i18n.override.json"), "main.mjs must stop reading or seeding i18n.override.json");
     assert.match(cCss, /html:not\(\[data-ag-collinear="on"\]\)\s+#antigravity\\\.agentSidePanelInputBox\[id\]\[id\]\[id\]\[id\]/);
     assert.ok(!cCss.includes("#191c27"), "custom.css composer pills must adapt via --nb-composer-bg instead of hardcoded #191c27");
     assert.doesNotMatch(cCss, /\[data-nb-quota-level="(?:warn|crit)"\]\s*\{[^}]*0 0 0 1px/);

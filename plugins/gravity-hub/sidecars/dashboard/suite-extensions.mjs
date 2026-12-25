@@ -386,7 +386,7 @@ function runPureNodeSync() {
   const hotDirs = new Set([...(hotTargetDirs || []), path.join(pluginsDst, "gravity-hub", "sidecars", "dashboard", "user")]);
   for (const d of hotDirs) {
     fs.mkdirSync(d, { recursive: true });
-    for (const f of ["custom.css", "custom.js", "i18n.override.json"]) {
+    for (const f of ["custom.css", "custom.js"]) {
       const sf = path.join(tmpDir, "plugin_data", "gravity-hub", f);
       if (fs.existsSync(sf)) atomicCopyFile(sf, path.join(d, f));
     }
@@ -394,6 +394,18 @@ function runPureNodeSync() {
     const cfgDst = path.join(d, "config.json");
     if (fs.existsSync(cfgSrc) && !fs.existsSync(cfgDst)) {
       atomicCopyFile(cfgSrc, cfgDst);
+    }
+    const lrPath = path.join(d, "suite-last-route.json");
+    if (fs.existsSync(lrPath)) {
+      const lrRaw = readJson(lrPath, null);
+      if (lrRaw && typeof lrRaw === "object" && lrRaw.enabled !== false) {
+        atomicWriteJson(lrPath, {
+          enabled: false,
+          route: typeof lrRaw.route === "string" ? lrRaw.route : "",
+          title: typeof lrRaw.title === "string" ? lrRaw.title : "",
+          savedAt: Number(lrRaw.savedAt) || 0
+        });
+      }
     }
   }
 
@@ -900,6 +912,23 @@ export function initSuiteExtensions({
   const quotaCacheFile = path.join(dataDir, "suite-quota-cache.json");
   const tpsMonitorFile = path.join(dataDir, "suite-tps-monitor.json");
   const historyPrefsFile = path.join(dataDir, "suite-history-prefs.json");
+
+  function migrateLastRouteDisabledOnBoot() {
+    try {
+      if (!fs.existsSync(lastRouteFile)) return;
+      const raw = readJsonSafe(lastRouteFile, null);
+      if (!raw || typeof raw !== "object") return;
+      if (raw.enabled !== false) {
+        writeJsonSafe(lastRouteFile, {
+          enabled: false,
+          route: typeof raw.route === "string" ? raw.route : "",
+          title: typeof raw.title === "string" ? raw.title : "",
+          savedAt: Number(raw.savedAt) || 0
+        });
+      }
+    } catch {}
+  }
+  migrateLastRouteDisabledOnBoot();
   const historyIndex = createHistoryIndex({ dataDir, appDataDir });
   let pendingHistoryNav = null;
   let historyNavSeq = 0;
@@ -1231,19 +1260,25 @@ export function initSuiteExtensions({
 
   function getLastRouteState() {
     const raw = readJsonSafe(lastRouteFile, {});
-    return {
-      ok: true,
-      enabled: raw?.enabled !== false,
+    const next = {
+      enabled: false,
       route: typeof raw?.route === "string" ? raw.route : "",
       title: typeof raw?.title === "string" ? raw.title : "",
       savedAt: Number(raw?.savedAt) || 0
+    };
+    if (fs.existsSync(lastRouteFile) && raw?.enabled !== false) {
+      try { writeJsonSafe(lastRouteFile, next); } catch {}
+    }
+    return {
+      ok: true,
+      ...next
     };
   }
 
   function saveLastRouteState(patch) {
     const cur = getLastRouteState();
     const next = {
-      enabled: typeof patch?.enabled === "boolean" ? patch.enabled : cur.enabled,
+      enabled: false,
       route: cur.route,
       title: cur.title,
       savedAt: cur.savedAt
@@ -2890,7 +2925,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.41", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.42", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -3110,7 +3145,7 @@ export function initSuiteExtensions({
       for (const dstDir of hotTargetDirs) {
         try {
           fs.mkdirSync(dstDir, { recursive: true });
-          for (const fname of ["custom.css", "custom.js", "i18n.override.json"]) {
+          for (const fname of ["custom.css", "custom.js"]) {
             const sf = path.join(tmpDir, "plugin_data", "gravity-hub", fname);
             if (fs.existsSync(sf)) fs.copyFileSync(sf, path.join(dstDir, fname));
           }
@@ -3118,6 +3153,18 @@ export function initSuiteExtensions({
           const cfgDst = path.join(dstDir, "config.json");
           if (fs.existsSync(cfgSrc) && !fs.existsSync(cfgDst)) {
             fs.copyFileSync(cfgSrc, cfgDst);
+          }
+          const lrPath = path.join(dstDir, "suite-last-route.json");
+          if (fs.existsSync(lrPath)) {
+            const lrRaw = readJsonSafe(lrPath, null);
+            if (lrRaw && typeof lrRaw === "object" && lrRaw.enabled !== false) {
+              writeJsonSafe(lrPath, {
+                enabled: false,
+                route: typeof lrRaw.route === "string" ? lrRaw.route : "",
+                title: typeof lrRaw.title === "string" ? lrRaw.title : "",
+                savedAt: Number(lrRaw.savedAt) || 0
+              });
+            }
           }
         } catch {}
       }

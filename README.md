@@ -1,8 +1,8 @@
 <div align="center">
 
-# Antigravity 引力套件 (Gravity Suite v2.2.41)
+# Antigravity 引力套件 (Gravity Suite v2.2.42)
 
-**Google Antigravity 2.x 下一代 AI 智能体工作台 × 纯 Node.js 22+ 原生全中文三扩展增强套件**
+**Google Antigravity 2.x 下一代 AI 智能体工作台 × 纯 Node.js 22+ 原生增强三扩展套件**
 
 [![Node.js 22+ ESM](https://img.shields.io/badge/Node.js-22%2B%20ESM-34A853?style=flat-square&logo=node.js&logoColor=white)](./version.json)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-4285F4?style=flat-square)](./plugins/gravity-hub/plugin.json)
@@ -25,7 +25,7 @@
 
 **Google Antigravity** 是面向现代软件工程的下一代自主 AI 智能体工作台——集成深度规划、多智能体编排、终端闭环校验与浏览器交互能力。在此基础上，**引力套件 (`Gravity Suite`)** 由三大原生 **Node.js 22+ ESM + `node:sqlite`** 扩展组成，全程零外部运行时依赖：
 
-- **引力中枢 (`gravity-hub`)**：Google Gemini 五色高精度 OKLab 流体引擎、120+ 斜杠技能双语翻译引擎、零遮挡实时遥测玻璃舱（含前缀缓存命中率）、多账号周/5h 双限额协同自动切号、原生 `node:sqlite` 算力洞察、**「📚 历史目录」真增量检索与防幻读漂移校验**，以及 4 档节俭防幻觉工程护栏。
+- **引力中枢 (`gravity-hub`)**：Google Gemini 五色高精度 OKLab 流体引擎、零遮挡实时遥测玻璃舱（含前缀缓存命中率）、多账号周/5h 双限额协同自动切号、原生 `node:sqlite` 算力洞察、**「📚 历史目录」真增量检索与防幻读漂移校验**，以及 4 档节俭防幻觉工程护栏。宿主界面语言由官方「设置 → 外观 → 语言」统一管理，套件不再改写宿主文案。
 - **引力目录 (`gravity-explorer`)**：macOS 访达（Finder）风格四栏文件树、语法高亮/Markdown/CSV/图片秒开分栏预览、**本地代码/文档骨架大纲与 `@行段引用`**、以及跨窗口拖拽 `@引用`。
 - **引力文库 (`gravity-vault`)**：毫秒级三层会话/项目/全局产物隔离、`★` 防压缩收藏清单（联动历史目录）、一键 `@引用` 复制与按日无覆盖归档。
 
@@ -41,10 +41,10 @@
 
 ![Antigravity 与引力套件全景工作台](./assets/screenshots/01-hero-workspace.png)
 
-### 2. Google Gemini 51 节点 OKLab 流光 · 零遮挡遥测舱 · 120+ 技能双语引擎
-> 严格保留蓝→紫→红→黄→绿五核心锚点，在 OKLab 色彩空间细分插值消除红紫/黄绿发灰断层；底栏以右侧控制组左边界为硬碰撞线实现多级零遮挡自适应；斜杠面板统一呈现 `中文名称 (英文原名)` 并为个人专属技能点亮 `★` 星标。
+### 2. Google Gemini 51 节点 OKLab 流光 · 零遮挡遥测舱
+> 严格保留蓝→紫→红→黄→绿五核心锚点，在 OKLab 色彩空间细分插值消除红紫/黄绿发灰断层；底栏以右侧控制组左边界为硬碰撞线实现多级零遮挡自适应。宿主菜单、模型选择器、`/` 与 `@` 弹窗语言直接跟随 Antigravity 官方「设置 → 外观 → 语言」。
 
-![OKLab 流光边框、遥测玻璃舱与双语斜杠技能](./assets/screenshots/06-cockpit-slash-i18n.png)
+![OKLab 流光边框与遥测玻璃舱](./assets/screenshots/06-cockpit-slash-i18n.png)
 
 ### 3. 引力中枢 (`gravity-hub`)：多账号双限额自动轮换 & `node:sqlite` 算力洞察
 > 实时同步 Gemini / Claude / Argon 每周与 5 小时双池配额，支持空闲保护与二次实测确认自动切号；基于原生 `node:sqlite` 统计吞吐极值（峰值/平均/最低）、首字延迟、活跃趋势与配额热力图。
@@ -87,7 +87,7 @@
 在任意一台电脑打开 Antigravity，直接复制下面这段话发给对话框里的 AI 即可完成克隆与安装：
 
 ```text
-请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.0)、Google Gemini 五色流光主题、全量简体中文与三个中文扩展（引力中枢、引力目录、引力文库）。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
+请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.42)、Google Gemini 五色流光主题与三个扩展（引力中枢、引力目录、引力文库）。宿主语言请在安装后到 Antigravity 官方「设置 → 外观 → 语言」选择简体中文。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
 ```
 
 ---
@@ -123,7 +123,8 @@ powershell -ExecutionPolicy Bypass -File .\install-win.ps1
 
 ## 🔄 暂停主题还原与彻底卸载
 
-- **暂时关闭主题修改 / 一键恢复**：在引力中枢顶栏点击 `⏸ 暂停主题`（或前往「视觉与流光舱」/「护栏与系统中枢」→「主题还原与彻底卸载中心」），可立即移除流光边框、遥测舱、顶栏快捷按钮、侧边栏账号胶囊与双语汉化，即时恢复 Antigravity 原生外观；**所有预设、字体、流光参数与账号配置均完整保留**，点击 `▶ 恢复主题` 即可一键无缝还原。
+- **暂时关闭主题修改 / 一键恢复**：在引力中枢顶栏点击 `⏸ 暂停主题`（或前往「视觉与流光舱」/「护栏与系统中枢」→「主题还原与彻底卸载中心」），可立即移除流光边框、遥测舱、顶栏快捷按钮与侧边栏账号胶囊，即时恢复 Antigravity 原生外观；**所有预设、字体、流光参数与账号配置均完整保留**，点击 `▶ 恢复主题` 即可一键无缝还原。
+- **迁移到官方简体中文与历史会话打开方式**：自 `v2.2.42` 起，套件不再注入宿主汉化也不再执行启动自动跳转；请在官方「设置 → 外观 → 语言」选择「简体中文」，并通过「📚 历史目录」手动打开历史会话。首次从旧版升级后请**完整重启一次 Antigravity** 以清除旧窗口残留的注入翻译（已有用户目录 `i18n.override.json` 会保留作备份，新版本不再读取）。
 - **彻底清除扩展并还原原生 Antigravity**：
   - **应用内一键卸载**：进入「引力中枢 → 🛡 护栏与系统中枢 → 主题还原与彻底卸载中心」，点击 **「🗑 彻底清除扩展并还原原生」**，在二次确认弹窗核对待清理路径后执行彻底清除（可勾选自动重启为官方原生 Antigravity）。
   - **macOS 终端彻底卸载**：
@@ -165,7 +166,7 @@ antigravity-ui-suggestion/ (branch: main)
 │   ├── gravity-explorer/      # 引力目录（访达四栏目录树 + 骨架大纲 @行段引用 + 轻量预览）
 │   └── gravity-vault/         # 引力文库（会话产物与交付文档管理）
 ├── plugin_data/
-│   └── gravity-hub/           # 预置 config.json、OKLab 五色流光 custom.css、斜杠双语 custom.js、i18n.override.json
+│   └── gravity-hub/           # 预置 config.json、OKLab 五色流光 custom.css、增强脚本 custom.js
 ├── tests/                     # 本地零依赖测试集（增量索引、1 万轮压测、防幻读、大纲与 Win 兼容）
 ├── enable-cdp.mjs             # 跨平台 CDP 调试端口自愈脚本
 ├── install-mac.sh             # macOS 一键安装脚本（生成 Antigravity Gravity.app 无侵入启动器）

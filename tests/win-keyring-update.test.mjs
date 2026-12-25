@@ -173,31 +173,18 @@ test("Windows hot-update script, Sidecar wiring, and UI progress feedback stay i
   assert.equal(cCss, fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8"));
 });
 
-test("Windows & folder three-dot menu i18n dictionary and cross-platform expansion stay in sync", () => {
-  const i18nPath = path.resolve("plugin_data/gravity-hub/i18n.override.json");
-  const mirrorPath = path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json");
-  const i18nRaw = fs.readFileSync(i18nPath, "utf8");
-  assert.equal(i18nRaw, fs.readFileSync(mirrorPath, "utf8"), "i18n.override.json must mirror to user/");
-  const dict = JSON.parse(i18nRaw);
-  for (const key of [
-    "Copy Workspace Name",
-    "Copy Project Name",
-    "Delete Workspace",
-    "Delete Project",
-    "Reveal in File Explorer",
-    "Open in File Explorer",
-    "Cancel (Ctrl+D)",
-    "Keep In System Tray",
-    "Exit Antigravity",
-    "For most deep reasoning and complex problems"
-  ]) {
-    assert.ok(typeof dict[key] === "string" && dict[key].length > 0, `i18n.override.json missing ${key}`);
-  }
+test("i18n.override.json release asset is removed and installers stop deploying host translation dicts", () => {
+  assert.equal(fs.existsSync(path.resolve("plugin_data/gravity-hub/i18n.override.json")), false, "plugin_data/gravity-hub/i18n.override.json must not exist");
+  assert.equal(fs.existsSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json")), false, "user/i18n.override.json must not exist");
+  const macSh = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");
+  const winPs = fs.readFileSync(path.resolve("install-win.ps1"), "utf8");
+  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+  assert.ok(!macSh.includes('for f in custom.css custom.js i18n.override.json'), "install-mac.sh must not copy i18n.override.json");
+  assert.ok(!winPs.includes('"custom.css", "custom.js", "i18n.override.json"'), "install-win.ps1 must not copy i18n.override.json");
+  assert.ok(!macSh.includes('rm -f "$GRAVITY_DATA_DST/i18n.override.json"'), "install-mac.sh must preserve user backup i18n.override.json");
+  assert.ok(!mainSrc.includes("i18n.override.json"), "main.mjs must not read or seed i18n.override.json");
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
-  assert.ok(cJs.includes("Workspace$1") && cJs.includes("File Explorer") && cJs.includes("System Tray"));
-  assert.ok(cJs.includes("probeSlashMenuSoon") && cJs.includes("portalHostObsMap") && cJs.includes("visibilitychange"));
-  assert.ok(cJs.includes("translateModelTipText") && cJs.includes("window.__ag_i18n_dict"));
-  assert.ok(cJs.includes("onSidebarProjectContextMenu") && cJs.includes("__ag_sidebar_ctxmenu_fn"));
+  assert.ok(!cJs.includes("onSidebarProjectContextMenu"), "custom.js must not hijack native OS right-click context menu for translation");
 });
 
 test("parseKeychainPayload handles token without id_token_email and prepareSwitchPayload rotates writer_id", () => {
@@ -731,34 +718,22 @@ test("Account privacy masking persists maskAccounts pref and masks cockpit email
   }
 });
 
-test("Model selector keeps inline leading space before High/Medium/Low and translates Orchestrator model effort suffixes", async () => {
+test("Model selector keeps visual spacing and main.mjs coreRuntimeJs removes built-in host translation dicts and observer", async () => {
   const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
   const cssSrc = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
-  const i18nDict = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
-
-  // 验证注入函数内的空格保留规则（不裁单行前导单空格，仍裁多行缩进）
-  const idxFn = mainSrc.indexOf("if(at.test(f)&&rt.test(h)&&");
-  assert.ok(idxFn > 0, "main.mjs must preserve inline leading space before CJK translation");
   assert.ok(cssSrc.includes('button[data-testid="model-selector-trigger"] span [class*="opacity-"]'), "custom.css must space effort span");
-  assert.equal(i18nDict["Upgrade to AI Ultra"], "升级至 AI Ultra");
+  assert.ok(!mainSrc.includes('Se={code:"zh-CN"'), "main.mjs must remove built-in zh-CN host dictionary");
+  assert.ok(!mainSrc.includes('ye={code:"ja-JP"'), "main.mjs must remove built-in ja-JP host dictionary");
+  assert.ok(!mainSrc.includes('be={code:"ko-KR"'), "main.mjs must remove built-in ko-KR host dictionary");
+  assert.ok(!mainSrc.includes("r.__ag_i18n_observer=new MutationObserver"), "main.mjs must remove host i18n MutationObserver");
 
-  // 直接解析并评估注入引擎模板中的正则，确保内嵌脚本无转义语法错且匹配预期文案
-  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
-  const idxPatEnd = mainSrc.indexOf("],", idxPat);
-  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
-  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
-  const patterns = new Function(`return ${rawArrLiteral}`)();
-  const applyPattern = (input) => {
-    const trimmed = input.trim();
-    for (const p of patterns) {
-      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
-    }
-    return input;
-  };
-  assert.equal(applyPattern("Gemini 4 Neon High"), "Gemini 4 Neon 高");
-  assert.equal(applyPattern(" Gemini 4 Carbon Medium"), " Gemini 4 Carbon 中");
-  assert.equal(applyPattern("Claude Opus 5.5 Low"), "Claude Opus 5.5 低");
-  assert.equal(applyPattern("Gemini 4 Neon XHigh"), "Gemini 4 Neon 极高");
+  const start = mainSrc.indexOf("coreRuntimeJs:`") + "coreRuntimeJs:`".length;
+  const end = mainSrc.indexOf("`}}catch{return null}})()");
+  assert.ok(start > 20 && end > start, "main.mjs coreRuntimeJs bounds must be valid");
+  const coreJs = new Function(`return \`${mainSrc.slice(start, end)}\``)();
+  assert.doesNotThrow(() => new Function(coreJs), "coreRuntimeJs must compile cleanly");
+  assert.ok(!coreJs.includes('e.title="Settings"'), "coreRuntimeJs must not overwrite host settings button title to English");
+  assert.ok(mainSrc.includes('"zh-CN":{latestCall:"本轮最新调用"'), "suite telemetry tooltip must remain Chinese");
 });
 
 test("Auto-switch rotates exhausted fromEmail to tail (#N) and demotes lastSwitchFrom when accountOrder is empty", async () => {
@@ -868,55 +843,13 @@ test("Auto-switch rotates exhausted fromEmail to tail (#N) and demotes lastSwitc
   }
 });
 
-test("v2.37.0 UI i18n dictionary, multi-hop auto-switch bypasses cooldown, manual rotate, and deferred busy probe work", async () => {
-  const i18nDict = JSON.parse(fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"), "utf8"));
-  const mirrorDict = JSON.parse(fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"), "utf8"));
-  assert.deepEqual(i18nDict, mirrorDict, "i18n.override.json must mirror to user/");
-  for (const key of [
-    "CitC Workspace",
-    "Cog Workspace",
-    "ABFS Workspace (Alpha)",
-    "SSH Host…",
-    "Higher limits on AI Ultra",
-    "Work in a New Worktree",
-    "Connect to SSH Host…",
-    "Work in a CitC workspace.",
-    "Seasonal touches",
-    "Small holiday details through Jan 1",
-    "Search settings",
-    "Manual Order",
-    "Repo",
-    "Status",
-    "None",
-    "Subtitle",
-    "Last Activity",
-    "Any time",
-    "All",
-    "Show Automations",
-    "Show Plugins",
-    "Worktree",
-    "Pull Requests",
-    "Pin Project",
-    "Pin Entire Project",
-    "Show Less",
-    "Continue as a New Conversation",
-    "Fork Conversation",
-    "Fork in Current Folder",
-    "Fork in New Git Worktree",
-    "Creates a git worktree of this repository, with a working copy of its own.",
-    "Hide name and email",
-    "Keep in menu bar",
-    "Scan the code to open this device in Remote Control, or",
-    "copy link",
-    "Open links in"
-  ]) {
-    assert.ok(typeof i18nDict[key] === "string" && i18nDict[key].length > 0, `missing i18n key ${key}`);
-  }
+test("Zero host title/placeholder rewrite, multi-hop auto-switch bypasses cooldown, manual rotate, and deferred busy probe work", async () => {
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
-  assert.ok(cJs.includes("CitC|Cog|ABFS|SSH|Worktree"));
-  assert.ok(cJs.includes("input[placeholder]"));
+  assert.ok(!cJs.includes("input[placeholder]"), "custom.js must not rewrite host input placeholder attributes");
+  assert.ok(!cJs.includes("data-ag-orig-placeholder"), "custom.js must not mutate data-ag-orig-placeholder");
   const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
-  assert.ok(mainSrc.includes("function P_ph("), "main.mjs must translate input/textarea placeholder attributes");
+  assert.ok(!mainSrc.includes("function P_ph("), "main.mjs must remove placeholder translation hook");
+  assert.ok(!mainSrc.includes('e.title="Settings"'), "main.mjs must not overwrite host settings button title");
 
   // 验证多跳连续换号、手动切号队列沉尾与忙碌解除、以及 disabled:true 零额度桶判定
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-multihop-"));
@@ -1105,13 +1038,13 @@ test("security & self-healing regression checks across hub, explorer, vault and 
   const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
   assert.ok(mainSrc.includes("--data-binary") && mainSrc.includes("@-") && mainSrc.includes("ch.stdin.end(n)"), "refreshAccessToken must pass form body via stdin");
   assert.ok(!mainSrc.includes('"-d",n,"https://oauth2.googleapis.com/token"'), "OAuth secrets must not be passed in curl argv");
-  assert.ok(mainSrc.includes('data-ag-no-i18n="1"') && mainSrc.includes("#ag-suite-update-btn"), "i18n engine must exclude suite controls by selector");
+  assert.ok(!mainSrc.includes("r.__ag_i18n_observer=new MutationObserver") && !mainSrc.includes("i18n.override.json"), "main.mjs must remove host i18n observer and override dict loading");
 
   const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
   assert.ok(extSrc.includes("crypto.timingSafeEqual"), "bridge token verification must use constant-time comparison");
 
   const cJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
-  assert.ok(cJs.includes("isSidecarSlotStuck") && cJs.includes("findAuxTabCloseBtn") && cJs.includes("scheduleSidecarBootWatchdog"), "custom.js must include sidecar stuck-spinner self-healing");
+  assert.ok(cJs.includes("isSidecarSlotStuck") && cJs.includes("findAuxTabCloseBtn") && !cJs.includes("scheduleSidecarBootWatchdog") && cJs.includes("clickedKey"), "custom.js must keep on-demand sidecar stuck-spinner self-healing without boot watchdog");
   assert.ok(cJs.includes(".map((x) => `<li>${escHtml(x)}</li>`)") && cJs.includes("escHtml(info.latestVersion"), "renderUpdateToast must escape remote highlights and version strings");
 
   const explorerMain = fs.readFileSync(path.resolve("plugins/gravity-explorer/sidecars/panel/main.mjs"), "utf8");
@@ -1798,36 +1731,7 @@ test("custom.js deduplicates bounce notices without double phrasing, stays mirro
   assert.ok(mainSrc.includes("async triggerHostAuthSync()") && mainSrc.includes("triggerHostAuthSync:()=>Ve.triggerHostAuthSync()"));
 });
 
-test("Question card (Recommended) i18n rules and sidebar Plugins nav styling stay wired and mirrored", () => {
-  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
-  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
-  assert.ok(idxPat > 0, "zh-CN patterns must exist in main.mjs");
-  const idxPatEnd = mainSrc.indexOf("],", idxPat);
-  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
-  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
-  const patterns = new Function(`return ${rawArrLiteral}`)();
-  const applyPattern = (input) => {
-    const trimmed = input.trim();
-    for (const p of patterns) {
-      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
-    }
-    return input;
-  };
-  assert.equal(
-    applyPattern("(Recommended) 严格锁定「原分辨率 2560×1440 @ 2×」"),
-    "（推荐）严格锁定「原分辨率 2560×1440 @ 2×」"
-  );
-  assert.equal(applyPattern("自动回滚 (Recommended)"), "自动回滚（推荐）");
-  assert.equal(applyPattern("(Recommended)"), "（推荐）");
-
-  const rootI18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
-  const mirrorI18nBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
-  assert.equal(Buffer.compare(rootI18nBuf, mirrorI18nBuf), 0, "i18n.override.json mirror must stay byte-identical");
-  const i18nDict = JSON.parse(rootI18nBuf.toString("utf8"));
-  assert.equal(i18nDict["(Recommended)"], "（推荐）");
-  assert.equal(i18nDict["Skip"], "跳过");
-  assert.equal(i18nDict["Other (write your answer)"], "其他（请输入你的回答）");
-
+test("Sidebar Plugins nav styling and bilingual host selectors work without rewriting host text", () => {
   const rootCustomJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
   const mirrorCustomJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
   assert.equal(Buffer.compare(rootCustomJsBuf, mirrorCustomJsBuf), 0, "custom.js mirror must stay byte-identical");
@@ -1837,6 +1741,7 @@ test("Question card (Recommended) i18n rules and sidebar Plugins nav styling sta
   assert.ok(customJs.includes("navPeers.every((p) => anc.contains(p))"));
   assert.ok(customJs.includes('setRole(row, "nav-item", "plugins")'));
   assert.ok(customJs.includes('ic.setAttribute("data-nb-sb-ico", "plugins")'));
+  assert.ok(customJs.includes("function markConvRowTimes(") && !customJs.includes("lf.textContent = zhTime"));
 
   const rootCustomCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
   const mirrorCustomCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
@@ -1847,27 +1752,7 @@ test("Question card (Recommended) i18n rules and sidebar Plugins nav styling sta
   assert.ok(customCss.includes('svg[data-nb-sb-ico="plugins"]'));
 });
 
-test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account button, and residual i18n rules stay intact", () => {
-  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
-  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
-  const idxPatEnd = mainSrc.indexOf("],", idxPat);
-  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
-  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
-  const patterns = new Function(`return ${rawArrLiteral}`)();
-  const applyPattern = (input) => {
-    const trimmed = input.trim();
-    for (const p of patterns) {
-      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
-    }
-    return input;
-  };
-  assert.equal(applyPattern("1 question"), "1 个问题");
-  assert.equal(applyPattern("2 questions"), "2 个问题");
-  assert.equal(applyPattern("3/3 steps"), "3/3 步");
-  assert.equal(applyPattern("10m ago"), "10 分钟前");
-  assert.equal(applyPattern("53m ago"), "53 分钟前");
-  assert.equal(applyPattern("2h ago"), "2 小时前");
-
+test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account button, and official-language compatibility stay intact", () => {
   const indexHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
   assert.ok(indexHtml.includes('class="nb-btn ghost nb-btn-sm" id="nb-btn-add-account"'), "#nb-btn-add-account must use ghost button style");
   assert.ok(indexHtml.includes('id="nb-fx-chat-enabled"'), "index.html must expose #nb-fx-chat-enabled switch");
@@ -1881,13 +1766,6 @@ test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account butto
   assert.equal(Buffer.compare(rootCfgBuf, mirrorCfgBuf), 0, "config.json mirror must stay byte-identical");
   const cfg = JSON.parse(rootCfgBuf.toString("utf8"));
   assert.equal(cfg.themeVars?.["--nb-fx-chat"], "on");
-
-  const rootI18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
-  const mirrorI18nBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
-  assert.equal(Buffer.compare(rootI18nBuf, mirrorI18nBuf), 0, "i18n.override.json mirror must stay byte-identical");
-  const i18nDict = JSON.parse(rootI18nBuf.toString("utf8"));
-  assert.equal(i18nDict["Just now"], "刚刚");
-  assert.equal(i18nDict["Review"], "审阅");
 
   const rootJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
   const mirrorJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
@@ -1903,6 +1781,8 @@ test("Chat stream immersive layout, --nb-fx-chat switch, ghost Add Account butto
   ]) {
     assert.ok(customJs.includes(sym), `custom.js missing ${sym}`);
   }
+  assert.ok(customJs.includes("查看变更") && customJs.includes("Review"), "diff-bar review selector must support official Chinese and English");
+  assert.ok(customJs.includes("思考了") && customJs.includes("Thought\\s+for"), "thought-trigger fallback must support official Chinese and English");
 
   const rootCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
   const mirrorCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
@@ -2706,24 +2586,16 @@ test("unified session keychain adapter reads/writes antigravity-unified with uni
   }
 });
 
-test("custom.js has no cross-IIFE undefined calls and decorates all four unified chat stream roles cleanly", () => {
+test("custom.js has no leftover host i18n localization hooks and decorates all four unified chat stream roles cleanly", () => {
   const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
-  const splitIdx = customJs.indexOf("(function initSlashAndSkillLocalization()");
-  assert.ok(splitIdx > 0, "custom.js must contain initSlashAndSkillLocalization IIFE");
-  const iife1 = customJs.slice(0, splitIdx);
-  const iife2 = customJs.slice(splitIdx);
-
-  const fnDecls1 = new Set([...iife1.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]));
-  const fnDecls2 = new Set([...iife2.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1]));
-  assert.ok(fnDecls1.has("isChineseModeActive"), "isChineseModeActive must be defined inside first IIFE");
-  for (const fn of fnDecls2) {
-    if (!fnDecls1.has(fn)) {
-      assert.equal(
-        new RegExp(`\\b${fn}\\s*\\(`).test(iife1),
-        false,
-        `first IIFE must not call second-IIFE function ${fn}() without local definition`
-      );
-    }
+  for (const removed of [
+    "initSlashAndSkillLocalization",
+    "isChineseModeActive",
+    "translateToolGroupSummary",
+    "已确认执行",
+    "已浏览文件"
+  ]) {
+    assert.equal(customJs.includes(removed), false, `custom.js must remove host i18n symbol/phrase: ${removed}`);
   }
 
   for (const sym of [
@@ -2734,10 +2606,7 @@ test("custom.js has no cross-IIFE undefined calls and decorates all four unified
     "ai-reply",
     "plan-card",
     "plan-proceed",
-    "slashCommand:",
-    "translateToolGroupSummary",
-    "已确认执行",
-    "已浏览文件"
+    "slashCommand:"
   ]) {
     assert.ok(customJs.includes(sym), `custom.js missing chat stream symbol/phrase: ${sym}`);
   }
@@ -2951,7 +2820,7 @@ test("Chat stream instant route/host transition hooks and native first-frame CSS
   );
 
   const clearStart = customJs.indexOf("function clearChatStreamDecorations()");
-  const clearEnd = customJs.indexOf("function translateRelativeAgoUnit(");
+  const clearEnd = customJs.indexOf("function decorateChatStreamDom()");
   assert.ok(clearStart > 0 && clearEnd > clearStart, "clearChatStreamDecorations bounds must be valid");
   const clearBody = customJs.slice(clearStart, clearEnd);
   for (const cleaned of ["__ag_chat_host_observer", "__ag_chat_switch_timers", "__ag_chat_route_change_fn", "__ag_chat_sidebar_click_fn"]) {
@@ -3089,256 +2958,201 @@ test("14-inch narrow dashboard layout and zero-reflow seamless left-sidebar scro
   assert.ok(cCss.includes('[data-nb-sidebar="1"][data-nb-sb-scrolling="1"]'), "custom.css must freeze transitions during fast sidebar scroll");
 });
 
-test("Live working status, compound durations, and settings page i18n rules work across main.mjs, i18n.override.json, and custom.js", () => {
-  // 1. main.mjs Se.patterns 与 Se.translations 验证
-  const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
-  const idxPat = mainSrc.indexOf('Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:[');
-  const idxPatEnd = mainSrc.indexOf("],", idxPat);
-  assert.ok(idxPat > 0 && idxPatEnd > idxPat, "main.mjs zh-CN patterns bounds must be valid");
-  const sliceRaw = mainSrc.slice(idxPat + 'Se={code:"zh-CN",label:"简体中文 (Simplified Chinese)",patterns:'.length, idxPatEnd + 1);
-  const rawArrLiteral = new Function(`return \`${sliceRaw}\``)();
-  const patterns = new Function(`return ${rawArrLiteral}`)();
-  const applyPattern = (input) => {
-    const trimmed = input.trim();
-    for (const p of patterns) {
-      if (p.pattern.test(trimmed)) return input.replace(p.pattern, p.replace);
+test("v2.2.42 startup white-screen fix, suite-last-route migration, official language migration, and installer sandbox verification", async () => {
+  // 1. suite-last-route.json 旧版 enabled: true 自动迁移为 false，保留 route/title/savedAt，并阻止重新开启
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-v2242-verify-"));
+  try {
+    const legacyDir = path.join(tmpRoot, "legacy-data");
+    fs.mkdirSync(legacyDir, { recursive: true });
+    const legacyRoute = "/c/dead-session-0000?tab=bgtask__123";
+    fs.writeFileSync(path.join(legacyDir, "suite-last-route.json"), JSON.stringify({
+      enabled: true,
+      route: legacyRoute,
+      title: "旧会话标题",
+      savedAt: 1700000000123
+    }, null, 2));
+    const extLegacy = initSuiteExtensions({
+      dataDir: legacyDir,
+      pluginRoot: path.resolve("plugins/gravity-hub"),
+      reloadAll: async () => {},
+      appDataDir: tmpRoot
+    });
+    try {
+      const migratedDisk = JSON.parse(fs.readFileSync(path.join(legacyDir, "suite-last-route.json"), "utf8"));
+      assert.equal(migratedDisk.enabled, false, "boot migration must persist enabled: false");
+      assert.equal(migratedDisk.route, legacyRoute, "boot migration must preserve route");
+      assert.equal(migratedDisk.title, "旧会话标题", "boot migration must preserve title");
+      assert.equal(migratedDisk.savedAt, 1700000000123, "boot migration must preserve savedAt");
+
+      const routes = new Map();
+      extLegacy.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+      const getRes = await routes.get("GET /api/suite-last-route")();
+      assert.equal(getRes.enabled, false, "GET /api/suite-last-route must return enabled: false");
+      assert.equal(getRes.route, legacyRoute, "GET /api/suite-last-route must preserve route");
+      assert.equal(getRes.title, "旧会话标题", "GET /api/suite-last-route must preserve title");
+      assert.equal(getRes.savedAt, 1700000000123, "GET /api/suite-last-route must preserve savedAt");
+
+      const postRes = await routes.get("POST /api/suite-last-route")(
+        JSON.stringify({ enabled: true, route: "/c/new-session-1111", title: "新会话" })
+      );
+      assert.equal(postRes.enabled, false, "POST /api/suite-last-route must never re-enable auto restore");
+      assert.equal(postRes.route, "/c/new-session-1111", "passive route recording must keep working for history directory");
+    } finally {
+      extLegacy.closeBridge?.();
     }
-    return input;
-  };
 
-  assert.equal(applyPattern("Preparing tool calls (3)"), "正在准备工具调用 (3)");
-  assert.equal(applyPattern("Preparing tool call (1)"), "正在准备工具调用 (1)");
-  assert.equal(applyPattern("Preparing tool calls"), "正在准备工具调用");
-  assert.equal(applyPattern("Preparing tool calls (3) 2m 30s"), "正在准备工具调用 (3) 2分30秒");
-  assert.equal(applyPattern("Running tool calls (2)"), "正在执行工具调用 (2)");
-  assert.equal(applyPattern("Calling tools (4)"), "正在调用工具 (4)");
-  assert.equal(applyPattern("Worked for 2m 30s"), "已工作 2分30秒");
-  assert.equal(applyPattern("Worked for 45s"), "已工作 45秒");
-  assert.equal(applyPattern("Worked for <1s"), "已工作 <1秒");
-  assert.equal(applyPattern("Worked for 1h 5m 10s"), "已工作 1小时5分10秒");
-  assert.equal(applyPattern("Thought for 1m 12s"), "已思考 1分12秒");
-  assert.equal(applyPattern("Thought for 8s"), "已思考 8秒");
-  assert.equal(applyPattern("500ms"), "500ms");
-  assert.equal(applyPattern("Worked for my team"), "Worked for my team");
-  assert.equal(applyPattern("Review the README before editing"), "Review the README before editing");
-
-  for (const keyToken of [
-    'Preferences:"偏好设置"',
-    'PREFERENCES:"偏好设置"',
-    'Agent:"智能体"',
-    'AGENT:"智能体"',
-    'System:"系统"',
-    'SYSTEM:"系统"',
-    '"Keyboard Shortcuts":"快捷键"',
-    '"Search shortcuts...":"搜索快捷键..."',
-    '"Browsing data":"浏览数据"',
-    '"Clear history, cookies and site data from the built-in browser, or manage cookies for each site.":"清除内置浏览器中的历史记录、Cookie 和网站数据，或按站点管理 Cookie。"',
-    'Manage:"管理"'
-  ]) {
-    assert.ok(mainSrc.includes(keyToken), `main.mjs missing Se.translations entry: ${keyToken}`);
-  }
-
-  // 2. i18n.override.json 与双端镜像校验
-  const i18nBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/i18n.override.json"));
-  const i18nMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/i18n.override.json"));
-  assert.equal(Buffer.compare(i18nBuf, i18nMirrorBuf), 0, "i18n.override.json mirror must stay byte-identical");
-  const dict = JSON.parse(i18nBuf.toString("utf8"));
-  assert.equal(dict["Preparing tool calls"], "正在准备工具调用");
-  assert.equal(dict["Keyboard Shortcuts"], "快捷键");
-  assert.equal(dict["Search shortcuts..."], "搜索快捷键...");
-  assert.equal(dict["PREFERENCES"], "偏好设置");
-  assert.equal(dict["AGENT"], "智能体");
-  assert.equal(dict["SYSTEM"], "系统");
-  assert.equal(dict["Browsing data"], "浏览数据");
-  assert.equal(
-    dict["Clear history, cookies and site data from the built-in browser, or manage cookies for each site."],
-    "清除内置浏览器中的历史记录、Cookie 和网站数据，或按站点管理 Cookie。"
-  );
-  assert.equal(dict["Manage"], "管理");
-
-  // 3. custom.js 结构断言与轻量 DOM mock 实测
-  const cJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
-  const cJsMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
-  assert.equal(Buffer.compare(cJsBuf, cJsMirrorBuf), 0, "custom.js mirror must stay byte-identical");
-  const cJs = cJsBuf.toString("utf8");
-  assert.ok(cJs.includes("function ensureChatLiveI18nObserver()"), "custom.js must define ensureChatLiveI18nObserver");
-  assert.ok(cJs.includes("CHAT_I18N_EXCLUDE_SEL"), "custom.js must define CHAT_I18N_EXCLUDE_SEL");
-  assert.ok(cJs.includes("characterData: true"), "ensureChatLiveI18nObserver must observe characterData: true");
-
-  const startTok = "  function translateRelativeAgoUnit(";
-  const endTok = "  function decorateChatStreamDom()";
-  const fnStart = cJs.indexOf(startTok);
-  const fnEnd = cJs.indexOf(endTok);
-  assert.ok(fnStart > 0 && fnEnd > fnStart, "translateChatChromeNode slice bounds must be valid");
-  const fnSlice = cJs.slice(fnStart, fnEnd);
-
-  const matchSelector = (el, sel) => {
-    if (!el || el.nodeType !== 1) return false;
-    const parts = sel.split(",").map((s) => s.trim()).filter(Boolean);
-    for (const part of parts) {
-      if (part === el.tagName.toLowerCase()) return true;
-      if (part.startsWith(".") && el.classes.includes(part.slice(1))) return true;
-      if (part.startsWith("#")) {
-        const idTarget = part.slice(1).replace(/\\\./g, ".");
-        if (el.id === idTarget) return true;
-      }
-      const attrMatch = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
-      if (attrMatch) {
-        const val = el.attrs[attrMatch[1]];
-        if (attrMatch[2] === undefined ? val !== undefined : val === attrMatch[2]) return true;
-      }
+    // 空目录（全新安装）读取 enabled 必须为 false
+    const freshDir = path.join(tmpRoot, "fresh-data");
+    fs.mkdirSync(freshDir, { recursive: true });
+    const extFresh = initSuiteExtensions({
+      dataDir: freshDir,
+      pluginRoot: path.resolve("plugins/gravity-hub"),
+      reloadAll: async () => {},
+      appDataDir: tmpRoot
+    });
+    try {
+      const freshRoutes = new Map();
+      extFresh.registerOnOe({ api(p, h, m = "POST") { freshRoutes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+      const getFresh = await freshRoutes.get("GET /api/suite-last-route")();
+      assert.equal(getFresh.enabled, false, "fresh install must default suite-last-route enabled to false");
+    } finally {
+      extFresh.closeBridge?.();
     }
-    return false;
-  };
-  const mkEl = (tag, opts = {}, children = []) => {
-    const el = {
-      nodeType: 1,
-      tagName: tag.toUpperCase(),
-      id: opts.id || "",
-      classes: opts.classes || [],
-      attrs: Object.assign({}, opts.attrs || {}),
-      parentElement: null,
-      childNodes: [],
-      get children() { return this.childNodes.filter((n) => n.nodeType === 1); },
-      get textContent() { return this.childNodes.map((n) => n.nodeType === 3 ? n.nodeValue : n.textContent).join(""); },
-      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
-      getAttribute(k) { return this.hasAttribute(k) ? this.attrs[k] : null; },
-      matches(sel) { return matchSelector(this, sel); },
-      closest(sel) {
-        let cur = this;
-        while (cur) {
-          if (matchSelector(cur, sel)) return cur;
-          cur = cur.parentElement;
-        }
-        return null;
+
+    // 2. custom.js 移除启动跳转与启动看门狗，保留按需面板自愈与被动路由记录
+    const cJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+    const cJsMirrorBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+    assert.equal(Buffer.compare(cJsBuf, cJsMirrorBuf), 0, "custom.js mirror must stay byte-identical");
+    const cJs = cJsBuf.toString("utf8");
+    const fnStart = cJs.indexOf("function initLastRoutePersistence()");
+    const fnEnd = cJs.indexOf("function getLiveComposerBox()");
+    assert.ok(fnStart > 0 && fnEnd > fnStart, "initLastRoutePersistence bounds must be valid");
+    const initLrBody = cJs.slice(fnStart, fnEnd);
+    assert.ok(!initLrBody.includes("location.replace"), "initLastRoutePersistence must not redirect via location.replace");
+    assert.ok(!initLrBody.includes("PopStateEvent"), "initLastRoutePersistence must not dispatch synthetic popstate on boot");
+    assert.ok(!initLrBody.includes("已自动恢复上次关闭时的页面"), "initLastRoutePersistence must not show auto-restore notice");
+    assert.ok(!initLrBody.includes("scheduleSidecarBootWatchdog"), "initLastRoutePersistence must not schedule boot watchdog");
+    assert.ok(!cJs.includes("scheduleSidecarBootWatchdog"), "custom.js must remove scheduleSidecarBootWatchdog");
+    assert.ok(cJs.includes("clickedKey") && cJs.includes("isSidecarSlotStuck(spec)"), "custom.js must recover stuck extension panels on user click");
+
+    // 3. index.html / app.js 移除「启用自动恢复」与宿主语言开关（排除 #nb-releases-seed 历史公告 JSON）
+    const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const htmlUi = html.replace(/<script type="application\/json" id="nb-releases-seed">[\s\S]*?<\/script>/, "");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    assert.ok(!htmlUi.includes("nb-lr-enabled") && !htmlUi.includes("启用自动恢复"), "index.html must remove auto-restore switch");
+    assert.ok(!htmlUi.includes("nb-cfg-lang-seg"), "index.html must remove host language selector");
+    assert.ok(htmlUi.includes("设置 → 外观 → 语言"), "index.html must direct users to official display language setting");
+    assert.ok(!appJs.includes("nb-lr-enabled") && !appJs.includes("/api/suite-last-route"), "app.js must remove auto-restore controls");
+    assert.ok(!appJs.includes("nb-cfg-lang-seg"), "app.js must remove host language switch handler");
+
+    // 4. macOS 沙箱全量安装与 --update-only 覆盖升级实测
+    const fakeHome = path.join(tmpRoot, "mac-home");
+    const dataDst = path.join(fakeHome, ".gemini/antigravity/plugin_data/gravity-hub");
+    const scDataDst = path.join(fakeHome, ".gemini/antigravity/sidecar_data/gravity-hub/dashboard");
+    const userSeedDst = path.join(fakeHome, ".gemini/config/plugins/gravity-hub/sidecars/dashboard/user");
+    fs.mkdirSync(dataDst, { recursive: true });
+    fs.mkdirSync(scDataDst, { recursive: true });
+    fs.mkdirSync(userSeedDst, { recursive: true });
+    const backupDict = JSON.stringify({ CustomKey: "保留用户备份" });
+    fs.writeFileSync(path.join(dataDst, "i18n.override.json"), backupDict);
+    fs.writeFileSync(path.join(userSeedDst, "i18n.override.json"), "{}");
+    fs.writeFileSync(path.join(dataDst, "suite-last-route.json"), JSON.stringify({ enabled: true, route: "/c/keep-me?tab=bgtask__9", title: "原会话", savedAt: 42 }));
+    execFileSync("bash", [path.resolve("install-mac.sh"), "--update-only"], {
+      env: { ...process.env, HOME: fakeHome },
+      stdio: "pipe"
+    });
+    assert.equal(fs.readFileSync(path.join(dataDst, "i18n.override.json"), "utf8"), backupDict, "install-mac.sh must preserve user backup i18n.override.json");
+    assert.equal(fs.existsSync(path.join(userSeedDst, "i18n.override.json")), false, "install-mac.sh must not deploy user/i18n.override.json");
+    const macMigratedLr = JSON.parse(fs.readFileSync(path.join(dataDst, "suite-last-route.json"), "utf8"));
+    assert.equal(macMigratedLr.enabled, false, "install-mac.sh must migrate suite-last-route.json enabled to false");
+    assert.equal(macMigratedLr.route, "/c/keep-me?tab=bgtask__9", "install-mac.sh must preserve route");
+    for (const p of ["gravity-hub", "gravity-explorer", "gravity-vault"]) {
+      const pj = JSON.parse(fs.readFileSync(path.join(fakeHome, ".gemini/config/plugins", p, "plugin.json"), "utf8"));
+      assert.equal(pj.version, "2.2.42", `${p}/plugin.json must be 2.2.42 after macOS update`);
+    }
+
+    // 5. Windows 脚本静态契约检查（UTF-8 BOM、停止部署词典、迁移 suite-last-route.json）
+    const psBuf = fs.readFileSync(path.resolve("install-win.ps1"));
+    assert.deepEqual([...psBuf.subarray(0, 3)], [0xef, 0xbb, 0xbf], "install-win.ps1 must keep UTF-8 BOM");
+    const psTxt = psBuf.toString("utf8");
+    assert.ok(!psTxt.includes('"custom.css", "custom.js", "i18n.override.json"'), "install-win.ps1 must not deploy i18n.override.json");
+    assert.ok(psTxt.includes("suite-last-route.json") && psTxt.includes("enabled = $false"), "install-win.ps1 must migrate suite-last-route.json enabled to false");
+    assert.ok(psTxt.includes("v2.2.42"), "install-win.ps1 must reference v2.2.42");
+
+    // 6. main.mjs coreRuntimeJs mock 执行：De() 不改写宿主文案、不创建 i18n MutationObserver
+    const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+    const rtStart = mainSrc.indexOf("coreRuntimeJs:`") + "coreRuntimeJs:`".length;
+    const rtEnd = mainSrc.indexOf("`}}catch{return null}})()");
+    const coreJs = new Function(`return \`${mainSrc.slice(rtStart, rtEnd)}\``)();
+    const createdObservers = [];
+    const mockHostNode = { nodeType: 3, nodeValue: "Settings", textContent: "Settings" };
+    let walkedOnce = false;
+    const noopFn = () => {};
+    const mockDoc = {
+      hidden: false,
+      body: {
+        appendChild: noopFn,
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        contains: () => true
       },
-      querySelector(sel) {
-        for (const ch of this.children) {
-          if (matchSelector(ch, sel)) return ch;
-          const nested = ch.querySelector(sel);
-          if (nested) return nested;
-        }
-        return null;
+      documentElement: {
+        setAttribute: noopFn,
+        removeAttribute: noopFn,
+        getAttribute: () => null,
+        style: { setProperty: noopFn, removeProperty: noopFn }
       },
-      querySelectorAll(sel) {
-        const out = [];
-        const walk = (node) => {
-          for (const ch of node.children) {
-            if (matchSelector(ch, sel)) out.push(ch);
-            walk(ch);
-          }
-        };
-        walk(this);
-        return out;
-      }
-    };
-    for (const c of children) {
-      if (typeof c === "string") {
-        el.childNodes.push({ nodeType: 3, nodeValue: c, parentElement: el });
-      } else {
-        c.parentElement = el;
-        el.childNodes.push(c);
-      }
-    }
-    return el;
-  };
-
-  const mockDoc = {
-    createTreeWalker(root) {
-      const nodes = [];
-      const walk = (n) => {
-        for (const ch of n.childNodes || []) {
-          if (ch.nodeType === 3) nodes.push(ch);
-          else walk(ch);
-        }
-      };
-      walk(root);
-      let idx = -1;
-      return {
+      head: { appendChild: noopFn },
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ id: "", className: "", style: {}, dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return this.attrs[k] ?? null; }, appendChild: noopFn, addEventListener: noopFn, remove: noopFn, querySelector: () => null, querySelectorAll: () => [] }),
+      addEventListener: noopFn,
+      createTreeWalker: () => ({
         currentNode: null,
         nextNode() {
-          idx++;
-          if (idx >= nodes.length) return null;
-          this.currentNode = nodes[idx];
-          return this.currentNode;
+          if (walkedOnce) return null;
+          walkedOnce = true;
+          this.currentNode = mockHostNode;
+          return mockHostNode;
         }
-      };
+      })
+    };
+    const mockWin = {
+      top: null,
+      location: { pathname: "/", search: "", hash: "", href: "http://127.0.0.1/" },
+      history: { state: null, pushState: noopFn, replaceState: noopFn },
+      localStorage: { getItem: () => null, setItem: noopFn, removeItem: noopFn, length: 0, key: () => null },
+      addEventListener: noopFn,
+      matchMedia: () => ({ matches: true, addEventListener: noopFn }),
+      __AG_BOOT_PAYLOAD__: {
+        version: "2.2.42-test",
+        enabled: true,
+        platform: "darwin",
+        themeMode: "dark",
+        presets: { light: "default", dark: "default" },
+        modules: { metrics: false, activitySummary: false, deadlockHealer: false, customCss: false, customJs: false },
+        selectors: { inputBoxId: "antigravity.agentSidePanelInputBox", branchPillInBox: '[data-testid="branch-pill-trigger"]', homeGreeting: '[data-testid="home-greeting"]' },
+        advanced: { labsDeveloperMode: false },
+        themeVars: {}
+      }
+    };
+    mockWin.top = mockWin;
+    class MockObserver {
+      constructor() { createdObservers.push(this); }
+      observe() {}
+      disconnect() {}
     }
-  };
-  const helperApi = new Function(
-    "document",
-    "window",
-    "NodeFilter",
-    "isChineseModeActive",
-    `${fnSlice}\nreturn { translateChatChromeNode, translateLiveActivityStatus, formatCompactDurationZh, isDurationStatusContext };`
-  )(mockDoc, {}, { SHOW_TEXT: 4 }, () => true);
-
-  // 3a. 单节点 Preparing tool calls (3) + 兄弟 2m 30s span
-  const liveBtn = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
-    mkEl("span", {}, ["Preparing tool calls (3)"]),
-    mkEl("span", {}, ["2m 30s"])
-  ]);
-  helperApi.translateChatChromeNode(liveBtn);
-  assert.equal(liveBtn.children[0].textContent, "正在准备工具调用 (3)");
-  assert.equal(liveBtn.children[1].textContent, "2分30秒");
-
-  // 3b. React 拆分 TextNode: ["Preparing tool calls (", "3", ")"] 保持 TextNode 数量与引用不变
-  const splitSpan1 = mkEl("span", {}, ["Preparing tool calls (", "3", ")"]);
-  const n0 = splitSpan1.childNodes[0];
-  const n1 = splitSpan1.childNodes[1];
-  const n2 = splitSpan1.childNodes[2];
-  const splitBtn1 = mkEl("button", { attrs: { "aria-expanded": "true" } }, [splitSpan1]);
-  helperApi.translateChatChromeNode(splitBtn1);
-  assert.equal(splitSpan1.childNodes.length, 3);
-  assert.strictEqual(splitSpan1.childNodes[0], n0);
-  assert.strictEqual(splitSpan1.childNodes[1], n1);
-  assert.strictEqual(splitSpan1.childNodes[2], n2);
-  assert.equal(splitSpan1.textContent, "正在准备工具调用 (3)");
-
-  // 3c. React 拆分复数 s 与计时: ["Preparing tool call", "s", " (", "3", ")"], ["Worked for ", "2m 30s"], ["Thought for ", "12", "s"]
-  const splitPlural = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
-    "Preparing tool call", "s", " (", "3", ")"
-  ]);
-  helperApi.translateChatChromeNode(splitPlural);
-  assert.equal(splitPlural.childNodes.length, 5);
-  assert.equal(splitPlural.textContent, "正在准备工具调用 (3)");
-
-  const splitWorked = mkEl("button", { attrs: { "data-testid": "worked-for-collapsible" } }, [
-    "Worked for ", "2m 30s"
-  ]);
-  helperApi.translateChatChromeNode(splitWorked);
-  assert.equal(splitWorked.textContent, "已工作 2分30秒");
-
-  const splitThought = mkEl("button", { attrs: { "data-testid": "thinking-collapsible-trigger" } }, [
-    "Thought for ", "12", "s"
-  ]);
-  helperApi.translateChatChromeNode(splitThought);
-  assert.equal(splitThought.textContent, "已思考 12秒");
-
-  // 3d. 中文 update_focus 标题 + 独立计时 2m 30s
-  const zhFocusBtn = mkEl("button", { attrs: { "aria-expanded": "false" } }, [
-    mkEl("span", {}, ["排查作业状态栏"]),
-    mkEl("span", {}, ["2m 30s"])
-  ]);
-  helperApi.translateChatChromeNode(zhFocusBtn);
-  assert.equal(zhFocusBtn.children[0].textContent, "排查作业状态栏");
-  assert.equal(zhFocusBtn.children[1].textContent, "2分30秒");
-
-  // 3e. 排除区域与非状态上下文绝对不误译
-  const safeProse = mkEl("div", { classes: ["prose"] }, [
-    mkEl("button", { attrs: { "aria-expanded": "false" } }, ["Preparing tool calls (3)", "2m 30s"])
-  ]);
-  const safeCode = mkEl("pre", {}, [mkEl("code", {}, ["Worked for 2m 30s"])]);
-  const safeUser = mkEl("div", { attrs: { "data-testid": "user-message-content" } }, ["Preparing tool calls (3)"]);
-  const safePill = mkEl("div", { id: "ag-live-metrics-pill" }, ["2m 30s"]);
-  const safeNonStatus = mkEl("div", {}, [mkEl("button", {}, ["5h"])]);
-  const safeRoot = mkEl("div", {}, [safeProse, safeCode, safeUser, safePill, safeNonStatus]);
-  helperApi.translateChatChromeNode(safeRoot);
-  assert.equal(safeProse.textContent, "Preparing tool calls (3)2m 30s");
-  assert.equal(safeCode.textContent, "Worked for 2m 30s");
-  assert.equal(safeUser.textContent, "Preparing tool calls (3)");
-  assert.equal(safePill.textContent, "2m 30s");
-  assert.equal(safeNonStatus.textContent, "5h");
+    class MockElement {}
+    class MockHTMLElement {}
+    new Function("window", "document", "history", "location", "navigator", "Element", "HTMLElement", "Node", "MutationObserver", "NodeFilter", "URLSearchParams", "setInterval", "clearInterval", "setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "localStorage", "console", coreJs)(
+      mockWin, mockDoc, mockWin.history, mockWin.location, { platform: "MacIntel" }, MockElement, MockHTMLElement, { ELEMENT_NODE: 1, TEXT_NODE: 3 }, MockObserver, { SHOW_TEXT: 4 }, URLSearchParams, () => 1, noopFn, () => 1, noopFn, () => 1, noopFn, mockWin.localStorage, console
+    );
+    assert.equal(mockHostNode.nodeValue, "Settings", "coreRuntimeJs must not rewrite host text nodes");
+    assert.equal(mockWin.__ag_i18n_observer ?? null, null, "coreRuntimeJs must not install host i18n MutationObserver");
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });
 
 test("All 48 theme presets (8 Gravity/Codex + 40 GitPulse) stay wired across index.html, styles.css, custom.css, and app.js", () => {
@@ -3812,7 +3626,7 @@ test("Sidebar drag visuals, Windows zero-Node update anti-stale guards, and Expl
   }
   assert.ok(cJs.includes("function syncSidebarDragVisuals("), "custom.js must define syncSidebarDragVisuals");
   assert.ok(cJs.includes("function isSidebarDragGhostCandidate("), "custom.js must define isSidebarDragGhostCandidate");
-  assert.match(cJs, /decorateHostPopoversAndI18n[\s\S]*isSidebarDragGhostCandidate\(pop\)/, "popover decorator must skip drag ghost overlay");
+  assert.match(cJs, /function decorateHostPopovers\([\s\S]*isSidebarDragGhostCandidate\(pop\)/, "popover decorator must skip drag ghost overlay");
 
   // 2. Windows 零 Node 热更 & 防假已最新 & 自动刷新面板
   const psBuf = fs.readFileSync(path.resolve("install-win.ps1"));
@@ -3932,8 +3746,9 @@ test("Detached pure-Node sync worker atomically upgrades all 3 plugins, heals He
     fs.mkdirSync(path.join(srcTmpDir, "plugin_data", "gravity-hub"), { recursive: true });
     fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.css"), "/* v2.2.39 */");
     fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.js"), "// v2.2.39");
-    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "i18n.override.json"), "{}");
     fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "config.json"), JSON.stringify({ userCustomFlag: "should-not-overwrite" }));
+    fs.writeFileSync(path.join(dataDir, "i18n.override.json"), JSON.stringify({ keepBackup: "yes" }));
+    fs.writeFileSync(path.join(dataDir, "suite-last-route.json"), JSON.stringify({ enabled: true, route: "/c/worker-keep", title: "Worker 会话", savedAt: 99 }));
 
     fs.writeFileSync(workerPath, buildDetachedSyncWorkerSource(), "utf8");
     fs.writeFileSync(jobPath, JSON.stringify({
@@ -3964,6 +3779,11 @@ test("Detached pure-Node sync worker atomically upgrades all 3 plugins, heals He
     assert.ok(fs.readFileSync(path.join(pluginsDst, "gravity-hub", "sidecars/dashboard/index.html"), "utf8").includes(`v${targetVersion}`));
     assert.equal(fs.existsSync(path.join(pluginsDst, "gravity-hub", "sidecars/dashboard/stale-old-file.js")), false, "stale files must be removed");
     assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "config.json"), "utf8")).userCustomFlag, "keep-me", "user config.json must be preserved");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "i18n.override.json"), "utf8")).keepBackup, "yes", "worker must preserve user backup i18n.override.json");
+    assert.equal(fs.existsSync(path.join(pluginsDst, "gravity-hub", "sidecars/dashboard/user/i18n.override.json")), false, "worker must not deploy user/i18n.override.json");
+    const workerLr = JSON.parse(fs.readFileSync(path.join(dataDir, "suite-last-route.json"), "utf8"));
+    assert.equal(workerLr.enabled, false, "worker must migrate suite-last-route.json enabled to false");
+    assert.equal(workerLr.route, "/c/worker-keep", "worker must preserve route");
     assert.equal(JSON.parse(fs.readFileSync(versionFile, "utf8")).version, targetVersion);
     assert.equal(JSON.parse(fs.readFileSync(path.join(sidecarDataDir, "suite-version.json"), "utf8")).version, targetVersion);
     const status = JSON.parse(fs.readFileSync(syncStatusFile, "utf8"));
@@ -4022,7 +3842,7 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
     "section-header must keep opaque background and z-index: 30"
   );
   assert.ok(cCss.includes('#nb-sb-drop-guide'), "CSS must style #nb-sb-drop-guide");
-  assert.ok(cJs.includes('const SB_OBS_VER = "2.2.41-drag-v2";'), "ensureSidebarObserver must guard hot-reload with version stamp");
+  assert.ok(cJs.includes('const SB_OBS_VER = "2.2.42-no-i18n-v1";'), "ensureSidebarObserver must guard hot-reload with version stamp");
   assert.ok(cJs.includes('"nb-sb-drop-guide"'), "teardown removeIds must include nb-sb-drop-guide");
 
   const startIdx = cJs.indexOf("function isSidebarDragGhostCandidate(");

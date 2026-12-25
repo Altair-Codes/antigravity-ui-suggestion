@@ -292,7 +292,7 @@
       topBtn.classList.toggle("ghost", isEnabled);
       topBtn.title = isEnabled
         ? "暂时关闭引力主题与界面修改，恢复原生外观（保留全部配置）"
-        : "一键恢复之前配置好的引力流光主题与界面汉化";
+        : "一键恢复之前配置好的引力流光主题";
     }
 
     const studioBtn = document.getElementById("nb-btn-studio-theme-toggle");
@@ -3379,9 +3379,6 @@
         const c = currentConfig;
         syncThemeEnabledUi(c.enabled !== false);
 
-        const langSeg = document.getElementById("nb-cfg-lang-seg");
-        langSeg?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.val === (c.language || "zh-CN")));
-
         const darkPreset = normalizeDarkPreset(c.presets?.dark);
         const lightPreset = normalizeLightPreset(c.presets?.light);
         activeDarkPreset = darkPreset;
@@ -3525,7 +3522,7 @@
     const ok = await patchConfig(
       { enabled: Boolean(nextEnabled) },
       nextEnabled
-        ? "▶ 已恢复引力视觉引擎与界面汉化（原有配置全部保留）"
+        ? "▶ 已恢复引力视觉引擎（原有配置全部保留）"
         : "⏸ 已暂停引力主题修改并还原原生外观（配置已保留，随时可恢复）"
     );
     if (ok) refreshStatus();
@@ -3670,14 +3667,6 @@
       uninstallConfirmBtn.disabled = false;
       uninstallConfirmBtn.textContent = "确认彻底清除并还原原生";
     }
-  });
-
-  document.querySelectorAll("#nb-cfg-lang-seg button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const val = btn.dataset.val;
-      document.querySelectorAll("#nb-cfg-lang-seg button").forEach((b) => b.classList.toggle("active", b === btn));
-      patchConfig({ language: val }, val === "zh-CN" ? "已切换为简体中文与斜杠技能双语模式" : "已切换为英文原版");
-    });
   });
 
   document.querySelectorAll("#nb-panel-theme-seg button").forEach((btn) => {
@@ -3898,12 +3887,11 @@
     });
   });
 
-  // 7. 工程护栏、路由记忆、CLI 状态与在线更新
+  // 7. 工程护栏、自动压缩、CLI 状态与在线更新
   async function syncSystemCenter() {
     try {
-      const [grRes, lrRes, acRes, cliRes, updRes] = await Promise.all([
+      const [grRes, acRes, cliRes, updRes] = await Promise.all([
         apiFetch("/api/suite-guardrails", { method: "GET" }).then((r) => r.json()).catch(() => null),
-        apiFetch("/api/suite-last-route", { method: "GET" }).then((r) => r.json()).catch(() => null),
         apiFetch("/api/suite-auto-compact", { method: "GET" }).then((r) => r.json()).catch(() => null),
         apiFetch("/api/launch-cli", { method: "GET" }).then((r) => r.json()).catch(() => null),
         apiFetch("/api/suite-update", { method: "GET" }).then((r) => r.json()).catch(() => null)
@@ -3935,15 +3923,6 @@
           desc.textContent = grRes.enabled
             ? `已写入生效（${tierName} · ${grRes.bytes} 字节 · 静态零缓存破坏）`
             : "当前已关闭工程纪律护栏";
-        }
-      }
-
-      if (lrRes && lrRes.ok) {
-        const lrCheck = document.getElementById("nb-lr-enabled");
-        const lrDesc = document.getElementById("nb-last-route-desc");
-        if (lrCheck) lrCheck.checked = lrRes.enabled !== false;
-        if (lrDesc && lrRes.route) {
-          lrDesc.textContent = `当前已记忆：${lrRes.title ? lrRes.title + " · " : ""}${lrRes.route.slice(0, 68)}`;
         }
       }
 
@@ -4003,17 +3982,6 @@
         syncSystemCenter();
       }
     });
-  });
-
-  document.getElementById("nb-lr-enabled")?.addEventListener("change", async (e) => {
-    const enabled = e.currentTarget.checked;
-    await apiFetch("/api/suite-last-route", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ enabled })
-    });
-    showToast(enabled ? "已开启退出重开自动恢复会话页面" : "已关闭退出自动恢复页面");
-    syncSystemCenter();
   });
 
   document.getElementById("nb-ac-enabled")?.addEventListener("change", async (e) => {

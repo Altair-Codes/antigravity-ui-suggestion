@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.41 · 纯 Node.js 全中文三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.42 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeExe = ""
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
@@ -77,20 +77,45 @@ foreach ($p in @("gravity-hub", "gravity-explorer", "gravity-vault")) {
   Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
 }
 
-# 2. 同步 Google Gemini 四色流体流光主题、零遮挡遥测舱与全量汉化配置到全部候选目录（热更新时保留用户已定制的 config.json）
+# 2. 同步 Google Gemini 四色流体流光主题与零遮挡遥测舱配置到全部候选目录（停止部署宿主汉化词典，已有用户备份保留；热更新时保留用户已定制的 config.json）
 $GravityUserSeedDst = Join-Path $PluginsDst "gravity-hub\sidecars\dashboard\user"
 New-Item -ItemType Directory -Force -Path $GravityUserSeedDst | Out-Null
-foreach ($f in @("custom.css", "custom.js", "i18n.override.json")) {
+foreach ($f in @("custom.css", "custom.js")) {
   $srcFile = Join-Path $Here "plugin_data\gravity-hub\$f"
   Copy-Item -Force $srcFile (Join-Path $GravityDataDst $f)
   Copy-Item -Force $srcFile (Join-Path $GravitySidecarDataDst $f)
   Copy-Item -Force $srcFile (Join-Path $GravityUserSeedDst $f)
+}
+$staleSeedI18n = Join-Path $GravityUserSeedDst "i18n.override.json"
+if (Test-Path -LiteralPath $staleSeedI18n) {
+  Remove-Item -Force -LiteralPath $staleSeedI18n
 }
 $srcCfgFile = Join-Path $Here "plugin_data\gravity-hub\config.json"
 Copy-Item -Force $srcCfgFile (Join-Path $GravityUserSeedDst "config.json")
 foreach ($cfgDst in @((Join-Path $GravityDataDst "config.json"), (Join-Path $GravitySidecarDataDst "config.json"))) {
   if ((-not $UpdateOnly) -or (-not (Test-Path $cfgDst))) {
     Copy-Item -Force $srcCfgFile $cfgDst
+  }
+}
+
+# 2b. 迁移旧版 suite-last-route.json：将 enabled 强制设为 false（保留历史会话 route/title/savedAt，UTF-8 无 BOM 原子写回）
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+foreach ($lrDst in @((Join-Path $GravityDataDst "suite-last-route.json"), (Join-Path $GravitySidecarDataDst "suite-last-route.json"))) {
+  if (Test-Path -LiteralPath $lrDst) {
+    try {
+      $lrObj = Get-Content -LiteralPath $lrDst -Raw -Encoding UTF8 | ConvertFrom-Json
+      if ($null -ne $lrObj -and ($lrObj.enabled -ne $false)) {
+        $lrNext = [ordered]@{
+          enabled = $false
+          route   = if ($lrObj.route -is [string]) { $lrObj.route } else { "" }
+          title   = if ($lrObj.title -is [string]) { $lrObj.title } else { "" }
+          savedAt = if ($null -ne $lrObj.savedAt) { [int64]$lrObj.savedAt } else { 0 }
+        }
+        $lrTmp = "$lrDst.tmp"
+        [System.IO.File]::WriteAllText($lrTmp, (($lrNext | ConvertTo-Json -Depth 4) + "`n"), $utf8NoBom)
+        Move-Item -Force -LiteralPath $lrTmp -Destination $lrDst
+      }
+    } catch {}
   }
 }
 
@@ -146,7 +171,7 @@ try {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.41) 热更新完成！样式已实时生效，扩展核心文件将在重启客户端后加载。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.42) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
   exit 0
 }
 
@@ -243,4 +268,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.41) 安装完成！现在只需关闭一次 Antigravity 窗口，全量汉化与 Gemini 五色流光即刻生效！" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.42) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green

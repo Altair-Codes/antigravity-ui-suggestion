@@ -1,15 +1,39 @@
 /**
  * user/custom.js — 用户专属前端扩展钩子（Google Gemini 套件增强）
+ * 说明：宿主界面语言已迁移至 Antigravity 官方「设置 → 外观 → 语言」，本脚本不再改写宿主文本。
  * 包含：
- *  1. 动态模型档位文本汉化修复与禁用 File Launcher 自动弹窗
- *  2. 顶栏极简 >_ CLI 快捷启动按钮（自动识别当前项目目录与系统代理并拉起本机 agy CLI）
+ *  1. 禁用 File Launcher 自动弹窗与旧版残留翻译观察器一次性清理
+ *  2. 顶栏极简 >_ CLI / ✦ 中枢 / 文库 / 目录 / ↻ 更新 快捷按钮（按需面板自愈）
  *  3. 原生 RetrieveUserQuotaSummary + GetUserStatus 周额度/5h额度同步 & 触发自动切号提示
  *  4. GitHub 扩展套件新版本非侵入式提醒气泡（支持一键更新 / 忽略此版本）
+ *  5. 被动记录当前路由供「历史目录」定位（不执行任何启动跳转）
  */
-if (!window.__ag_i18n_dynamic_fix_v1) {
-  window.__ag_i18n_dynamic_fix_v1 = true;
-  window.__ag_orig_text_map = new WeakMap();
-}
+try {
+  if (window.__ag_slash_skill_i18n_observer) {
+    try { window.__ag_slash_skill_i18n_observer.disconnect(); } catch {}
+    window.__ag_slash_skill_i18n_observer = null;
+  }
+  if (window.__ag_slash_portal_cleanup) {
+    try { window.__ag_slash_portal_cleanup(); } catch {}
+    window.__ag_slash_portal_cleanup = null;
+  }
+  if (window.__ag_chat_i18n_observer) {
+    try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
+    window.__ag_chat_i18n_observer = null;
+    window.__ag_chat_i18n_obs_target = null;
+  }
+  if (window.__ag_sidebar_ctxmenu_fn) {
+    try { document.removeEventListener("contextmenu", window.__ag_sidebar_ctxmenu_fn, true); } catch {}
+    window.__ag_sidebar_ctxmenu_fn = null;
+  }
+  if (document?.querySelectorAll) {
+    document.querySelectorAll("[data-ag-zh-label], [data-ag-custom-skill], [data-ag-zh-desc]").forEach((el) => {
+      el.removeAttribute("data-ag-zh-label");
+      el.removeAttribute("data-ag-custom-skill");
+      el.removeAttribute("data-ag-zh-desc");
+    });
+  }
+} catch (_) {}
 
 try {
   for (let i = 0; i < localStorage.length; i++) {
@@ -93,6 +117,11 @@ try {
         try { window.__ag_slash_skill_i18n_observer.disconnect(); } catch {}
         window.__ag_slash_skill_i18n_observer = null;
       }
+      if (window.__ag_chat_i18n_observer) {
+        try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
+        window.__ag_chat_i18n_observer = null;
+        window.__ag_chat_i18n_obs_target = null;
+      }
       const box = document.getElementById("antigravity.agentSidePanelInputBox");
       if (box && box.__nb_resize_obs_v3) {
         try { box.__nb_resize_obs_v3.disconnect(); } catch {}
@@ -124,9 +153,11 @@ try {
       window.__nb_appearance_obs_v1 = false;
       window.__ag_sidebar_obs_v1 = false;
 
-      if (typeof window.__ag_clear_slash_fn === "function") {
-        window.__ag_clear_slash_fn();
-      }
+      document.querySelectorAll("[data-ag-zh-label], [data-ag-custom-skill], [data-ag-zh-desc]").forEach((el) => {
+        el.removeAttribute("data-ag-zh-label");
+        el.removeAttribute("data-ag-custom-skill");
+        el.removeAttribute("data-ag-zh-desc");
+      });
 
       const removeIds = [
         "ag-suite-cli-btn",
@@ -286,8 +317,8 @@ try {
     return;
   }
 
-  // 0. 零重启即时同步预设属性与中英文切回自愈（修复从 English 切回 zh-CN 时老版节点缓存跳过重译的问题）
-  function syncPresetsAndI18nState(curCtx) {
+  // 0. 零重启即时同步预设属性（宿主界面语言已交由官方「设置 → 外观 → 语言」管理）
+  function syncPresetsState(curCtx) {
     try {
       const root = document.documentElement;
       const cfg = curCtx && curCtx.config;
@@ -300,136 +331,14 @@ try {
         const target = scheme === "dark" ? dp : lp;
         if (root.getAttribute("data-ag-preset") !== target) root.setAttribute("data-ag-preset", target);
       }
-
-      const I18N_PROPER_NOUN_RE = /^(?:Google|Claude|Gemini|Antigravity|GitHub|Chrome|Safari|Edge|Mac|macOS|Windows|Linux|Electron|Notion|Figma|Canva|Firebase|BigQuery|Android|Flutter|Dart|Swift|Python|Java|Go|Rust|Node|React|Vue|Pro|Ultra|Plus|Max|Free|Enterprise|Standard|Neon|Carbon|Argon|Hydrogen|Flash|Opus|Sonnet|Haiku|Medium|High|Low|Auto|Markdown|English|Chinese|Japanese|Korean|Spanish|French|German|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Subagent|Subagents|Aura|Gravity|CitC|Cog|ABFS|SSH|Worktree|Worktrees|Piper|Fig|Alpha|PII|NTK)$/;
-      function expandCaseInsensitiveI18nDict(dict) {
-        if (!dict || typeof dict !== "object" || dict.__nbCaseExpanded) return;
-        dict.__nbCaseExpanded = true;
-
-        const putIfMissing = (key, val) => {
-          if (key && typeof val === "string" && val && typeof dict[key] !== "string") {
-            dict[key] = val;
-          }
-        };
-
-        // 1. Project <-> Workspace 与 macOS -> Windows 跨平台双生词条自动补全
-        for (const [k, v] of Object.entries(dict)) {
-          if (typeof v !== "string" || !k || !v) continue;
-          if (!/Project 4K|Google Workspace/i.test(k)) {
-            if (/\bproject(s)?\b/i.test(k) && v.includes("项目")) {
-              const wKey = k.replace(/\bProject(s)?\b/g, "Workspace$1").replace(/\bproject(s)?\b/g, "workspace$1");
-              const wVal = v.replace(/项目/g, "工作区");
-              putIfMissing(wKey, wVal);
-            } else if (/\bworkspace(s)?\b/i.test(k) && v.includes("工作区")) {
-              const pKey = k.replace(/\bWorkspace(s)?\b/g, "Project$1").replace(/\bworkspace(s)?\b/g, "project$1");
-              const pVal = v.replace(/工作区/g, "项目");
-              putIfMissing(pKey, pVal);
-            }
-          }
-          if (/\bCmd\+/i.test(k)) {
-            putIfMissing(k.replace(/\bCmd\+/g, "Ctrl+").replace(/\bcmd\+/g, "ctrl+"), v.replace(/\bCmd\+/g, "Ctrl+"));
-          }
-          if (/\bFinder\b/.test(k) && v.includes("访达")) {
-            putIfMissing(k.replace(/\bFinder\b/g, "File Explorer"), v.replace(/访达/g, "文件资源管理器"));
-            putIfMissing(k.replace(/\bFinder\b/g, "Explorer"), v.replace(/访达/g, "文件资源管理器"));
-          }
-          if (/\bMenu\s+Bar\b/i.test(k) && v.includes("菜单栏")) {
-            putIfMissing(k.replace(/\bMenu Bar\b/g, "System Tray").replace(/\bmenu bar\b/gi, "system tray"), v.replace(/系统菜单栏|菜单栏/g, "系统托盘"));
-          }
-          if (/\bSystem Preferences\b/i.test(k)) {
-            putIfMissing(k.replace(/\bSystem Preferences\b/g, "System Settings").replace(/\bsystem preferences\b/gi, "system settings"), v);
-          }
-          if (/\bQuit\b/.test(k)) {
-            putIfMissing(k.replace(/\bQuit\b/g, "Exit"), v);
-          }
-        }
-
-        // 2. 句首大小写 (Title Case -> Sentence Case) 自动双写，包含刚生成的双生/跨平台词条
-        const entries = Object.entries(dict);
-        for (let i = 0; i < entries.length; i++) {
-          const [k, v] = entries[i];
-          if (typeof v !== "string" || !k || k.indexOf(" ") < 0) continue;
-          const words = k.split(/\s+/);
-          if (words.length < 2) continue;
-          let changed = false;
-          const sentWords = words.map((w, idx) => {
-            if (idx > 0 && /^[A-Z][a-z]{2,}$/.test(w) && !I18N_PROPER_NOUN_RE.test(w)) {
-              changed = true;
-              return w.toLowerCase();
-            }
-            return w;
-          });
-          if (!changed) continue;
-          const sentCase = sentWords.join(" ");
-          if (sentCase !== k && typeof dict[sentCase] !== "string") {
-            dict[sentCase] = v;
-          }
-        }
-      }
-
-      const lang = cfg && cfg.language ? cfg.language : "zh-CN";
-      const enabled = !cfg || cfg.enabled !== false;
-      if (enabled && lang === "zh-CN") {
-        const dict = window.__ag_i18n_dict;
-        expandCaseInsensitiveI18nDict(dict);
-        const mPill = document.getElementById("ag-live-metrics-pill");
-        if (mPill && /Aura Dashboard/i.test(mPill.getAttribute("aria-label") || "")) {
-          mPill.setAttribute("aria-label", "点击展开或折叠引力中枢侧边栏");
-        }
-        const map = window.__ag_orig_text_map;
-        const excl =
-          (cfg && cfg.selectors && cfg.selectors.excludeI18n) ||
-          'code, pre, kbd, samp, textarea, input, style, script, noscript, [contenteditable="true"], .prose, .markdown, [class*="chat-message"], #ag-live-metrics-pill, #ag-live-metrics-tooltip, [data-mention-menu]';
-        if (dict && typeof dict === "object" && Object.keys(dict).length > 0 && document.body) {
-          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-          let node;
-          while ((node = walker.nextNode())) {
-            const parent = node.parentElement;
-            if (!parent || parent.closest(excl)) continue;
-            const raw = node.nodeValue || "";
-            const trimmed = raw.trim();
-            if (!trimmed) continue;
-            const rec = map && typeof map.get === "function" ? map.get(node) : null;
-            const origRaw = rec ? rec.origRaw : raw;
-            const origTrim = origRaw.trim();
-            let zh = dict[origTrim];
-            if (typeof zh !== "string" && origTrim.endsWith(".")) {
-              const noDot = dict[origTrim.slice(0, -1)];
-              if (typeof noDot === "string") zh = noDot.endsWith("。") || noDot.endsWith(".") ? noDot : `${noDot}。`;
-            }
-            if (typeof zh === "string" && zh && raw.trim() !== zh.trim()) {
-              const nextVal = origRaw.replace(origTrim, zh);
-              if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
-              if (map && typeof map.set === "function") {
-                map.set(node, { origRaw, lastVal: nextVal, ver: curCtx?.version || "zh", lang: "zh-CN" });
-              }
-            }
-          }
-          const attrEls = document.body.querySelectorAll("[title], [placeholder], [data-ag-orig-title], [data-ag-orig-placeholder]");
-          for (let i = 0; i < attrEls.length; i++) {
-            const el = attrEls[i];
-            if (el.closest(excl)) continue;
-            for (const [attr, origAttr] of [["title", "data-ag-orig-title"], ["placeholder", "data-ag-orig-placeholder"]]) {
-              const orig = el.getAttribute(origAttr) ?? el.getAttribute(attr);
-              if (!orig) continue;
-              const t = orig.trim();
-              const zh = dict[t];
-              if (typeof zh === "string" && zh) {
-                if (!el.hasAttribute(origAttr)) el.setAttribute(origAttr, orig);
-                el.setAttribute(`${origAttr}-last`, zh);
-                if (el.getAttribute(attr) !== zh) el.setAttribute(attr, zh);
-              }
-            }
-          }
-        }
-        if (typeof window.__ag_decorate_slash_fn === "function") window.__ag_decorate_slash_fn();
-      } else {
-        if (typeof window.__ag_clear_slash_fn === "function") window.__ag_clear_slash_fn();
+      const mPill = document.getElementById("ag-live-metrics-pill");
+      if (mPill && /Aura Dashboard/i.test(mPill.getAttribute("aria-label") || "")) {
+        mPill.setAttribute("aria-label", "点击展开或折叠引力中枢侧边栏");
       }
     } catch {}
   }
 
-  syncPresetsAndI18nState(ctxObj);
+  syncPresetsState(ctxObj);
   if (!window.__nb_preset_scheme_obs_v1) {
     window.__nb_preset_scheme_obs_v1 = true;
     try {
@@ -630,7 +539,8 @@ try {
     const tabWrap = tabBtn?.closest?.(".agy-aux-tab");
     if (!tabWrap) return null;
     return (
-      tabWrap.querySelector('button[aria-label^="Close"]') ||
+      tabWrap.querySelector('[data-testid*="close" i]') ||
+      tabWrap.querySelector('button[aria-label^="Close" i]') ||
       tabWrap.querySelector('button[aria-label^="关闭"]') ||
       tabWrap.querySelector("button:not([data-tab-id])") ||
       null
@@ -730,7 +640,9 @@ try {
         for (let i = 0; i < 8; i++) {
           await sleep(70);
           const items = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"]'));
-          extMenuItem = items.find((el) => /扩展插件|Extensions/i.test((el.innerText || "").trim()));
+          extMenuItem =
+            items.find((el) => el.matches?.('[data-testid*="extension" i]') || el.querySelector?.('[data-testid*="extension" i]')) ||
+            items.find((el) => /扩展插件|扩展|插件|Extensions/i.test((el.innerText || "").trim()));
           if (extMenuItem) break;
         }
         if (extMenuItem) {
@@ -774,9 +686,43 @@ try {
         "click",
         (ev) => {
           const t = ev.target;
-          if (t && typeof t.closest === "function" && t.closest('.agy-aux-tab, [data-testid="toggle-aux-sidebar"]')) {
+          if (!t || typeof t.closest !== "function") return;
+          const auxTab = t.closest(".agy-aux-tab");
+          const isToggle = Boolean(t.closest('[data-testid="toggle-aux-sidebar"]'));
+          if (auxTab || isToggle) {
             setTimeout(syncTopbarExtActiveState, 60);
             setTimeout(syncTopbarExtActiveState, 220);
+          }
+          // 仅在用户主动点击某个已打开的引力扩展标签（非关闭按钮）后按需检测并自愈卡死面板
+          if (auxTab && !t.closest('[data-testid*="close" i], button[aria-label^="Close" i], button[aria-label^="关闭"], button:not([data-tab-id])')) {
+            const tabBtn = auxTab.querySelector("button[data-tab-id]") || auxTab.querySelector("button");
+            const tabId = tabBtn?.getAttribute("data-tab-id") || "";
+            const txt = (tabBtn?.innerText || tabBtn?.getAttribute("title") || auxTab.innerText || "").trim();
+            let clickedKey = "";
+            for (const [k, spec] of Object.entries(GRAVITY_SIDE_EXTENSIONS)) {
+              if ((tabId && tabId.startsWith(spec.tabIdPrefix)) || (txt && spec.labelRe.test(txt))) {
+                clickedKey = k;
+                break;
+              }
+            }
+            if (clickedKey) {
+              const targetKey = clickedKey;
+              setTimeout(() => {
+                if (!isSuiteActive()) return;
+                const spec = GRAVITY_SIDE_EXTENSIONS[targetKey];
+                const curTab = document.querySelector(`.agy-aux-tab button[data-tab-id^="${spec.tabIdPrefix}"]`)?.closest(".agy-aux-tab");
+                const stillActive = Boolean(
+                  curTab &&
+                  (curTab.classList.contains("bg-secondary") ||
+                    curTab.getAttribute("data-active") === "true" ||
+                    curTab.querySelector("button")?.getAttribute("aria-selected") === "true" ||
+                    curTab.querySelector("button")?.getAttribute("data-active") === "true")
+                );
+                if (stillActive && isSidecarSlotStuck(spec)) {
+                  openGravityExtensionTab(targetKey, { forceRecoverIfStuck: true, silent: true }).catch(() => {});
+                }
+              }, 1800);
+            }
           }
         },
         true
@@ -996,20 +942,6 @@ try {
   function getActiveModelText() {
     const btn = document.querySelector('[data-testid="model-selector-trigger"]');
     if (!btn) return "";
-    const map = window.__ag_orig_text_map;
-    if (map && typeof document.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
-      try {
-        const tw = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT);
-        const parts = [];
-        let n;
-        while ((n = tw.nextNode())) {
-          const orig = map.get(n);
-          parts.push(typeof orig === "string" ? orig : n.nodeValue || "");
-        }
-        const joined = parts.join(" ").trim();
-        if (joined) return joined;
-      } catch {}
-    }
     return (btn.innerText || btn.textContent || "").trim();
   }
 
@@ -1237,7 +1169,6 @@ try {
 
   function getRawItemLabel(el) {
     if (!el) return "";
-    const map = window.__ag_orig_text_map;
     if (typeof document.createTreeWalker === "function" && typeof NodeFilter !== "undefined") {
       try {
         const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -1245,8 +1176,7 @@ try {
         let n;
         while ((n = tw.nextNode())) {
           if (n.parentElement && n.parentElement.closest('[data-nb-injected="1"]')) continue;
-          const orig = map && map.get(n);
-          const txt = typeof orig === "string" ? orig : n.nodeValue || "";
+          const txt = n.nodeValue || "";
           if (txt.trim()) parts.push(txt.trim());
         }
         if (parts.length > 0) return parts.join(" ").replace(/\s+/g, " ").trim();
@@ -1302,7 +1232,7 @@ try {
       let hasUsageItem = false;
       for (const row of items) {
         const lbl = getRawItemLabel(row);
-        if (/^(?:查看用量|view usage)$/i.test(lbl)) hasUsageItem = true;
+        if (/^(?:查看用量|查看使用情况|使用情况|查看配额|用量|view usage)$/i.test(lbl)) hasUsageItem = true;
         else if (/^(?:编排器\s*)?(?:Gemini\s+\d|Claude\s+(?:Opus|Sonnet|Haiku)|GPT-?OSS|Orchestrator\b)/i.test(lbl)) modelHits++;
       }
       return (hasUsageItem && modelHits >= 1) || (modelHits >= 3 && rect.width <= 460 && !menu.querySelector("input"));
@@ -1542,9 +1472,8 @@ try {
 
   function checkTurnCompletionAndRefresh() {
     const stopBtn =
-      document.querySelector('button[data-testid="stop-button"]') ||
-      document.querySelector('#antigravity\\.agentSidePanelInputBox button[aria-label*="Stop" i]') ||
-      document.querySelector('#antigravity\\.agentSidePanelInputBox button[aria-label*="停止" i]');
+      document.querySelector('button[data-testid="stop-button"], button[data-testid="input-cancel-button"]') ||
+      document.querySelector('#antigravity\\.agentSidePanelInputBox button[aria-label*="Stop" i], #antigravity\\.agentSidePanelInputBox button[aria-label*="Cancel" i], #antigravity\\.agentSidePanelInputBox button[aria-label*="停止"], #antigravity\\.agentSidePanelInputBox button[aria-label*="取消"]');
     const isRunning = Boolean(stopBtn) || Boolean(getDisabledModelTrigger());
     const rootEl = document.documentElement;
     if (rootEl) {
@@ -2165,14 +2094,14 @@ try {
     } catch {}
   }
 
-  // 4. 退出记忆当前页面，重新打开 Antigravity 时自动恢复上次关闭时的对话与右侧标签页
+  // 4. 被动记忆当前会话路由（供「历史目录」定位），严禁在启动时执行自动跳转或重建扩展面板
   function initLastRoutePersistence() {
     if (window.__ag_suite_last_route_v1) return;
     const isStandaloneWin = /^\/(settings-standalone|artifact|terminal-standalone)\b/i.test(location.pathname);
     if (isStandaloneWin) return;
     window.__ag_suite_last_route_v1 = true;
 
-    let trackingReady = false;
+    let trackingReady = true;
     let lastSavedRoute = "";
     let saveTimer = null;
 
@@ -2206,7 +2135,7 @@ try {
       saveTimer = setTimeout(() => postRouteNow(false), 350);
     };
 
-    // 拦截 SPA 路由变化 + 退出事件保存
+    // 拦截 SPA 路由变化 + 退出事件被动保存
     try {
       const origPush = history.pushState;
       const origReplace = history.replaceState;
@@ -2234,73 +2163,7 @@ try {
       if (trackingReady && getCurrentRoute() !== lastSavedRoute) scheduleSave();
     }, 5000);
 
-    // 仅在全新打开 Antigravity 窗口且停留在默认首页（尚未进入具体会话）时恢复一次
-    const alreadyRestored = (() => {
-      try { return sessionStorage.getItem("ag_suite_route_restored_v1") === "1"; } catch { return false; }
-    })();
-    const markRestored = () => {
-      try { sessionStorage.setItem("ag_suite_route_restored_v1", "1"); } catch {}
-    };
-
-    const scheduleSidecarBootWatchdog = () => {
-      if (window.__ag_sidecar_auto_healed_v1) return;
-      const runWatchdogPass = () => {
-        if (window.__ag_sidecar_auto_healed_v1 || !isSuiteActive()) return;
-        const tabParam = new URLSearchParams(location.search).get("tab") || "";
-        if (!tabParam.startsWith("sidecar__gravity-")) return;
-        let activeKey = "";
-        for (const [k, spec] of Object.entries(GRAVITY_SIDE_EXTENSIONS)) {
-          if (tabParam.startsWith(spec.tabIdPrefix)) {
-            activeKey = k;
-            break;
-          }
-        }
-        if (!activeKey) return;
-        const spec = GRAVITY_SIDE_EXTENSIONS[activeKey];
-        if (isSidecarSlotStuck(spec)) {
-          window.__ag_sidecar_auto_healed_v1 = true;
-          openGravityExtensionTab(activeKey, { forceRecoverIfStuck: true, silent: true }).catch(() => {});
-        }
-      };
-      setTimeout(runWatchdogPass, 6500);
-      setTimeout(runWatchdogPass, 13000);
-    };
-
-    const isDefaultLanding = location.pathname === "/" || /^\/new\b/i.test(location.pathname);
-    if (!alreadyRestored && isDefaultLanding) {
-      markRestored();
-      bridgeFetch("/api/suite-last-route", { method: "GET" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((info) => {
-          const targetRoute = info && info.enabled && typeof info.route === "string" ? info.route.trim() : "";
-          if (targetRoute && targetRoute !== "/" && targetRoute !== getCurrentRoute()) {
-            try {
-              history.replaceState(history.state, "", targetRoute);
-              window.dispatchEvent(new PopStateEvent("popstate"));
-              setTimeout(() => {
-                // 若 React 路由未响应初始 popstate，则执行一次平滑整页跳转兜底
-                if (`${location.pathname}${location.search}` !== targetRoute) {
-                  location.replace(`${location.origin}${targetRoute}`);
-                }
-              }, 380);
-              showMiniNotice(`已自动恢复上次关闭时的页面${info.title ? " · " + info.title : ""}`, false);
-              scheduleSidecarBootWatchdog();
-            } catch {}
-          }
-          setTimeout(() => {
-            trackingReady = true;
-            postRouteNow(false);
-          }, 1200);
-        })
-        .catch(() => {
-          trackingReady = true;
-        });
-    } else {
-      markRestored();
-      trackingReady = true;
-      setTimeout(() => postRouteNow(false), 600);
-      scheduleSidecarBootWatchdog();
-    }
+    setTimeout(() => postRouteNow(false), 600);
   }
 
   function getLiveComposerBox() {
@@ -2572,7 +2435,7 @@ try {
           if (!target) return;
           if (
             target.closest('[data-testid="toggle-aux-sidebar"]') ||
-            target.closest('.agy-aux-tab button[aria-label*="Close" i], .agy-aux-tab button[aria-label*="关闭" i], .agy-aux-tab [data-testid*="close"]')
+            target.closest('.agy-aux-tab [data-testid*="close" i], .agy-aux-tab button[aria-label*="Close" i], .agy-aux-tab button[aria-label*="关闭"], .agy-aux-tab button:not([data-tab-id])')
           ) {
             window.__NB_QUOTA_UI__?.triggerPaneMorph?.(220);
           }
@@ -2695,7 +2558,7 @@ try {
     const stopBtn =
       box.querySelector('button[data-testid="input-cancel-button"], button[data-testid="stop-button"]') ||
       document.querySelector('button[data-testid="stop-button"]') ||
-      box.querySelector('button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"]');
+      box.querySelector('button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="取消"]');
     if (stopBtn || getDisabledModelTrigger()) {
       return { idle: false, box, ed };
     }
@@ -2719,7 +2582,7 @@ try {
       const aria = b.getAttribute("aria-label") || "";
       if (
         /^(model-selector-trigger|permissions-selector-trigger|input-cancel-button|stop-button)$/.test(tid) ||
-        /Add context|Record voice|Stop|Cancel|停止/i.test(aria)
+        /Add context|Record voice|Stop|Cancel|添加上下文|语音|停止|取消/i.test(aria)
       ) {
         continue;
       }
@@ -2778,14 +2641,25 @@ try {
 
       await sleep(160);
 
-      // 若弹出斜杠命令候选框，优先点击「压缩上下文 / compact」项
+      // 若弹出斜杠命令候选框，优先按属性定位 compact 命令项
       const menuItems = Array.from(document.querySelectorAll('[role="option"], [role="menuitem"]'));
-      const compactOption = menuItems.find((item) => {
+      const isVisibleMenuItem = (item) => {
         const rect = item.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return false;
-        const txt = (item.innerText || "").trim();
-        return /(?:^|\s)\/?compact(?:\s|$|\))|压缩上下文/i.test(txt);
-      });
+        return rect.width > 0 && rect.height > 0;
+      };
+      const compactOption =
+        menuItems.find((item) => {
+          if (!isVisibleMenuItem(item)) return false;
+          const hoverKey = item.getAttribute("data-hover-option-key") || item.closest?.("[data-hover-option-key]")?.getAttribute("data-hover-option-key") || "";
+          if (/compact/i.test(hoverKey)) return true;
+          const lbl = (item.querySelector?.('[data-testid="menu-option-label"]')?.textContent || "").trim();
+          return /^\/?compact$/i.test(lbl);
+        }) ||
+        menuItems.find((item) => {
+          if (!isVisibleMenuItem(item)) return false;
+          const txt = (item.innerText || "").trim();
+          return /(?:^|\s)\/?compact(?:\s|$|\))|压缩上下文|压缩对话|压缩/i.test(txt);
+        });
       if (compactOption) {
         compactOption.click();
         await sleep(140);
@@ -2987,9 +2861,7 @@ try {
       if (chatFx === "off" && replyCardsFx === "off") {
         clearChatStreamDecorations();
       }
-      if (isChineseModeActive()) {
-        ensureChatLiveI18nObserver();
-      } else if (window.__ag_chat_i18n_observer) {
+      if (window.__ag_chat_i18n_observer) {
         try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
         window.__ag_chat_i18n_observer = null;
         window.__ag_chat_i18n_obs_target = null;
@@ -3033,30 +2905,14 @@ try {
     return active;
   }
 
-  function localizeConvRowTimes(row) {
+  function markConvRowTimes(row) {
     if (!row) return;
     const leaves = row.querySelectorAll("span, div, time");
-    const zhOn = !window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN";
     for (let k = 0; k < leaves.length; k++) {
       const lf = leaves[k];
       if (lf.children.length > 0) continue;
-      let lt = (lf.textContent || "").trim();
-      if (zhOn) {
-        const zhTime = lt
-          .replace(/^now$/i, "刚刚")
-          .replace(/^(\d+)\s*s$/i, "$1秒")
-          .replace(/^(\d+)\s*m$/i, "$1分")
-          .replace(/^(\d+)\s*h$/i, "$1小时")
-          .replace(/^(\d+)\s*d$/i, "$1天")
-          .replace(/^(\d+)\s*w$/i, "$1周")
-          .replace(/^(\d+)\s*mo$/i, "$1月")
-          .replace(/^(\d+)\s*y$/i, "$1年");
-        if (zhTime !== lt) {
-          lf.textContent = zhTime;
-          lt = zhTime;
-        }
-      }
-      if (/^(?:now|刚刚|\d+\s*(?:s|m|h|d|w|mo|y)|\d+\s*(?:秒|分|小时|天|周|月|年)|\d+\s*(?:秒前|分钟前|小时前|天前|周前|个月前|月前)|[^\s]{1,6}(?:分钟|小时|天前|周前|月前))$/i.test(lt)) {
+      const lt = (lf.textContent || "").trim();
+      if (/^(?:now|just\s+now|yesterday|刚刚|昨天|\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|\d+\s*(?:秒|分|分钟|小时|天|周|月|个月|年)(?:前)?)$/i.test(lt)) {
         setSbRoleAttr(lf, "conv-time");
       }
     }
@@ -3144,7 +3000,7 @@ try {
       if (tn.children.length > 0) continue;
       if (tn.closest('[data-testid="conversation-row-sidebar"], [data-nb-sb-role="conv-row"], [data-nb-sb-role="project-row"]')) continue;
       const t = (tn.textContent || "").replace(/\s+/g, " ").trim();
-      if (/^(项目管理|工作区|Workspaces|Projects)$/i.test(t)) {
+      if (/^(?:项目|项目管理|工作区|工作空间|Workspaces?|Projects?)$/i.test(t)) {
         let hdr = tn.parentElement;
         let matched = null;
         for (let step = 0; step < 3 && hdr && hdr !== sb; step++) {
@@ -3304,7 +3160,7 @@ try {
 
     const inTopNavZone = sectionHeaderEl ? isBeforeNode(sectionHeaderEl, row) : !isOfficialConv;
 
-    if (/^(?:\+?\s*)?(新建对话|New conversation|New chat)$/i.test(txt) || tid.includes("new-conversation")) {
+    if (tid.includes("new-conversation") || /^(?:\+?\s*)?(新建对话|新对话|新建会话|New conversation|New chat)$/i.test(txt)) {
       setSbRoleAttr(row, "new-chat");
       setSbActiveFlag(row);
       const ic = row.querySelector("svg");
@@ -3313,7 +3169,7 @@ try {
       return "new-chat";
     }
     let navPluginsEl = null;
-    if (inTopNavZone && (/^(自动化任务|Automations)(?:\s+\d+)?$/i.test(txt) || tid.includes("automations"))) {
+    if (inTopNavZone && (tid.includes("automations") || /\/automations\b/i.test(href) || /^(自动化任务|自动化|Automations)(?:\s+\d+)?$/i.test(txt))) {
       setRole(row, "nav-item", "automation");
       setSbActiveFlag(row);
       const ic = row.querySelector("svg");
@@ -3321,7 +3177,7 @@ try {
       sbCtx.navAutoEl = row;
       return "nav-item";
     }
-    if (inTopNavZone && /^(技能与自定义|Customizations|Skills)(?:\s+\d+)?$/i.test(txt)) {
+    if (inTopNavZone && (tid.includes("customizations") || tid.includes("skills") || /\/(?:customizations|skills)\b/i.test(href) || /^(技能与自定义|自定义|技能|Customizations|Skills)(?:\s+\d+)?$/i.test(txt))) {
       setRole(row, "nav-item", "skills");
       setSbActiveFlag(row);
       const ic = row.querySelector("svg");
@@ -3332,7 +3188,7 @@ try {
     if (
       inTopNavZone &&
       (
-        /^(扩展插件|插件|插件管理|Plugins|Extensions|Plugin\s+Manager|Marketplace)(?:\s+\d+)?$/i.test(txt) ||
+        /^(扩展插件|插件|扩展|插件管理|Plugins|Extensions|Plugin\s+Manager|Marketplace)(?:\s+\d+)?$/i.test(txt) ||
         tid.includes("plugins") ||
         tid.includes("extensions") ||
         /\/plugins\b/i.test(href)
@@ -3346,20 +3202,20 @@ try {
       sbCtx.navPluginsEl = navPluginsEl;
       return "nav-item";
     }
-    if (/^(收起|展开|Show less|Show more|See all)$/i.test(txt)) {
+    if (/^(收起|展开|显示更少|显示更多|查看全部|Show less|Show more|See all)$/i.test(txt)) {
       setSbRoleAttr(row, "toggle-more");
       return "toggle-more";
     }
     if (sectionHeaderEl && !isAfterNode(sectionHeaderEl, row)) return null;
 
-    const hasTime = /(\b\d+\s*(?:s|m|h|d|w|mo|y)|now|刚刚|分钟|小时|天前|周前|月前|\d+\s*(?:秒|分|小时|天|周|月|年))$/i.test(txt);
+    const hasTime = /(\b\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|now|just\s+now|yesterday|刚刚|昨天|分钟前?|小时前?|天前?|周前?|月前?|个月前?|\d+\s*(?:秒|分|分钟|小时|天|周|月|个月|年)(?:前)?)$/i.test(txt);
     const hasExpandAttr = row.hasAttribute("aria-expanded") || row.hasAttribute("data-state");
     const hasSvg = Boolean(row.querySelector("svg"));
 
     if (isOfficialConv || hasTime || (!hasExpandAttr && !hasSvg)) {
       setSbRoleAttr(row, "conv-row");
       setSbActiveFlag(row);
-      localizeConvRowTimes(row);
+      markConvRowTimes(row);
       markConvRowActions(row);
       sbCtx.convRows.push(row);
       return "conv-row";
@@ -3939,17 +3795,6 @@ try {
     return isChatImmersiveActive() || isReplyCardsActive();
   }
 
-  function isChineseModeActive() {
-    const html = document.documentElement;
-    if (html && html.getAttribute("data-aura-active") === "false") return false;
-    const ctx = window.__AG_LAST_PATCH_CTX__ || window.__AG_PATCH_CTX__;
-    if (ctx && ctx.config) {
-      if (ctx.config.enabled === false) return false;
-      if (ctx.config.language && ctx.config.language !== "zh-CN") return false;
-    }
-    return true;
-  }
-
   function clearAiReplySegments(rootEl) {
     try {
       const scope = rootEl || document;
@@ -4091,388 +3936,6 @@ try {
     } catch {}
   }
 
-  function translateRelativeAgoUnit(raw) {
-    const t = String(raw || "").trim();
-    if (!t) return "";
-    if (/^just\s+now$/i.test(t)) return "刚刚";
-    const m = t.match(/^(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|mons|month|months)\s+ago$/i);
-    if (!m) return "";
-    const n = m[1];
-    const u = m[2].toLowerCase();
-    if (u.startsWith("mo")) return `${n} 个月前`;
-    if (u.startsWith("w")) return `${n} 周前`;
-    if (u.startsWith("d")) return `${n} 天前`;
-    if (u.startsWith("h")) return `${n} 小时前`;
-    if (u.startsWith("m")) return `${n} 分钟前`;
-    return `${n} 秒前`;
-  }
-
-  const CHAT_I18N_EXCLUDE_SEL = '.prose, .markdown, .md-divider-spacing, [data-testid="user-message-content"], pre, code, kbd, samp, textarea, input, style, script, [contenteditable="true"], #antigravity\\.agentSidePanelInputBox, #ag-live-metrics-pill, #ag-live-metrics-tooltip, #nb-live-quota-pill, #nb-live-quota-popover, #nb-chat-day-nav, [data-ag-no-i18n="1"], [data-nb-injected="1"]';
-
-  const LIVE_ACTIVITY_PHRASE_MAP = {
-    "preparing tool calls": "正在准备工具调用",
-    "preparing tool call": "正在准备工具调用",
-    "running tool calls": "正在执行工具调用",
-    "running tool call": "正在执行工具调用",
-    "executing tool calls": "正在执行工具调用",
-    "executing tool call": "正在执行工具调用",
-    "calling tools": "正在调用工具",
-    "calling tool": "正在调用工具",
-    "running tools": "正在运行工具",
-    "running tool": "正在运行工具",
-    "waiting for tool calls": "正在等待工具调用",
-    "waiting for tool call": "正在等待工具调用",
-    "waiting for tools": "正在等待工具调用",
-    "waiting for tool": "正在等待工具调用",
-    "preparing commands": "正在准备命令",
-    "preparing command": "正在准备命令",
-    "running commands": "正在执行命令",
-    "running command": "正在运行命令",
-    "reading files": "正在读取文件",
-    "reading file": "正在读取文件",
-    "editing files": "正在编辑文件",
-    "editing file": "正在编辑文件",
-    "writing files": "正在写入文件",
-    "writing file": "正在写入文件",
-    "creating files": "正在创建文件",
-    "creating file": "正在创建文件",
-    "updating files": "正在更新文件",
-    "updating file": "正在更新文件",
-    "searching files": "正在搜索文件",
-    "searching file": "正在搜索文件",
-    "exploring files": "正在探索文件",
-    "exploring file": "正在探索文件",
-    "reviewing files": "正在审阅文件",
-    "reviewing file": "正在审阅文件",
-    "reviewing changes": "正在审阅变更",
-    "searching the web": "正在搜索网页",
-    "searching web": "正在搜索网页",
-    "searching the codebase": "正在搜索代码库",
-    "searching codebase": "正在搜索代码库",
-    "browsing the web": "正在浏览网页",
-    "browsing web": "正在浏览网页",
-    "browsing": "正在浏览网页",
-    "running subagents": "正在运行子代理",
-    "running subagent": "正在运行子代理",
-    "waiting for subagents": "正在等待子代理",
-    "waiting for subagent": "正在等待子代理",
-    "launching subagents": "正在启动子代理",
-    "launching subagent": "正在启动子代理",
-    "preparing response": "正在准备回复",
-    "generating response": "正在生成回复",
-    "updating plan": "正在更新计划",
-    "updating steps": "正在更新步骤",
-    "loading context": "正在加载上下文",
-    "gathering context": "正在收集上下文",
-    "waiting for model": "正在等待模型响应",
-    "waiting for response": "正在等待响应",
-    "waiting for approval": "正在等待批准",
-    "waiting for confirmation": "正在等待确认",
-    "waiting for command": "正在等待命令执行",
-    "waiting for user": "正在等待用户输入",
-    "waiting for input": "正在等待输入",
-    "working": "正在工作",
-    "thinking": "正在思考",
-    "planning": "正在规划",
-    "reasoning": "正在推理",
-    "analyzing": "正在分析",
-    "preparing": "正在准备",
-    "generating": "正在生成",
-    "responding": "正在回复",
-    "summarizing": "正在总结",
-    "verifying": "正在验证",
-    "exploring": "正在探索",
-    "searching": "正在搜索",
-    "reviewing": "正在审阅",
-    "compacting": "正在压缩"
-  };
-
-  const LIVE_ACTIVITY_ZH_PREFIXES = new Set(Object.values(LIVE_ACTIVITY_PHRASE_MAP));
-
-  const LIVE_ACTIVITY_KEYS_PATTERN = Object.keys(LIVE_ACTIVITY_PHRASE_MAP)
-    .sort((a, b) => b.length - a.length)
-    .map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"))
-    .join("|");
-
-  const COMPACT_DURATION_UNIT_PART = "(?:<\\s*1\\s*(?:s|sec|secs|second|seconds)(?![a-zA-Z])|less\\s+than\\s+(?:a|1)\\s+seconds?|\\d+(?:\\.\\d+)?\\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])(?:[\\s,]+\\d+(?:\\.\\d+)?\\s*(?:days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])){0,3})";
-  const LIVE_ACTIVITY_FULL_RE = new RegExp(`^(${LIVE_ACTIVITY_KEYS_PATTERN})(?:\\s*\\((\\d+)\\))?(\\.{3}|…)?(?:\\s+(${COMPACT_DURATION_UNIT_PART}))?$`, "i");
-  const LIVE_ACTIVITY_SPLIT_PREFIX_RE = new RegExp(`^(${LIVE_ACTIVITY_KEYS_PATTERN})(\\s*\\(|\\.{3}|…)?$`, "i");
-  const WORKED_OR_THOUGHT_FULL_RE = new RegExp(`^(Worked|Thought)\\s+for(?:\\s+(${COMPACT_DURATION_UNIT_PART}))?$`, "i");
-  const STATUS_CONTEXT_HINT_RE = /(?:正在|已工作|已思考|已浏览|已探索|Worked\s+for|Thought\s+for|Preparing|Working|Thinking|Planning|Running|Executing|Generating|Waiting|Searching|Reading|Editing|Exploring|Analyzing|Reasoning|Reviewing|Summarizing|Verifying|Calling|Compacting)/i;
-
-  function formatCompactDurationZh(raw) {
-    const t = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!t || t.length > 48) return "";
-    if (/^(?:<\s*1\s*(?:s|sec|secs|second|seconds)|less\s+than\s+(?:a|1)\s+seconds?)$/i.test(t)) {
-      return "<1秒";
-    }
-    const tokenRe = /(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|hr|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)(?![a-zA-Z])/gi;
-    let out = "";
-    let count = 0;
-    const remainder = t.replace(tokenRe, (_, n, u) => {
-      count++;
-      const k = u.toLowerCase();
-      if (k.startsWith("d")) out += `${n}天`;
-      else if (k.startsWith("h")) out += `${n}小时`;
-      else if (k.startsWith("m")) out += `${n}分`;
-      else out += `${n}秒`;
-      return "";
-    }).replace(/[\s,]+/g, "");
-    if (!count || remainder.length > 0) return "";
-    return out;
-  }
-
-  function translateLiveActivityStatus(raw) {
-    const t = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!t || t.length > 140 || !/[a-zA-Z]/.test(t)) return "";
-    const wt = t.match(WORKED_OR_THOUGHT_FULL_RE);
-    if (wt) {
-      const prefix = /^worked$/i.test(wt[1]) ? "已工作" : "已思考";
-      if (!wt[2]) return prefix;
-      const durZh = formatCompactDurationZh(wt[2]);
-      return durZh ? `${prefix} ${durZh}` : "";
-    }
-    const full = t.match(LIVE_ACTIVITY_FULL_RE);
-    if (full) {
-      const zh = LIVE_ACTIVITY_PHRASE_MAP[full[1].toLowerCase()];
-      if (!zh) return "";
-      let out = zh;
-      if (full[2]) out += ` (${full[2]})`;
-      if (full[3]) out += full[3];
-      if (full[4]) {
-        const durZh = formatCompactDurationZh(full[4]);
-        if (durZh) out += ` ${durZh}`;
-      }
-      return out;
-    }
-    const splitPrefix = t.match(LIVE_ACTIVITY_SPLIT_PREFIX_RE);
-    if (splitPrefix && splitPrefix[2]) {
-      const zh = LIVE_ACTIVITY_PHRASE_MAP[splitPrefix[1].toLowerCase()];
-      if (zh) return `${zh}${splitPrefix[2]}`;
-    }
-    return "";
-  }
-
-  function isDurationStatusContext(el) {
-    if (!el || el.nodeType !== 1) return false;
-    if (el.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], [data-nb-chat-role="worked-trigger"], [data-nb-chat-role="thought-trigger"]')) {
-      return true;
-    }
-    const btn = el.closest?.('button, [role="button"]');
-    if (!btn) return false;
-    if (btn.closest?.('[data-testid="user-input-step"], [data-testid="cascade-system-message-toolbar"], [data-nb-chat-role="qa-card"], [data-nb-chat-role="diff-bar"], [data-nb-chat-role="plan-card"], [data-nb-injected="1"]')) {
-      return false;
-    }
-    const bt = (btn.textContent || "").replace(/\s+/g, " ").trim();
-    if (!bt || bt.length > 140) return false;
-    if (btn.hasAttribute("aria-expanded") || btn.hasAttribute("data-state")) return true;
-    if (STATUS_CONTEXT_HINT_RE.test(bt)) return true;
-    if (btn.closest?.('[data-testid="agent-response"]') && btn.querySelector?.("svg")) return true;
-    return false;
-  }
-
-  function translateStepPlanMeta(rest) {
-    if (!rest) return "";
-    return rest
-      .split(/\s*·\s*/)
-      .map((part) => {
-        const s = part.trim();
-        let mm = s.match(/^(\d+)\s+skipped$/i);
-        if (mm) return `跳过 ${mm[1]} 步`;
-        mm = s.match(/^(\d+)\s+failed$/i);
-        if (mm) return `失败 ${mm[1]} 步`;
-        return s;
-      })
-      .filter(Boolean)
-      .join(" · ");
-  }
-
-  function translateToolGroupSummary(raw) {
-    const t = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!t || t.length > 96) return "";
-    const parts = t.split(/\s*,\s*/).filter(Boolean);
-    if (!parts.length) return "";
-    const out = [];
-    for (let i = 0; i < parts.length; i++) {
-      const p = parts[i];
-      if (/^Explored$/i.test(p)) {
-        out.push("已浏览");
-      } else if (/^Explored\s+files?$/i.test(p)) {
-        out.push("已浏览文件");
-      } else {
-        let m = p.match(/^Explored\s+(\d+)\s+files?$/i);
-        if (m) {
-          out.push(`已浏览 ${m[1]} 个文件`);
-          continue;
-        }
-        if (/^ran\s+commands?$/i.test(p)) {
-          out.push("执行命令");
-          continue;
-        }
-        if (/^edited\s+files?$/i.test(p)) {
-          out.push("修改文件");
-          continue;
-        }
-        m = p.match(/^edited\s+(\d+)\s+files?$/i);
-        if (m) {
-          out.push(`修改 ${m[1]} 个文件`);
-          continue;
-        }
-        return "";
-      }
-    }
-    return out.length ? out.join("，") : "";
-  }
-
-  function translateChatChromeNode(rootEl) {
-    if (!rootEl || !isChineseModeActive() || typeof document.createTreeWalker !== "function") return;
-    try {
-      const tw = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT);
-      let tn;
-      while ((tn = tw.nextNode())) {
-        const parent = tn.parentElement;
-        if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-        const raw = tn.nodeValue || "";
-        const trimmed = raw.trim();
-        if (!trimmed || trimmed.length > 140 || !/[a-zA-Z]/.test(trimmed)) continue;
-        let zh = "";
-        const qm = trimmed.match(/^(\d+)\s+questions?$/i);
-        if (qm) zh = `${qm[1]} 个问题`;
-        else {
-          const sm = trimmed.match(/^(\d+\s*\/\s*\d+)\s+steps?(?:\s*·\s*(.+))?$/i);
-          if (sm) {
-            const extra = translateStepPlanMeta(sm[2]);
-            zh = extra ? `${sm[1].replace(/\s+/g, "")} 步 · ${extra}` : `${sm[1].replace(/\s+/g, "")} 步`;
-          } else if (/^Proceeded\s+with$/i.test(trimmed)) {
-            zh = "已确认执行";
-          } else if (/^Auto-proceeded\s+with$/i.test(trimmed)) {
-            zh = "已自动确认执行";
-          } else {
-            const inToolGroup = Boolean(parent.closest?.('[data-testid="tool-group-collapsible"]'));
-            const tg = (inToolGroup || /^(?:Explored|Ran\s+command|Edited\s+file)/i.test(trimmed))
-              ? translateToolGroupSummary(trimmed)
-              : "";
-            if (tg) zh = tg;
-            else {
-              const liveZh = translateLiveActivityStatus(trimmed);
-              if (liveZh) zh = liveZh;
-              else {
-                const am = translateRelativeAgoUnit(trimmed);
-                if (am) zh = am;
-                else if (isDurationStatusContext(parent)) {
-                  const durZh = formatCompactDurationZh(trimmed);
-                  if (durZh) zh = durZh;
-                }
-              }
-            }
-          }
-        }
-        if (zh && zh !== trimmed) {
-          const nextVal = raw.replace(trimmed, zh);
-          if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
-        }
-      }
-      // 兼容 React 将计数、复数 s、前缀或计时单位拆成多个相邻 TextNode 或子 span
-      const containerList = [];
-      if (rootEl.nodeType === 1 && rootEl.matches?.('button, [role="button"], span, div')) {
-        containerList.push(rootEl);
-      }
-      const descContainers = rootEl.querySelectorAll('button, [role="button"], span, div');
-      for (let i = 0; i < descContainers.length; i++) containerList.push(descContainers[i]);
-      for (let i = 0; i < containerList.length; i++) {
-        const c = containerList[i];
-        if (!c || c.children.length > 6) continue;
-        if (c.children.length === 0 && c.childNodes.length < 2) continue;
-        if (c.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-        const combined = (c.textContent || "").replace(/\s+/g, " ").trim();
-        if (!combined || combined.length > 140 || !/[a-zA-Z]/.test(combined)) continue;
-
-        if (/^(?:\d+\s+questions?|\d+\s*\/\s*\d+\s+steps?)$/i.test(combined)) {
-          const subTw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
-          let stn;
-          let replacedUnit = false;
-          while ((stn = subTw.nextNode())) {
-            const sv = stn.nodeValue || "";
-            if (/^\s*questions?\s*$/i.test(sv)) {
-              stn.nodeValue = " 个问题";
-              replacedUnit = true;
-            } else if (/^\s*steps?\s*$/i.test(sv)) {
-              stn.nodeValue = " 步";
-              replacedUnit = true;
-            } else if (replacedUnit && /^\s*s\s*$/i.test(sv)) {
-              stn.nodeValue = "";
-            }
-          }
-          continue;
-        }
-
-        const inDurCtx = isDurationStatusContext(c);
-        const maybeSplitActivity = /^(?:Worked|Thought)\s+for\b|^(?:已工作|已思考|正在)/i.test(combined) || Boolean(translateLiveActivityStatus(combined));
-        if (!inDurCtx && !maybeSplitActivity) continue;
-
-        const subTw = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
-        let stn;
-        let eatTrailingPluralS = false;
-        let prevEndedWithNumber = false;
-        while ((stn = subTw.nextNode())) {
-          const sp = stn.parentElement;
-          if (sp && sp.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-          const sv = stn.nodeValue || "";
-          const st = sv.trim();
-          if (!st) continue;
-          if (eatTrailingPluralS && /^s$/i.test(st)) {
-            if (stn.nodeValue !== "") stn.nodeValue = "";
-            eatTrailingPluralS = false;
-            prevEndedWithNumber = false;
-            continue;
-          }
-          eatTrailingPluralS = false;
-
-          const liveSub = translateLiveActivityStatus(st);
-          if (liveSub) {
-            const nextVal = sv.replace(st, liveSub);
-            if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
-            if (!/\(\d+\)|[….]|\d/.test(st)) {
-              eatTrailingPluralS = Boolean(LIVE_ACTIVITY_PHRASE_MAP[`${st.toLowerCase()}s`]);
-            }
-            prevEndedWithNumber = false;
-            continue;
-          }
-
-          if (LIVE_ACTIVITY_ZH_PREFIXES.has(st)) {
-            eatTrailingPluralS = true;
-            prevEndedWithNumber = false;
-            continue;
-          }
-
-          if (inDurCtx) {
-            const durSub = formatCompactDurationZh(st);
-            if (durSub) {
-              const nextVal = sv.replace(st, durSub);
-              if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
-              prevEndedWithNumber = false;
-              continue;
-            }
-            if (prevEndedWithNumber) {
-              let unitZh = "";
-              if (/^(?:seconds?|secs?|sec|s)$/i.test(st)) unitZh = "秒";
-              else if (/^(?:minutes?|mins?|min|m)$/i.test(st)) unitZh = "分";
-              else if (/^(?:hours?|hrs?|hr|h)$/i.test(st)) unitZh = "小时";
-              else if (/^(?:days?|d)$/i.test(st)) unitZh = "天";
-              if (unitZh) {
-                const nextVal = sv.replace(st, unitZh);
-                if (stn.nodeValue !== nextVal) stn.nodeValue = nextVal;
-                prevEndedWithNumber = false;
-                continue;
-              }
-            }
-          }
-          prevEndedWithNumber = /\d(?:\.\d+)?\s*$/.test(sv);
-        }
-      }
-    } catch {}
-  }
-
   function decorateChatStreamDom() {
     if (!isChatDecoratorNeeded() || !document.body) return;
     const vpSet = new Set();
@@ -4506,7 +3969,7 @@ try {
     };
 
     const isFeedbackLabel = (s) => /\b(?:good|bad|thumb|like|dislike|up|down)\b|赞|踩/i.test(s || "");
-    const timeHintRe = /(?:(?:\d+\s*(?:s|sec|m|min|h|hr|d|w|mo)\s*ago)|(?:\d+\s*(?:秒|分钟|小时|天|周|个月)前)|just\s+now|刚刚)/i;
+    const timeHintRe = /(?:(?:\d+\s*(?:s|sec|m|min|h|hr|d|w|mo)\s*ago)|(?:\d+\s*(?:秒|分钟|小时|天|周|个月)前)|just\s+now|yesterday|刚刚|昨天)/i;
 
     vpSet.forEach((vp) => {
       const vpRect = vp.getBoundingClientRect();
@@ -4529,7 +3992,6 @@ try {
             setChatRole(card, "qa-card");
             if (card.children.length >= 2 && !card.children[0].contains(entry)) {
               setChatRole(card.children[0], "qa-header");
-              translateChatChromeNode(card.children[0]);
             }
           }
           const parts = Array.from(entry.children).filter((ch) => (ch.textContent || "").trim());
@@ -4564,7 +4026,6 @@ try {
             headerRow = headerRow.parentElement;
           }
           setChatRole(headerRow, "qa-header");
-          translateChatChromeNode(headerRow);
 
           const bodyRoot = card.children.length === 2 && card.children[0].contains(headerRow)
             ? card.children[1]
@@ -4586,7 +4047,7 @@ try {
             for (let b = 1; b < candBlocks.length; b++) setChatRole(candBlocks[b], "qa-answer");
           } else if (candBlocks.length === 1) {
             const txtOne = (candBlocks[0].textContent || "").trim();
-            setChatRole(candBlocks[0], /^(?:\(Recommended\)|（推荐）)/.test(txtOne) ? "qa-answer" : "qa-question");
+            setChatRole(candBlocks[0], /^(?:\(Recommended\)|（推荐）|\(推荐\))/.test(txtOne) ? "qa-answer" : "qa-question");
           }
         }
       } catch {}
@@ -4603,7 +4064,6 @@ try {
         });
         vp.querySelectorAll('[data-testid="step-plan-chip"]').forEach((chip) => {
           setChatRole(chip, "step-plan-chip");
-          translateChatChromeNode(chip);
         });
       } catch {}
 
@@ -4616,7 +4076,7 @@ try {
           const br = box.getBoundingClientRect();
           if (br.height < 28 || br.height > 82 || br.width < 180) continue;
           const bt = (box.textContent || "").replace(/\s+/g, " ").trim();
-          if (!/(?:\d+\s*files?\s+changed|\d+\s*个文件变更)/i.test(bt)) continue;
+          if (!/(?:\d+\s*files?\s+changed|\d+\s*个文件(?:已)?(?:变更|更改|修改)|已(?:变更|更改|修改)\s*\d+\s*个文件)/i.test(bt)) continue;
           if (!isBorderedChatCard(box)) continue;
           if (box.querySelector('[data-nb-chat-role="diff-bar"]')) continue;
           let p = box.parentElement;
@@ -4628,7 +4088,7 @@ try {
           const btns = box.querySelectorAll('button, [role="button"]');
           for (let b = 0; b < btns.length; b++) {
             const btnTxt = (btns[b].textContent || "").replace(/\s+/g, " ").trim();
-            if (/^(?:审阅|Review)$/i.test(btnTxt)) {
+            if (/^(?:审阅|审查|查看变更|Review)$/i.test(btnTxt)) {
               setChatRole(btns[b], "diff-review-btn");
             }
           }
@@ -4643,17 +4103,14 @@ try {
             const hr = hdr.getBoundingClientRect();
             if (hr.height <= 56) {
               setChatRole(hdr, "worked-trigger");
-              translateChatChromeNode(hdr);
             }
           }
         });
         vp.querySelectorAll('[data-testid="thinking-collapsible-trigger"]').forEach((btn) => {
           setChatRole(btn, "thought-trigger");
-          translateChatChromeNode(btn);
         });
         vp.querySelectorAll('[data-testid="tool-group-collapsible"]').forEach((tg) => {
           setChatRole(tg, "tool-group-trigger");
-          translateChatChromeNode(tg);
         });
         vp.querySelectorAll('button, [role="button"]').forEach((btn) => {
           if (btn.getAttribute("data-nb-chat-role")) return;
@@ -4661,9 +4118,8 @@ try {
           const r = btn.getBoundingClientRect();
           if (r.height <= 0 || r.height > 46) return;
           const bt = (btn.textContent || "").replace(/\s+/g, " ").trim();
-          if (/^(?:已思考|Thought\s+for)\b/i.test(bt)) {
+          if (/^(?:已思考|思考了|Thought\s+for)\b/i.test(bt)) {
             setChatRole(btn, "thought-trigger");
-            translateChatChromeNode(btn);
           }
         });
       } catch {}
@@ -4714,14 +4170,12 @@ try {
             const proceedBox = step.querySelector(".agy-user-bubble");
             if (proceedBox) {
               setChatRole(proceedBox, "plan-proceed");
-              translateChatChromeNode(proceedBox);
             }
           }
 
           if (media) setChatRole(media, "user-attachments");
           if (actions) {
             setChatRole(actions, "user-footer");
-            translateChatChromeNode(actions);
           }
         });
       } catch {}
@@ -4730,7 +4184,6 @@ try {
       try {
         vp.querySelectorAll('[data-testid="cascade-system-message-toolbar"]').forEach((tb) => {
           setChatRole(tb, "ai-footer");
-          translateChatChromeNode(tb);
         });
         vp.querySelectorAll('[data-testid="agent-response"]').forEach((resp) => {
           setChatRole(resp, "ai-turn");
@@ -4783,7 +4236,6 @@ try {
         );
         for (let i = 0; i < leafFooters.length; i++) {
           const { row: footer, rr: fr, btns, hasFeedback } = leafFooters[i];
-          translateChatChromeNode(footer);
           const isRightAligned = fr.left > vpRect.left + vpRect.width * 0.42 || fr.right >= vpRect.right - 64;
           const isAi = hasFeedback || btns.length >= 4 || (!isRightAligned && !footer.closest('[data-testid*="user" i]'));
           if (isAi) {
@@ -4803,8 +4255,6 @@ try {
         }
       } catch {}
 
-      // 7) 补充翻译视口中可能游离在卡片外的残余 UI 文案
-      translateChatChromeNode(vp);
     });
   }
 
@@ -4932,107 +4382,8 @@ try {
     scheduleDecorateChatStream();
   }
 
-  function ensureChatLiveI18nObserver() {
-    if (!isChineseModeActive() || !document.body || typeof MutationObserver !== "function") {
-      if (window.__ag_chat_i18n_observer) {
-        try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
-        window.__ag_chat_i18n_observer = null;
-      }
-      window.__ag_chat_i18n_obs_target = null;
-      return;
-    }
-    const root = document.querySelector('[data-testid="conversation-view"]')
-      || document.querySelector('[data-testid="autoscroll-viewport"]');
-    if (!root) return;
-    if (window.__ag_chat_i18n_observer && window.__ag_chat_i18n_obs_target === root) return;
-    if (window.__ag_chat_i18n_observer) {
-      try { window.__ag_chat_i18n_observer.disconnect(); } catch {}
-      window.__ag_chat_i18n_observer = null;
-    }
-
-    const dirtySet = new Set();
-    let scheduled = false;
-    const flushDirty = () => {
-      scheduled = false;
-      if (!isChineseModeActive() || document.hidden || !root.isConnected) {
-        dirtySet.clear();
-        return;
-      }
-      if (dirtySet.size === 0) return;
-      if (dirtySet.size > 120) {
-        dirtySet.clear();
-        translateChatChromeNode(root);
-        return;
-      }
-      const list = Array.from(dirtySet);
-      dirtySet.clear();
-      const setRef = new Set(list);
-      for (let i = 0; i < list.length; i++) {
-        const el = list[i];
-        if (!el || !el.isConnected || el.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-        let hasAnc = false;
-        for (let p = el.parentElement; p && p !== root; p = p.parentElement) {
-          if (setRef.has(p)) {
-            hasAnc = true;
-            break;
-          }
-        }
-        if (!hasAnc) translateChatChromeNode(el);
-      }
-    };
-    const scheduleFlush = () => {
-      if (scheduled || dirtySet.size === 0) return;
-      scheduled = true;
-      if (typeof queueMicrotask === "function") queueMicrotask(flushDirty);
-      else Promise.resolve().then(flushDirty);
-    };
-
-    const obs = new MutationObserver((mutations) => {
-      if (!isChineseModeActive() || document.hidden) return;
-      for (let i = 0; i < mutations.length; i++) {
-        const m = mutations[i];
-        if (m.type === "characterData") {
-          const tn = m.target;
-          const val = tn?.nodeValue || "";
-          if (!val || val.length > 160 || !/[a-zA-Z]/.test(val)) continue;
-          const parent = tn.parentElement;
-          if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-          const scope = parent.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], button, [role="button"]') || parent;
-          dirtySet.add(scope);
-        } else if (m.type === "childList" && m.addedNodes && m.addedNodes.length > 0) {
-          const t = m.target;
-          if (t instanceof Element && t.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-          for (let j = 0; j < m.addedNodes.length; j++) {
-            const node = m.addedNodes[j];
-            if (node.nodeType === 1) {
-              if (!node.closest?.(CHAT_I18N_EXCLUDE_SEL)) dirtySet.add(node);
-            } else if (node.nodeType === 3) {
-              const val = node.nodeValue || "";
-              if (!val || val.length > 160 || !/[a-zA-Z]/.test(val)) continue;
-              const parent = node.parentElement;
-              if (!parent || parent.closest?.(CHAT_I18N_EXCLUDE_SEL)) continue;
-              const scope = parent.closest?.('[data-testid="worked-for-collapsible"], [data-testid="thinking-collapsible-trigger"], [data-testid="tool-group-collapsible"], button, [role="button"]') || parent;
-              dirtySet.add(scope);
-            }
-          }
-        }
-      }
-      if (dirtySet.size > 0) scheduleFlush();
-    });
-
-    obs.observe(root, { childList: true, subtree: true, characterData: true });
-    window.__ag_chat_i18n_observer = obs;
-    window.__ag_chat_i18n_obs_target = root;
-    translateChatChromeNode(root);
-  }
-
   function triggerChatRouteTransition() {
     if (document.hidden) return;
-    if (isChineseModeActive()) {
-      ensureChatLiveI18nObserver();
-      requestAnimationFrame(() => ensureChatLiveI18nObserver());
-      setTimeout(() => ensureChatLiveI18nObserver(), 140);
-    }
     if (!isChatDecoratorNeeded()) return;
     window.__ag_chat_switch_at = Date.now();
     if (Array.isArray(window.__ag_chat_switch_timers)) {
@@ -5047,7 +4398,7 @@ try {
   }
 
   function ensureChatRouteHooks() {
-    if ((!isChatDecoratorNeeded() && !isChineseModeActive()) || !document.body) return;
+    if (!isChatDecoratorNeeded() || !document.body) return;
     window.__ag_chat_route_change_fn = triggerChatRouteTransition;
     if (!window.__ag_chat_route_hooks_v1) {
       window.__ag_chat_route_hooks_v1 = true;
@@ -5083,7 +4434,7 @@ try {
       try { document.removeEventListener("click", window.__ag_chat_sidebar_click_fn, true); } catch {}
     }
     const onSidebarClick = (e) => {
-      if ((!isChatDecoratorNeeded() && !isChineseModeActive()) || document.hidden) return;
+      if (!isChatDecoratorNeeded() || document.hidden) return;
       const target = e.target;
       if (target && target.closest?.('aside a, aside button, aside [role="button"], aside [data-nb-sb-role]')) {
         window.__ag_chat_route_change_fn?.();
@@ -5091,142 +4442,6 @@ try {
     };
     document.addEventListener("click", onSidebarClick, true);
     window.__ag_chat_sidebar_click_fn = onSidebarClick;
-  }
-
-  const POPOVER_PHRASE_MAP = {
-    "Archive Conversation": "归档对话",
-    "Archive conversation": "归档对话",
-    "Unarchive Conversation": "取消归档对话",
-    "Pin Conversation": "置顶对话",
-    "Pin conversation": "置顶对话",
-    "Unpin Conversation": "取消置顶对话",
-    "Unpin conversation": "取消置顶对话",
-    "Rename Conversation": "重命名对话",
-    "Rename conversation": "重命名对话",
-    "Delete Conversation": "删除对话",
-    "Delete conversation": "删除对话",
-    "More Actions": "更多操作",
-    "More actions": "更多操作",
-    "More options": "更多操作",
-    "Filter workspaces": "筛选工作区",
-    "Add workspace": "添加工作区",
-    "New conversation": "新建对话",
-    "New chat": "新建对话",
-    "Automations": "自动化任务",
-    "Customizations": "技能与自定义",
-    "Plugins": "扩展插件",
-    "Extensions": "扩展插件",
-    "Thinking effort": "思考深度",
-    "Thinking Effort": "思考深度",
-    "Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.": "控制模型在回复前投入多少思考时间与额度。更高的思考深度可提升复杂问题的准确度，但会增加响应耗时并消耗更多额度。"
-  };
-
-  const MONTH_EN_TO_NUM = {
-    january: 1, jan: 1, february: 2, feb: 2, march: 3, mar: 3, april: 4, apr: 4,
-    may: 5, june: 6, jun: 6, july: 7, jul: 7, august: 8, aug: 8,
-    september: 9, sep: 9, sept: 9, october: 10, oct: 10, november: 11, nov: 11, december: 12, dec: 12
-  };
-
-  function translateModelTipText(norm) {
-    if (!norm || norm.length > 320 || !/[A-Za-z]{3}/.test(norm)) return "";
-    const rmMatch = norm.match(/^(.+?)\s+will be removed(?:\s+from\s+Antigravity)?\s+on\s+([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\.?$/i);
-    if (rmMatch) {
-      const mNum = MONTH_EN_TO_NUM[rmMatch[2].toLowerCase()];
-      const dateStr = mNum ? `${rmMatch[4]} 年 ${mNum} 月 ${rmMatch[3]} 日` : `${rmMatch[2]} ${rmMatch[3]}, ${rmMatch[4]}`;
-      return `${rmMatch[1].trim()} 将于 ${dateStr} 从 Antigravity 下线。`;
-    }
-    if (/\b(?:is being deprecated|will be removed soon|is leaving soon)\b/i.test(norm)) {
-      return norm.includes("deprecated") ? "该模型即将弃用并下线。" : "该模型即将下线。";
-    }
-    if (/\bplan(?:ning|s)?\b/i.test(norm) && /\bexecut(?:e|es|or|ion)\b/i.test(norm)) {
-      return "编排器组合模式：使用强推理模型规划与审阅，搭配轻量高速模型执行编码与检索。";
-    }
-    if (
-      /^(?:For|Best for|Ideal for|Designed for|Built for|Great for|Fast,|Lightweight|Balanced|High intelligence|Our (?:most|fastest))/i.test(norm) &&
-      /\b(?:reasoning|complex|problems?|tasks?|coding|everyday|fast|lightweight|agentic|frontier|balanced|capable|throughput|cost-effective|efficiency)\b/i.test(norm)
-    ) {
-      const tags = [];
-      if (/\b(?:most|deep|hardest|frontier|complex)\b/i.test(norm) && /\breasoning\b/i.test(norm)) tags.push("深度推理");
-      else if (/\breasoning\b/i.test(norm)) tags.push("逻辑推理");
-      if (/\bcomplex\b/i.test(norm) && /\bcoding\b/i.test(norm)) tags.push("复杂编码");
-      else if (/\bcoding\b/i.test(norm)) tags.push("日常编码");
-      if (/\bcomplex\s+problems?\b/i.test(norm)) tags.push("复杂难题");
-      else if (/\bcomplex\s+tasks?\b/i.test(norm)) tags.push("复杂任务");
-      if (/\bagentic\b/i.test(norm)) tags.push("智能体任务");
-      if (/\beveryday\b/i.test(norm)) tags.push("日常高频任务");
-      if (/\b(?:fast|fastest|quick|high-throughput)\b/i.test(norm)) tags.push("极速响应");
-      if (/\b(?:lightweight|cost-effective)\b/i.test(norm)) tags.push("轻量高性价比");
-      if (/\bbalanced\b/i.test(norm)) tags.push("性能与速度均衡");
-      if (tags.length > 0) {
-        const uniq = Array.from(new Set(tags));
-        const dot = norm.endsWith(".") ? "。" : "";
-        return `适用于${uniq.join("与")}${dot}`;
-      }
-    }
-    return "";
-  }
-
-  function translateDynamicPopoverText(raw) {
-    const t = String(raw || "").trim();
-    if (!t) return "";
-    if (POPOVER_PHRASE_MAP[t]) return POPOVER_PHRASE_MAP[t];
-    const norm = t.replace(/\s+/g, " ");
-    if (POPOVER_PHRASE_MAP[norm]) return POPOVER_PHRASE_MAP[norm];
-
-    const globalDict = window.__ag_i18n_dict;
-    if (globalDict && typeof globalDict === "object") {
-      if (typeof globalDict[t] === "string" && globalDict[t]) return globalDict[t];
-      if (typeof globalDict[norm] === "string" && globalDict[norm]) return globalDict[norm];
-      if (norm.endsWith(".")) {
-        const noDot = globalDict[norm.slice(0, -1)];
-        if (typeof noDot === "string" && noDot) return noDot.endsWith("。") || noDot.endsWith(".") ? noDot : `${noDot}。`;
-      } else {
-        const withDot = globalDict[`${norm}.`];
-        if (typeof withDot === "string" && withDot) return withDot.replace(/。$/, "");
-      }
-    }
-
-    const modelTipZh = translateModelTipText(norm);
-    if (modelTipZh) return modelTipZh;
-
-    const shortcutMatch = t.match(/^(.+?)\s+([⌥⌘⌃⇧]+[A-Za-z0-9⌫⏎⎋]*|(?:Ctrl|Alt|Shift|Cmd|Opt|Meta)(?:\+[A-Za-z0-9]+)+)$/i);
-    if (shortcutMatch && POPOVER_PHRASE_MAP[shortcutMatch[1].trim()]) {
-      return `${POPOVER_PHRASE_MAP[shortcutMatch[1].trim()]} ${shortcutMatch[2]}`;
-    }
-    const ofMatch = t.match(/^(\d+)\s+of\s+(\d+)$/i);
-    if (ofMatch) return `第 ${ofMatch[1]} / ${ofMatch[2]} 轮`;
-    const imgMatch = t.match(/^(\d+)\s+image\s+attachments?$/i);
-    if (imgMatch) return `${imgMatch[1]} 张图片附件`;
-    const attMatch = t.match(/^(\d+)\s+(?:file\s+)?attachments?$/i);
-    if (attMatch) return `${attMatch[1]} 个附件`;
-    const resetsMatch = t.match(/^Resets?\s+in\s+(.+)$/i);
-    if (resetsMatch) {
-      let rest = resetsMatch[1].trim();
-      rest = rest
-        .replace(/(\d+)\s*d(?:ays?)?/gi, "$1 天")
-        .replace(/(\d+)\s*h(?:ours?|rs?)?/gi, "$1 小时")
-        .replace(/(\d+)\s*m(?:in(?:utes?)?)?/gi, "$1 分钟")
-        .replace(/\s+/g, " ")
-        .trim();
-      return `${rest}后重置`;
-    }
-    const up = translateRelativeAgoUnit(t);
-    if (up) return up;
-    if (/^Updated\s+just\s+now$/i.test(t)) return "刚刚更新";
-    if (/^Updated\s+yesterday$/i.test(t)) return "昨天更新";
-    const updMatch = t.match(/^Updated\s+(.+)$/i);
-    if (updMatch) {
-      let rest = updMatch[1].trim();
-      rest = rest
-        .replace(/^(\d+)\s*s(?:ec(?:ond)?s?)?\s*ago$/i, "$1 秒前")
-        .replace(/^(\d+)\s*m(?:in(?:ute)?s?)?\s*ago$/i, "$1 分钟前")
-        .replace(/^(\d+)\s*h(?:our)?s?\s*ago$/i, "$1 小时前")
-        .replace(/^(\d+)\s*d(?:ay)?s?\s*ago$/i, "$1 天前")
-        .replace(/^(\d+)\s*w(?:eek)?s?\s*ago$/i, "$1 周前")
-        .replace(/^(\d+)\s*mo(?:nth)?s?\s*ago$/i, "$1 个月前");
-      return `更新于 ${rest}`;
-    }
-    return "";
   }
 
   function hasVisibleBoxSurface(el) {
@@ -5293,7 +4508,6 @@ try {
   function decorateUsageSubmenus() {
     if (!isSuiteActive() || !document.body) return;
     try {
-      const zhOn = typeof document !== "undefined" && (!window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN");
       const raw = Array.from(
         document.querySelectorAll(
           '[role="menu"], [role="listbox"], [data-radix-menu-content], [data-radix-popper-content-wrapper], [data-radix-popper-content-wrapper] > [data-side], [data-side], [data-floating-ui-portal] > div, body > div'
@@ -5310,8 +4524,8 @@ try {
         const r = el.getBoundingClientRect();
         if (r.width < 160 || r.width > 520 || r.height < 80 || r.height > 540) continue;
         const txt = (el.textContent || "").trim();
-        if (/查看用量|View usage|Gemini 4 Neon/i.test(txt)) continue;
-        if (!/每周限额|5\s*小时限额|Weekly limit|5-?hour limit|后重置|Resets?\s+in/i.test(txt)) continue;
+        if (/查看用量|查看使用情况|View usage|Gemini 4 Neon/i.test(txt)) continue;
+        if (!/每周限额|每周限制|每周期限额|5\s*小时限额|5\s*小时限制|Weekly limit|5-?hour limit|5h limit|后重置|重置于|将于.*重置|Resets?\s+in|Resets?\s+at/i.test(txt)) continue;
         const box = findMenuCardBox(el, 0) || el;
         const br = box.getBoundingClientRect();
         if (br.width >= 160 && br.width <= 520 && br.height >= 80 && br.height <= 540) {
@@ -5343,45 +4557,16 @@ try {
             ch.style.setProperty("background-color", "transparent", "important");
           }
         }
-        if (zhOn && typeof document.createTreeWalker === "function") {
-          const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-          let tn;
-          while ((tn = walker.nextNode())) {
-            const rawVal = tn.nodeValue || "";
-            const trimmed = rawVal.trim();
-            if (!trimmed) continue;
-            const zh = translateDynamicPopoverText(trimmed);
-            if (zh && trimmed !== zh) {
-              const nextVal = rawVal.replace(trimmed, zh);
-              if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
-            }
-          }
-        }
       }
     } catch {}
   }
 
-  function decorateHostPopoversAndI18n() {
+  function decorateHostPopovers() {
     if (!isSuiteActive() || !document.body) return;
     decorateUsageSubmenus();
     try {
       const activeSidebars = document.querySelectorAll('[data-nb-sidebar="1"]');
       for (let i = 0; i < activeSidebars.length; i++) syncSidebarDragVisuals(activeSidebars[i]);
-      const zhOn = typeof document !== "undefined" && (!window.__AG_LAST_PATCH_CTX__?.config?.language || window.__AG_LAST_PATCH_CTX__.config.language === "zh-CN");
-      if (zhOn) {
-        const dict = window.__AG_PATCH_CTX__?.dict || window.__ag_i18n_dict || {};
-        const phInputs = document.querySelectorAll('input[placeholder]:not([data-ag-no-i18n="1"])');
-        for (let i = 0; i < phInputs.length; i++) {
-          const inp = phInputs[i];
-          if (inp.closest?.('[data-ag-no-i18n="1"], .prose, .markdown, [class*="chat-message"]')) continue;
-          const ph = (inp.getAttribute("placeholder") || "").trim();
-          const tr = ph && (dict[ph] || (ph === "Search settings" ? "搜索设置" : ""));
-          if (typeof tr === "string" && tr && ph !== tr) {
-            if (!inp.hasAttribute("data-ag-orig-placeholder")) inp.setAttribute("data-ag-orig-placeholder", ph);
-            inp.setAttribute("placeholder", tr);
-          }
-        }
-      }
       const candidates = new Set();
 
       const explicitNodes = document.querySelectorAll(
@@ -5488,47 +4673,6 @@ try {
           }
         }
 
-        if (zhOn && typeof document.createTreeWalker === "function") {
-          const walker = document.createTreeWalker(pop, NodeFilter.SHOW_TEXT);
-          let tn;
-          while ((tn = walker.nextNode())) {
-            const rawVal = tn.nodeValue || "";
-            const trimmed = rawVal.trim();
-            if (!trimmed) continue;
-            const zh = translateDynamicPopoverText(trimmed);
-            if (zh && trimmed !== zh) {
-              const nextVal = rawVal.replace(trimmed, zh);
-              if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
-            }
-          }
-          // 兼容被拆分成多段内联 span 的纯文本提示 Tooltip
-          if (
-            kind === "tooltip" &&
-            !pop.querySelector("button, a, input, textarea, [role='menuitem']")
-          ) {
-            const curNorm = (pop.textContent || "").replace(/\s+/g, " ").trim();
-            if (curNorm && /[A-Za-z]{3}/.test(curNorm)) {
-              const fullZh = translateDynamicPopoverText(curNorm);
-              if (fullZh && fullZh !== curNorm) {
-                pop.textContent = fullZh;
-              }
-            }
-          }
-          // 兼容将 "4" / " of " / "23" 拆成多个 span 的计数节点
-          const splitLeaves = pop.querySelectorAll("span, div, p");
-          for (let s = 0; s < splitLeaves.length; s++) {
-            const lf = splitLeaves[s];
-            if (!lf || lf.children.length > 3) continue;
-            const leafTxt = (lf.textContent || "").replace(/\s+/g, " ").trim();
-            if (!/^(\d+)\s+of\s+(\d+)$/i.test(leafTxt)) continue;
-            const subW = document.createTreeWalker(lf, NodeFilter.SHOW_TEXT);
-            let stn;
-            while ((stn = subW.nextNode())) {
-              const sv = stn.nodeValue || "";
-              if (/^\s*of\s*$/i.test(sv)) stn.nodeValue = " / ";
-            }
-          }
-        }
       }
     } catch {}
   }
@@ -5552,7 +4696,7 @@ try {
       const todo = pendingAreas;
       pendingAreas = { sidebar: false, popover: false, menu: false };
       if (todo.sidebar) decorateLeftSidebarDom();
-      if (todo.popover) decorateHostPopoversAndI18n();
+      if (todo.popover) decorateHostPopovers();
       if (todo.menu) window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
     });
   }
@@ -5628,7 +4772,7 @@ try {
       window.__nb_model_menu_obs_v2 = null;
     }
     if (typeof MutationObserver !== "function" || !document.body) return;
-    const SB_OBS_VER = "2.2.41-drag-v2";
+    const SB_OBS_VER = "2.2.42-no-i18n-v1";
     const sidebarTarget = document.querySelector('[data-nb-sidebar="1"], aside') || document.body;
     const isIsolatedSidebar = sidebarTarget !== document.body;
     if (
@@ -5959,76 +5103,6 @@ try {
         try { document.removeEventListener("contextmenu", window.__ag_sidebar_ctxmenu_fn, true); } catch {}
         window.__ag_sidebar_ctxmenu_fn = null;
       }
-      const onSidebarProjectContextMenu = (e) => {
-        if (!isSuiteActive() || !isChineseModeActive()) return;
-        const target = e.target instanceof Element ? e.target : null;
-        if (!target) return;
-        if (target.closest('input, textarea, [contenteditable="true"], [data-nb-sb-role="conv-row"]')) return;
-        const projRow = target.closest('[data-nb-sidebar="1"] [data-nb-sb-role="project-row"]');
-        if (!projRow) return;
-
-        const projRect = projRow.getBoundingClientRect();
-        const searchScopes = [projRow];
-        if (projRow.parentElement && projRow.parentElement.getBoundingClientRect().height < 84) {
-          searchScopes.push(projRow.parentElement);
-        }
-
-        let menuBtn = null;
-        for (let s = 0; s < searchScopes.length && !menuBtn; s++) {
-          const scope = searchScopes[s];
-          const explicit = scope.querySelector(
-            'button[aria-haspopup="menu"], button[aria-label*="More" i], button[aria-label*="options" i], button[aria-label*="更多"], button[title*="More" i], button[title*="更多"]'
-          );
-          if (explicit && explicit !== projRow && !explicit.closest('[data-nb-sb-role="conv-row"]')) {
-            menuBtn = explicit;
-            break;
-          }
-        }
-        if (!menuBtn) {
-          const iconBtns = [];
-          for (let s = 0; s < searchScopes.length; s++) {
-            const scope = searchScopes[s];
-            const btns = scope.querySelectorAll("button, [role='button']");
-            for (let b = 0; b < btns.length; b++) {
-              const btn = btns[b];
-              if (btn === projRow || btn.closest('[data-nb-sb-role="conv-row"]')) continue;
-              const r = btn.getBoundingClientRect();
-              if (r.width <= 0 || r.width > 38 || r.height <= 0 || r.height > 38) continue;
-              if (r.bottom < projRect.top - 4 || r.top > projRect.bottom + 4) continue;
-              const hint = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
-              if (/\b(?:new|add|plus|create)\b|新建/i.test(hint)) continue;
-              iconBtns.push({ btn, left: r.left });
-            }
-          }
-          iconBtns.sort((a, b) => a.left - b.left);
-          if (iconBtns.length >= 2) {
-            menuBtn = iconBtns[0].btn;
-          } else if (iconBtns.length === 1 && iconBtns[0].left >= projRect.left + projRect.width * 0.45) {
-            menuBtn = iconBtns[0].btn;
-          }
-        }
-        if (!menuBtn) return;
-
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-
-        try {
-          menuBtn.dispatchEvent(
-            new PointerEvent("pointerdown", {
-              bubbles: true,
-              cancelable: true,
-              button: 0,
-              ctrlKey: false,
-              pointerType: "mouse"
-            })
-          );
-        } catch {}
-        try { menuBtn.click(); } catch {}
-        scheduleDecorateSidebar({ sidebar: false, popover: false, menu: true });
-      };
-      document.addEventListener("contextmenu", onSidebarProjectContextMenu, true);
-      window.__ag_sidebar_ctxmenu_fn = onSidebarProjectContextMenu;
     } catch {}
   }
 
@@ -6163,7 +5237,6 @@ try {
     ensureComposerResponsiveObserver();
     ensureSidebarObserver();
     ensureChatStreamObserver();
-    ensureChatLiveI18nObserver();
     ensureChatRouteHooks();
     if (!document.querySelector("[data-mention-menu]")) {
       const now = Date.now();
@@ -6180,7 +5253,7 @@ try {
         document.body.children.length > 3
       );
       if (hasFloatingUi) {
-        decorateHostPopoversAndI18n();
+        decorateHostPopovers();
         window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
       }
     }
@@ -6193,10 +5266,9 @@ try {
   syncUiEffectsFromThemeVars();
   decorateLeftSidebarDom();
   decorateChatStreamDom();
-  decorateHostPopoversAndI18n();
+  decorateHostPopovers();
   ensureSidebarObserver();
   ensureChatStreamObserver();
-  ensureChatLiveI18nObserver();
   ensureChatRouteHooks();
   initFxPowerGovernor();
 
@@ -6701,758 +5773,4 @@ try {
     } catch {}
   }
 })(typeof ctx !== "undefined" ? ctx : (typeof boot !== "undefined" ? boot : null));
-
-// 5. 斜杠命令 (/) 与技能弹窗菜单全量汉化：格式化为「中文名 (英文名)」+ 中文描述
-(function initSlashAndSkillLocalization() {
-  const SLASH_SKILL_I18N = {
-    // 核心系统斜杠命令
-    "plan": { zhName: "计划", zhDesc: "在执行任务前仔细规划方案与步骤。" },
-    "goal": { zhName: "目标", zhDesc: "持续深入运行，直至指定目标完全达成。" },
-    "compact": { zhName: "压缩上下文", zhDesc: "立即压缩当前会话（总结历史记录以释放上下文窗口空间）。" },
-    "schedule": { zhName: "定时任务", zhDesc: "按周期计划或作为一次性定时器运行指令。" },
-    "browser": { zhName: "浏览器", zhDesc: "调用内置浏览器子代理执行网页交互与自动化任务。" },
-    "grill-me": { zhName: "访谈对齐", zhDesc: "通过交互式提问访谈与您对齐方案设计细节。" },
-    "teamwork": { zhName: "团队协作", zhDesc: "调用多智能体团队自主协作攻克大型复杂项目。" },
-    "teamwork-preview": { zhName: "团队协作预览", zhDesc: "调用多智能体团队自主协作攻克大型复杂项目。" },
-    "learn": { zhName: "经验反思", zhDesc: "总结近期成功经验或纠正内容，沉淀为可复用的技能或规则。" },
-    "boost": { zhName: "深度增强", zhDesc: "调用 Boost 多智能体编排器处理高复杂度任务。" },
-    "btw": { zhName: "顺便提问", zhDesc: "在不打断当前主对话流程的情况下快速穿插提问。" },
-
-    // MCP 提示词命令
-    "mcp:notion_notion:make-this-a-notion-database": { zhName: "转为 Notion 数据库", zhDesc: "将当前工作内容转换为可追踪的 Notion 数据库。" },
-    "mcp:notion_notion:make-this-a-notion-page": { zhName: "转为 Notion 页面", zhDesc: "将当前工作内容保存为持久化的 Notion 文档页面。" },
-    "mcp:figma_figma:create_design_system_rules": { zhName: "生成 Figma 设计系统规则", zhDesc: "为当前代码仓库生成 Figma 设计系统对接规则提示词。" },
-
-    // Antigravity 内置核心技能与扩展技能
-    "gravity-theme": { zhName: "引力中枢控制", zhDesc: "控制、检查与配置 Antigravity 引力中枢（Google Gemini 流光主题、中英双语与斜杠汉化、零遮挡一体式遥测舱、多账号自动切号与防幻觉护栏）。", custom: true },
-    "gravity-vault": { zhName: "引力文库", zhDesc: "打开引力文库侧边栏管理会话交付物与项目文档，支持右侧分栏直开、一键复制 @引用、批量操作、收藏防压缩与按日归档。", custom: true },
-    "nebula-theme": { zhName: "引力中枢控制", zhDesc: "控制、检查与配置 Antigravity 引力中枢（Google Gemini 流光主题、中英双语与斜杠汉化、零遮挡一体式遥测舱、多账号自动切号与防幻觉护栏）。", custom: true },
-    "agy-customizations": { zhName: "自定义系统指南", zhDesc: "Antigravity 自定义系统完整指南：涵盖技能、规则、插件、钩子与 MCP 服务的创建与加载优先级。" },
-    "antigravity-guide": { zhName: "官方使用指南", zhDesc: "Google Antigravity (AGY) 综合指南与快速参考，涵盖 agy CLI、IDE、SDK、斜杠命令、快捷键与扩展配置。" },
-    "aura-theme": { zhName: "引力中枢控制", zhDesc: "控制、检查与配置 Antigravity 引力中枢（Google Gemini 流光主题、字体排版、中英双语、一体式遥测舱、CDP 热重载与 API）。", custom: true },
-    "automation": { zhName: "自动化任务向导", zhDesc: "交互式设计并创建后台定时自动化任务（也可通过 /automation 命令触发）。" },
-    "conversations": { zhName: "会话管理", zhDesc: "通过本地接口编程管理 Antigravity 会话：新建、列表、读取状态、重命名、归档、置顶、星标、分组或删除会话。" },
-    "file-launcher": { zhName: "引力文库", zhDesc: "打开引力文库侧边栏管理会话交付物与项目文档，支持右侧分栏直开、一键复制 @引用与按日归档。" },
-    "generative_ui": { zhName: "生成式交互界面", zhDesc: "在聊天内联或独立制品中渲染富交互 HTML 组件（图表、数据可视化、交互控件与教学演示）。" },
-    "google-antigravity-sdk": { zhName: "Antigravity SDK 开发", zhDesc: "使用 Google Antigravity (AGY) SDK 设计、实现和调试自主 AI 智能体与多智能体系统。" },
-    "mcp-app-development": { zhName: "MCP 交互应用开发", zhDesc: "为 Antigravity 构建、打包和调试可在对话或侧边栏渲染交互界面的 MCP Server 应用。" },
-    "migrate-agent-settings": { zhName: "迁移智能体配置", zhDesc: "将其他编程助手（Claude Code、Codex、Cursor、Gemini CLI）的 MCP、技能、命令与规则一键迁移为 Antigravity 插件。" },
-    "migrate-workflows": { zhName: "迁移旧版工作流", zhDesc: "将全局或工作区中的旧版 Workflows 自动迁移为现代 Skills（生成 SKILL.md 并安全归档旧文件）。" },
-    "plugin": { zhName: "插件管理与开发", zhDesc: "管理与创建插件（将技能、子代理、规则、MCP 与钩子打包为独立单元进行安装、启用或停用）。" },
-    "run-workflow": { zhName: "运行多智能体工作流", zhDesc: "编写并运行 Python 动态工作流脚本（使用 agent、parallel、pipeline、phase 编排多智能体并发与流水线任务）。" },
-    "swarm": { zhName: "多智能体集群", zhDesc: "（预览 / 高额度消耗）启动多智能体集群：多个智能体在各自会话中并行工作，并通过共享看板协同完成任务。" },
-    "swarm_monitor": { zhName: "集群状态监控", zhDesc: "专用于 Swarm 集群监控节点：定时检查集群是否停滞并唤醒对应成员解除阻塞。" },
-    "swarm_pane": { zhName: "集群总览面板", zhDesc: "专用于 Swarm 集群协调器：维护集群目标、工作分组与截图时间线概览面板。" },
-    "ui-plugin-navigation": { zhName: "UI 扩展面板导航", zhDesc: "发现与当前任务相关的 UI 扩展面板，并在对话中生成一键打开右侧面板的快捷胶囊链接。" },
-
-    // 用户自定义工程研发技能（带 ★ 专属标识）
-    "plan-task": { zhName: "任务拆解规划", zhDesc: "将业务需求拆成范围、状态、接口、数据和可验收步骤；用于需求设计和实施计划。", custom: true },
-    "develop-feature": { zhName: "业务功能开发", zhDesc: "实现 Java、Vue 或小程序业务功能并完成相关验证；不用于只读故障诊断。", custom: true },
-    "diagnose-issue": { zhName: "故障诊断定位", zhDesc: "依据报错、日志、截图或链路证据定位已发生故障，再验证修复。", custom: true },
-    "change-database": { zhName: "数据库变更设计", zhDesc: "设计或修改表、SQL、存储过程及报表，验证历史数据兼容和恢复路径。", custom: true },
-    "change-local-config": { zhName: "本机配置安全修改", zhDesc: "修改安装器、本机配置或可恢复的桌面定制流程，保护配置、进程和恢复能力。", custom: true },
-    "refine-ui": { zhName: "界面与交互优化", zhDesc: "基于现有页面或截图完成 UI 优化、App 换皮及移动端浮层选择。", custom: true },
-    "security-audit": { zhName: "白盒安全审计", zhDesc: "基于证据链与独立交叉证伪机制，对代码库、API、云架构与 AI/LLM 系统执行白盒安全审计、漏洞挖掘与可信验证。", custom: true },
-    "verify-delivery": { zhName: "交付验收核验", zhDesc: "对完成的变更执行相关检查、恢复演练及交付证据核验；区分本地完成与远端发布。", custom: true },
-    "go-backend-pro": { zhName: "Go 后端开发专家", zhDesc: "适用于 Go 语言后端开发（Gin API、GORM 数据操作、Goroutine 并发、Channel 与错误处理）。", custom: true },
-    "spring-boot-developer": { zhName: "Spring Boot 开发专家", zhDesc: "适用于 Java / Spring Boot / MyBatis-Plus 业务开发（后端接口、CRUD、实体建模、Service 逻辑与数据库操作）。", custom: true },
-    "vue3-element-expert": { zhName: "Vue3 前端开发专家", zhDesc: "适用于 Vue3 前端开发（SFC 单文件组件、页面重构、Pinia 状态管理、Element Plus / Ant Design Vue 表单表格）。", custom: true },
-
-    // Chrome DevTools & Web 调试技能
-    "a11y-debugging": { zhName: "无障碍调试审计", zhDesc: "使用 Chrome DevTools MCP 进行无障碍（a11y）调试与审计（语义化 HTML、ARIA 标签、焦点状态、键盘导航与对比度）。" },
-    "chrome-devtools": { zhName: "Chrome 开发者工具", zhDesc: "通过 Chrome DevTools MCP 进行网页调试、故障排查、浏览器交互自动化、性能分析与网络请求检查。" },
-    "chrome-extensions": { zhName: "Chrome 扩展开发", zhDesc: "遵循 Manifest V3 最佳实践构建、调试与发布 Chrome 浏览器扩展程序。" },
-    "cookie-debugging": { zhName: "Cookie 与会话调试", zhDesc: "使用 Chrome DevTools MCP 检查和调试 Cookie、会话状态、401/403 认证问题及 SameSite 合规性。" },
-    "debug-optimize-lcp": { zhName: "LCP 加载性能优化", zhDesc: "使用 Chrome DevTools MCP 诊断并优化最大内容绘制（LCP）、首屏加载速度与核心 Web 指标（CWV）。" },
-    "memory-leak-debugging": { zhName: "内存泄漏诊断", zhDesc: "使用 Chrome DevTools MCP 内存快照工具诊断并解决 JavaScript / Node.js 应用的高内存占用与内存泄漏。" },
-    "modern-web-guidance": { zhName: "现代 Web 开发指南", zhDesc: "检索现代 Web 开发（HTML/CSS 与客户端 JS）最新标准与最佳实践，避免使用过时 API。" },
-    "troubleshooting": { zhName: "DevTools 连接排障", zhDesc: "排查并解决 Chrome DevTools MCP 的页面连接、目标实例及服务初始化失败问题。" },
-
-    // Canva 设计技能
-    "canva-brand-check": { zhName: "Canva 品牌规范检查", zhDesc: "对照品牌工具包检查 Canva 设计稿，报告偏离品牌色板、字体、Logo 使用规范及文案语调之处（只读不改稿）。" },
-    "canva-bulk-create": { zhName: "Canva 批量生成设计", zhDesc: "基于带自动填充字段的品牌模板与表格数据（CSV、JSON 或表格），按行批量生成 Canva 设计稿。" },
-    "canva-cli": { zhName: "Canva 命令行工具", zhDesc: "使用 Canva CLI (canva api) 在本地脚本中直接操作 Canva 设计稿、文件夹、素材与导出任务。" },
-    "canva-design-feedback": { zhName: "Canva 设计评审反馈", zhDesc: "审阅 Canva 设计稿并提供视觉层级、文案传达、排版间距、一致性、可读性与无障碍方面的结构化改进建议。" },
-    "canva-edit-design": { zhName: "Canva 编辑设计稿", zhDesc: "编辑现有 Canva 设计稿：修改文本、替换/增删图片视频、调整字号字重颜色对齐、移动缩放元素及更新标题。" },
-    "canva-implement-feedback": { zhName: "Canva 落实评审意见", zhDesc: "读取 Canva 设计稿中的所有评论线程，汇总审阅诉求并直接执行明确修改，同时标记需人工决策的事项。" },
-    "canva-resize-for-social-media": { zhName: "Canva 社媒多尺寸适配", zhDesc: "将现有 Canva 设计稿批量适配并生成多平台社交媒体尺寸变体（TikTok、Instagram、小红书/微信/YouTube 等）。" },
-
-    // Figma 设计与代码协同技能
-    "figma-3d-transforms": { zhName: "Figma 3D 变换效果", zhDesc: "在 Figma 中添加或编辑 3D 变换（景深、透视、Z 轴旋转、倾斜、等轴测及视差卡片效果）。" },
-    "figma-code-connect": { zhName: "Figma 代码连接映射", zhDesc: "创建并维护 Figma Code Connect 映射模板文件（.figma.ts / .figma.js），将设计组件与代码片段关联。" },
-    "figma-code-workflows": { zhName: "Figma 代码导入工作流", zhDesc: "将本地 HTML 或项目代码导入 Figma，选择可编辑设计画框、可运行代码图层或独立 Make 文件并修复预览。" },
-    "figma-create-new-file": { zhName: "Figma 新建设计文件", zhDesc: "在创建新的 Figma Design、FigJam 或 Slides 文件前必须加载的前置技能。" },
-    "figma-design-to-code": { zhName: "Figma 设计稿转代码", zhDesc: "将 Figma 设计稿还原为高质量前端代码的必选前置技能（调用 get_design_context 前必须加载）。" },
-    "figma-generate-design": { zhName: "Figma 生成页面设计", zhDesc: "将现有应用页面、视图或多区块布局转换为使用设计系统 Token 组装的 Figma 页面与组件。" },
-    "figma-generate-diagram": { zhName: "Figma 生成架构图表", zhDesc: "在 FigJam 中生成流程图、架构图、时序图、ER 图、状态机或甘特图的必选前置技能。" },
-    "figma-generate-library": { zhName: "Figma 构建设计系统库", zhDesc: "从代码库构建或更新 Figma 专业级设计系统（变量 Token、组件变体集、深浅主题与基础规范）。" },
-    "figma-generative-plugins": { zhName: "Figma 生成式插件开发", zhDesc: "创建、编写、修复或扩展可复用的生成式 Figma 插件（调用 create/update_generative_plugin 前必读）。" },
-    "figma-implement-motion": { zhName: "Figma 动效转代码", zhDesc: "将 Figma 中的微交互与动画过渡还原为生产级前端动效代码。" },
-    "figma-shaders": { zhName: "Figma 着色器特效", zhDesc: "在 Figma 中创建、修改或迭代自定义 Shader 着色器特效与程序化纹理填充。" },
-    "figma-spec": { zhName: "Figma 产品规格文档", zhDesc: "在 Figma 独立规格文档或内嵌规格中创建、阅读、编辑和评审 PRD、设计简报与 RFC 技术文档。" },
-    "figma-swiftui": { zhName: "Figma 与 SwiftUI 互转", zhDesc: "支持 Figma 设计稿转 iOS/iPad SwiftUI 代码，或将 SwiftUI 视图与 Token 反向同步回 Figma 文件。" },
-    "figma-use": { zhName: "Figma 插件脚本执行", zhDesc: "调用 use_figma 在 Figma 文件上下文中执行 JS 读写操作（创建修改节点、绑定变量、构建组件变体）的必选前置技能。" },
-    "figma-use-figjam": { zhName: "FigJam 白板操作", zhDesc: "在 FigJam 白板环境中使用 use_figma 工具创建与编排白板节点。" },
-    "figma-use-motion": { zhName: "Figma 动效关键帧编排", zhDesc: "通过 use_figma 为 Figma 节点添加、编辑和检查关键帧动画、缓动曲线与时间轴时长。" },
-    "figma-use-slides": { zhName: "Figma 幻灯片编排", zhDesc: "在 Figma Slides 演示文稿环境中使用 use_figma 工具创建与编辑幻灯片。" },
-
-    // Mobbin 移动端/网页 UI 参考技能
-    "best-practices": { zhName: "Mobbin 最佳实践", zhDesc: "说明 Mobbin 的能力边界及各技能协作方式，在进行 UI 设计参考检索前优先读取。" },
-    "plain-writing": { zhName: "平实界面文案写作", zhDesc: "让 Mobbin 生成的设计分析报告像真人撰写一样平实自然，去除 AI 腔调、夸张修饰与套路化排比。" },
-    "redesign-screen": { zhName: "界面重设计方案", zhDesc: "参考 Mobbin 上真实上线产品的交互模式重新设计现有页面，保留原有设计系统并输出前后对比图与分析报告。" },
-    "search": { zhName: "Mobbin 界面检索优化", zhDesc: "在调用 search_screens / search_flows / search_sections 前优化检索词与筛选模式以获取更精准的 UI 参考。" },
-
-    // Notion 知识库与项目管理技能
-    "notion-build-my-engineering-wiki": { zhName: "构建 Notion 工程百科", zhDesc: "整合技术文档、项目上下文与聊天记录，在 Notion 中搭建结构化的工程团队知识库首页。" },
-    "notion-create-my-team-handbook": { zhName: "创建 Notion 团队手册", zhDesc: "将分散的流程制度与团队文档整理为易于检索、权责清晰的 Notion 团队手册。" },
-    "notion-database-designer": { zhName: "Notion 数据库设计", zhDesc: "将零散笔记与周期性工作转化为字段与视图合理的 Notion 任务/内容追踪数据库。" },
-    "notion-knowledge-capture": { zhName: "Notion 知识沉淀", zhDesc: "将对话记录与笔记沉淀为 Notion 百科页面、操作指南、FAQ、决策记录（ADR）或复盘文档。" },
-    "notion-meeting-prep": { zhName: "Notion 会议筹备", zhDesc: "结合 Notion 上下文与相关调研准备会议议程、内部预读材料与决策简报。" },
-    "notion-organize-my-semester": { zhName: "Notion 学期课程整理", zhDesc: "根据课程大纲、讲义笔记与作业安排，在 Notion 中规划整学期的学习与待办事项。" },
-    "notion-plan-marketing-campaigns": { zhName: "Notion 营销活动策划", zhDesc: "在 Notion 中统一组织营销活动简报、内容创意、排期日历与制作进度。" },
-    "notion-research-documentation": { zhName: "Notion 跨源调研报告", zhDesc: "跨 Notion 工作区检索并核对资料，结合外部调研汇总为带引用出处的简报、对比分析或研究报告。" },
-    "notion-set-up-my-project": { zhName: "Notion 项目空间搭建", zhDesc: "创建包含任务、文档与会议记录的 Notion 项目主页，并协助关联团队与项目数据库。" },
-    "notion-setup": { zhName: "Notion 智能体初始化", zhDesc: "配置 Notion 工作区连接，使智能体能够记住您的偏好、定位常用文档并接续上次工作。" },
-    "notion-spec-to-implementation": { zhName: "Notion 规格转实施计划", zhDesc: "将 Notion 产品或技术规格文档拆解为实施计划、关联任务列表，并基于证据持续更新开发进度。" },
-    "notion-weekly-project-digest": { zhName: "Notion 项目周报生成", zhDesc: "对比报告周期内的任务变更、关键决策与阻塞项，生成有据可查的 Notion 项目或团队周报。" },
-
-    // InVideo 视频生成与剪辑技能
-    "invideo": { zhName: "InVideo 视频剪辑制作", zhDesc: "在可视化时间轴上制作、剪辑、拼接、配字幕与调色（适用于宣传片、产品发布、解说视频与短视频）。" },
-    "invideo-generate": { zhName: "InVideo 多模态素材生成", zhDesc: "为 InVideo 视频生成 AI 图像、视频片段、旁白配音、背景音乐、音效与 3D 素材。" },
-    "invideo-media": { zhName: "InVideo 媒体素材管理", zhDesc: "检索与管理上传素材、正版图库视频音乐，并处理配音、音效、降噪与多语种配音。" },
-    "invideo-pipeline": { zhName: "InVideo 批量自动化管线", zhDesc: "支持从 CSV 批量生成多支视频、JSON 幂等调用、CI 集成及多智能体协同剪辑同一项目。" },
-    "invideo-timeline": { zhName: "InVideo 时间轴深度控制", zhDesc: "精细控制时间轴帧计算、多轨道图层、关键帧动画、变速曲线、LUT 调色、着色器特效与音频闪避。" },
-    "higgsfield-to-invideo": { zhName: "Higgsfield 片段转成片", zhDesc: "将 Higgsfield 生成的视频片段按序拼接，添加字幕与配乐并导出成品视频。" },
-    "hyperframes-to-invideo": { zhName: "HyperFrames 转成片", zhDesc: "将 HyperFrames 合成渲染为 MP4 并上传至 InVideo 完成剪辑、字幕、配乐与导出。" },
-    "magnific-to-invideo": { zhName: "Magnific 片段转成片", zhDesc: "将 Magnific 生成的片段在 InVideo 中按序剪辑、配字幕与音乐并导出成片。" },
-    "openedit-to-invideo": { zhName: "OpenEdit 方案转成片", zhDesc: "将 OpenEdit 剪辑方案渲染上传至 InVideo，完成精剪、字幕、配乐与导出。" },
-    "remotion-to-invideo": { zhName: "Remotion 动画转成片", zhDesc: "将 Remotion 代码动画渲染为 MP4 上传至 InVideo，添加字幕与配乐后导出成片。" },
-    "runway-to-invideo": { zhName: "Runway 片段转成片", zhDesc: "将 Runway 生成的视频片段在 InVideo 中拼接、添加字幕和音乐并导出成片。" },
-
-    // Dart & Flutter 研发技能
-    "dart-add-unit-test": { zhName: "Dart 编写单元测试", zhDesc: "使用 package:test 为函数、方法和类编写与组织单元测试，确保逻辑正确且无回归缺陷。" },
-    "dart-build-cli-app": { zhName: "Dart 构建命令行工具", zhDesc: "使用 package:args 构建 Dart CLI 命令行应用的架构规范、入口结构、退出码、流路由与子进程管理。" },
-    "dart-collect-coverage": { zhName: "Dart 测试覆盖率采集", zhDesc: "使用 coverage 包采集 Dart 代码测试覆盖率并生成 LCOV 报告。" },
-    "dart-fix-runtime-errors": { zhName: "Dart 修复运行时错误", zhDesc: "结合 get_runtime_errors 与 LSP 获取活动堆栈、定位故障行、应用修复并通过热重载验证。" },
-    "dart-generate-test-mocks": { zhName: "Dart 生成测试 Mock", zhDesc: "使用 package:mockito 与 build_runner 为外部依赖（API 或数据库）定义并生成 Mock 对象。" },
-    "dart-migrate-to-checks-package": { zhName: "Dart 迁移至 checks 断言", zhDesc: "将测试代码中 package:matcher 的 expect 断言迁移至现代化的 package:checks。" },
-    "dart-resolve-package-conflicts": { zhName: "Dart 解决依赖版本冲突", zhDesc: "当 pub get 因包版本不兼容失败时，诊断并解决依赖冲突的标准工作流。" },
-    "dart-run-static-analysis": { zhName: "Dart 静态代码分析", zhDesc: "运行 dart analyze 识别警告与错误，并使用 dart fix --apply 自动修复规范问题。" },
-    "dart-setup-ffi-assets": { zhName: "Dart 配置 FFI 原生库", zhDesc: "通过 Dart Native Assets 钩子系统（build.dart / link.dart）编译并打包 C/C++ 动态或静态库。" },
-    "dart-use-doc-examples": { zhName: "Dart 文档注入代码示例", zhDesc: "使用 {@example} 指令将外部代码示例注入 Dartdoc，并通过 #region 标签过滤展示片段。" },
-    "dart-use-ffigen": { zhName: "Dart 自动生成 FFI 绑定", zhDesc: "使用 package:ffigen 自动生成 C / Objective-C / Swift 的 FFI 绑定，替代手写 dart:ffi。" },
-    "dart-use-path-package": { zhName: "Dart 跨平台路径处理", zhDesc: "使用 package:path 与 package:file 安全地进行跨平台文件路径拼接、拆分与扩展名提取。" },
-    "dart-use-pattern-matching": { zhName: "Dart 3 模式匹配与解构", zhDesc: "地道运用 Dart 3 模式匹配、switch 表达式与解构来校验数据结构、处理密封类并简化控制流。" },
-    "dart-use-primary-constructors": { zhName: "Dart 主构造函数语法", zhDesc: "编写与迁移符合 Dart 新规范的主构造函数（Primary Constructors）与简写初始化语法。" },
-    "dart-write-documentation": { zhName: "Dart 编写 API 文档注释", zhDesc: "遵循 Effective Dart 规范为库、类、方法与变量编写高质量的 /// API 文档注释。" },
-    "flutter-add-integration-test": { zhName: "Flutter 添加集成测试", zhDesc: "配置 Flutter Driver 并利用 integration_test 包将 UI 交互操作转化为持久化集成测试。" },
-    "flutter-add-widget-preview": { zhName: "Flutter 添加组件预览", zhDesc: "使用 previews.dart 系统为新建或修改的 UI 组件添加交互式 Widget 预览。" },
-    "flutter-add-widget-test": { zhName: "Flutter 添加组件测试", zhDesc: "使用 WidgetTester 实现组件级测试，验证 UI 渲染与点击、滚动、输入等用户交互。" },
-    "flutter-apply-architecture-best-practices": { zhName: "Flutter 分层架构实践", zhDesc: "采用推荐的 UI / Logic / Data 分层架构组织或重构 Flutter 应用以提升可扩展性。" },
-    "flutter-build-responsive-layout": { zhName: "Flutter 响应式布局", zhDesc: "使用 LayoutBuilder、MediaQuery 或 Expanded/Flexible 构建同时适配手机、平板与桌面的响应式界面。" },
-    "flutter-fix-layout-issues": { zhName: "Flutter 修复布局溢出", zhDesc: "使用 Dart 与 Flutter MCP 工具诊断并修复 RenderFlex overflowed 及无界约束等布局错误。" },
-    "flutter-implement-json-serialization": { zhName: "Flutter JSON 序列化", zhDesc: "使用 dart:convert 为模型类规范实现 fromJson 与 toJson 序列化方法。" },
-    "flutter-setup-declarative-routing": { zhName: "Flutter 声明式路由配置", zhDesc: "使用 go_router 配置 MaterialApp.router，支持深度链接与 Web 浏览器历史导航。" },
-    "flutter-setup-localization": { zhName: "Flutter 国际化多语言配置", zhDesc: "配置 flutter_localizations 与 intl 依赖、启用代码生成并创建 l10n.yaml 多语言配置。" },
-    "flutter-use-http-package": { zhName: "Flutter HTTP 网络请求", zhDesc: "使用 http 包规范执行 GET、POST、PUT、DELETE 等 REST API 网络请求。" },
-    "xcode-project-setup": { zhName: "Xcode 项目依赖配置", zhDesc: "安全修改 iOS Xcode 项目 (.pbxproj) 以添加 Swift Packages 依赖并链接源文件。" },
-
-    // Firebase 研发与安全规则技能
-    "extension-to-functions-codebase": { zhName: "Firebase 扩展转云函数", zhDesc: "将已安装的 Firebase Extension 转换为独立的 Cloud Functions 代码库或可发布的 npm 包。" },
-    "firebase-ai-logic-basics": { zhName: "Firebase AI 逻辑集成", zhDesc: "在 Web 应用中集成 Firebase AI Logic（Gemini API），涵盖配置、多模态推理、结构化输出与安全防护。" },
-    "firebase-app-hosting-basics": { zhName: "Firebase 全栈应用托管", zhDesc: "使用 Firebase App Hosting 部署和管理带服务端渲染（SSR）的 Next.js / Angular 全栈 Web 应用。" },
-    "firebase-auth-basics": { zhName: "Firebase 身份认证配置", zhDesc: "配置与使用 Firebase Authentication 实现用户登录、账号管理及基于认证规则的数据访问控制。" },
-    "firebase-basics": { zhName: "Firebase CLI 基础配置", zhDesc: "Firebase CLI 安装、版本检查、账号登录、项目创建与切换（firebase use）以及应用配置文件下载。" },
-    "firebase-crashlytics": { zhName: "Firebase 崩溃监控集成", zhDesc: "在应用中配置和集成 Firebase Crashlytics SDK 以实现崩溃报告采集与诊断。" },
-    "firebase-data-connect": { zhName: "Firebase PostgreSQL 数据连接", zhDesc: "构建与部署基于 PostgreSQL 的 Firebase Data Connect 后端（表结构设计、授权查询变更与类型安全 SDK 生成）。" },
-    "firebase-firestore": { zhName: "Firestore 数据库开发", zhDesc: "配置、管理与查询 Cloud Firestore 数据库（数据建模、安全规则、索引配置及多端 SDK 集成）。" },
-    "firebase-hosting-basics": { zhName: "Firebase 静态网站托管", zhDesc: "部署与配置经典 Firebase Hosting（静态站点、SPA 单页应用、自定义域名、重定向重写与预览通道）。" },
-    "firebase-remote-config-basics": { zhName: "Firebase 远程配置与开关", zhDesc: "管理 Firebase Remote Config 模板、特性开关、端侧默认值、fetchAndActivate 及实时监听。" },
-    "firebase-security-rules-auditor": { zhName: "Firebase 安全规则审计", zhDesc: "审计 Firestore 与 Cloud Storage 安全规则中的越权漏洞、角色绕过、资源耗尽、类型校验与所有权检查缺陷。" },
-    "firestore-rules-creation": { zhName: "Firestore 安全规则编写", zhDesc: "设计、编写、重构并加固生产级 Cloud Firestore 安全规则（firestore.rules）。" },
-
-    // Gemini API & Google Maps 技能
-    "gemini-api-cli": { zhName: "Gemini API 命令行工具", zhDesc: "在终端通过 gemini-api 调用 Gemini 接口进行图片/语音/音乐/视频生成、YouTube 与文件分析、音视频转写及深度研究。" },
-    "gemini-api-dev": { zhName: "Gemini API 应用开发", zhDesc: "使用官方 google-genai (Python) 与 @google/genai (TS/JS) SDK 开发文本、多模态、图像视频语音生成、函数调用与结构化输出。" },
-    "gemini-live-api-dev": { zhName: "Gemini Live 实时双向流开发", zhDesc: "使用 Gemini 3.8 Live API 构建基于 WebSocket 的低延迟实时音视频与文本双向流应用（含 VAD、后台推理与实时转录翻译）。" },
-    "gemini-omni-flash-api": { zhName: "Gemini Omni 视频生成与编辑", zhDesc: "使用 Gemini Omni 1.2 Flash 进行生成式视频编辑、文生视频、图生视频、首尾帧过渡与视频延展。" },
-    "genie-4-live-world": { zhName: "Genie 4 实时交互世界模拟", zhDesc: "使用 Genie 4 通过 Live Interactions API 构建实时交互式 3D 世界生成与物理模拟应用。" },
-    "google-maps-platform": { zhName: "Google 地图平台开发", zhDesc: "使用 Google Maps Platform API 与 SDK 构建地图渲染、地点检索、地理编码、路线规划、3D 街景与环境数据功能。" },
-
-    // Google Cloud / BigQuery / Data Agent Kit 技能
-    "accidental-data-loss-prevention": { zhName: "防数据误删安全护栏", zhDesc: "在执行任何可能导致不可逆数据丢失的 SQL（DROP/TRUNCATE）、云存储删除或基础设施销毁前，强制暂停并获取用户明确授权。" },
-    "bigquery-ai-ml": { zhName: "BigQuery AI 与机器学习", zhDesc: "利用 BigQuery 内置机器学习与生成式 AI 进行时序预测、异常检测、向量语义检索、文本分类摘要与因果分析。" },
-    "bigquery-bigframes": { zhName: "BigQuery DataFrames (Python)", zhDesc: "使用 BigQuery DataFrames (BigFrames) 编写 Python 数据处理、分析与机器学习代码。" },
-    "bigquery-data-transfer-service": { zhName: "BigQuery 数据传输服务 (DTS)", zhDesc: "发现并检查 BigQuery 数据传输服务（DTS）配置，识别现有数据接入管道并提取传输元数据。" },
-    "bigquery-graph-author": { zhName: "BigQuery 属性图建模", zhDesc: "从数据表或模型文档构建 BigQuery 属性图（CREATE PROPERTY GRAPH DDL、关系校验与语义度量定义）。" },
-    "bigquery-graph-query": { zhName: "BigQuery 图数据库查询 (GQL)", zhDesc: "使用原生 GQL（图查询语言）、多跳路径、GRAPH_TABLE 与向量混合检索查询 BigQuery 属性图。" },
-    "bigquery-observability": { zhName: "BigQuery 可观测性与监控", zhDesc: "通过 INFORMATION_SCHEMA、Cloud Monitoring 与 REST API 检索 BigQuery 槽位争用、作业并发、队列延迟与计费遥测。" },
-    "bigquery-optimization": { zhName: "BigQuery 性能与成本优化", zhDesc: "优化 BigQuery 容量规划、表分区与聚簇设计、SQL/MERGE 查询性能、物化视图与 BI Engine 加速。" },
-    "bigquery-troubleshooting": { zhName: "BigQuery 故障与慢查询排障", zhDesc: "对失败、卡慢或高成本的 BigQuery 作业进行执行图瓶颈定位与根因分析（RCA）。" },
-    "bigtable-basics": { zhName: "Bigtable 实例与表设计", zhDesc: "创建 Bigtable 实例与表、设计高性能行键与列族、编写查询代码并诊断热点（Hotspotting）性能问题。" },
-    "building-data-apps": { zhName: "构建现代数据看板应用", zhDesc: "构建现代化数据应用、可视化监控看板与交互式分析报表。" },
-    "cloud-databases-onboarding": { zhName: "Google Cloud 数据库选型向导", zhDesc: "评估业务数据库需求，基于选型矩阵推荐最匹配的 Google Cloud 数据库产品或迁移目标并协助创建实例。" },
-    "curate-context": { zhName: "知识目录上下文编排", zhDesc: "使用 kcmd 创建、导入、编辑、修复或发布适用于 BigQuery/Spanner/Cloud SQL 的 Open Knowledge Format (OKF) 知识目录上下文集。" },
-    "dak-setup": { zhName: "Data Agent Kit 初始化配置", zhDesc: "检查 gcloud 与 ADC 凭据，收集 GCP 项目 ID、区域与服务并运行 dak-setup 完成数据智能体套件配置。" },
-    "data-autocleaning": { zhName: "数据自动清洗与标准化", zhDesc: "面向 Dataform / dbt / BigQuery 管道的自动化数据质量校验、Schema 映射与数据清洗转换。" },
-    "dataform-bigquery": { zhName: "Dataform SQLX 数据管道", zhDesc: "为 BigQuery ELT 编写规范高效的 Dataform SQLX 数据转换管道、源声明与工作流配置。" },
-    "dbt-bigquery": { zhName: "dbt BigQuery 数据建模", zhDesc: "创建、修改与优化面向 BigQuery 的 dbt 数据模型、SQL 转换与项目配置。" },
-    "discover-assets": { zhName: "GCP 数据资产发现与检索", zhDesc: "在 Google Cloud 中搜索与检查数据资产、表结构 Schema、元数据及数据治理策略。" },
-    "enforcing-resource-attribution": { zhName: "CLI 资源标签归属强制", zhDesc: "在通过 run_command 执行 bq 或 gcloud 命令时自动确保携带合规的资源归属标签。" },
-    "federate-lakehouse-catalog": { zhName: "数据湖仓联邦目录配置", zhDesc: "将 Google Cloud Lakehouse 联邦目录连接至外部 Iceberg REST 目录（如 Databricks Unity、AWS Glue）以供 BigQuery/Spark 查询。" },
-    "gcp-composer-troubleshooting": { zhName: "Cloud Composer (Airflow) 排障", zhDesc: "对 Cloud Composer (Apache Airflow) 中失败的编排管道与 DAG 执行根因分析（RCA）并生成修复方案。" },
-    "gcp-data-pipelines": { zhName: "GCP 数据管道总入口", zhDesc: "在 Google Cloud 上构建、管理与编排数据管道（dbt、Dataflow、Dataform、Spark、DTS 与 Cloud Composer）的导航入口。" },
-    "gcp-dataflow": { zhName: "Cloud Dataflow (Beam) 管道", zhDesc: "编写、打包、运行与排查 Dataflow 上的 Apache Beam 流批一体数据管道及 Flex Templates。" },
-    "gcp-managed-airflow-dag-authoring": { zhName: "Airflow DAG 编写与校验", zhDesc: "面向 Cloud Composer (MSAA) 的 Apache Airflow 2/3 DAG 编写规范、环境发现与本地/远程校验流程。" },
-    "gcp-managed-airflow-migrations": { zhName: "Airflow 版本升级迁移", zhDesc: "指导将 Cloud Composer 中的 Airflow DAG 平滑迁移至 Airflow 2.11.1 或 Airflow 3，自动扫描破坏性变更。" },
-    "gcp-managed-airflow-recommendations": { zhName: "Cloud Composer 调优建议", zhDesc: "提供 Cloud Composer (Airflow) 环境配置、弹性扩缩容、防组件重启与系统健康度分析的最佳实践。" },
-    "gcp-managed-spark-upgrades": { zhName: "GCP Spark 运行时版本升级", zhDesc: "将 Google Cloud Managed Spark (Dataproc) 集群与 Serverless 作业升级至新版本，包含静态兼容性分析与代码改造。" },
-    "gcp-pipeline-orchestration": { zhName: "Composer 多源数据管道编排", zhDesc: "为 Google Cloud Composer 生成或更新跨 dbt、Notebook、Spark、Dataform、Vertex AI 与 BigQuery 的编排定义并部署触发。" },
-    "gcp-pipeline-resource-provisioning": { zhName: "数据管道资源声明式交付", zhDesc: "通过 deployment.yaml 自动管理开发/预发/生产环境的 BigQuery、Dataform、Dataproc 与 DTS 资源声明式创建。" },
-    "gcp-spark": { zhName: "GCP PySpark 作业开发", zhDesc: "在 Google Cloud Managed Spark 上编写、调优并运行 PySpark 与 Apache Spark 数据处理作业。" },
-    "gcp-spark-observability": { zhName: "GCP Spark 集群与作业监控", zhDesc: "监控与评估 Dataproc Serverless 及 GCE 集群的 Spark 批次、会话、DCU 算力消耗、Shuffle 存储、僵尸集群与配额告警。" },
-    "gcp-spark-troubleshooting": { zhName: "GCP Spark 作业故障诊断", zhDesc: "排查 Google Cloud Spark / Dataproc 失败或卡慢作业，分析 GCS 驱动日志与事件日志中的 OOM、403 权限及类缺失错误。" },
-    "gcs-security-assessment": { zhName: "Cloud Storage 存储安全评估", zhDesc: "基于遥测数据评估 GCS 存储桶与项目的安全态势（公开访问、IAM 过度授权、CMEK 加密、VPC 服务控制与审计日志）。" },
-    "google-cloud-storage-basics": { zhName: "Cloud Storage 对象存储管理", zhDesc: "创建与管理 GCS 存储桶、对象上传下载、签名 URL、IAM/ACL 权限、存储级别生命周期、软删除保护及性能调优。" },
-    "google-cloud-storage-bucket-architect": { zhName: "GCS 存储桶架构设计", zhDesc: "根据业务负载分析并设计默认安全、高性价比的 GCS 存储桶配置（区域、存储类型、统一访问控制、防公开访问与生命周期）。" },
-    "google-cloud-storage-fuse": { zhName: "Cloud Storage FUSE 挂载调优", zhDesc: "使用 gcsfuse 将 GCS 存储桶挂载为 POSIX 文件系统，在 GKE / GCE / Cloud Run 上调优缓存与 ML 检查点读写性能。" },
-    "managing-python-dependencies": { zhName: "Python 虚拟环境与依赖管理", zhDesc: "确保遵循项目级 Python 虚拟环境与包管理规范（如 uv / poetry / venv），避免污染全局 pip 环境。" },
-    "ml-best-practices": { zhName: "机器学习与数据分析规范", zhDesc: "执行聚类、分类、回归、时序预测、假设检验、模型对比等机器学习或数据分析任务时的必选方法论规范。" },
-    "notebook-guidance": { zhName: "Jupyter Notebook 分析指南", zhDesc: "指导使用 Jupyter Notebook 结合 BigQuery 进行数据探索、清洗、可视化绘图、分步验证与机器学习建模。" },
-    "resolving-mcp-region-configs": { zhName: "GCP 区域级 MCP 配置校验", zhDesc: "在使用 Composer / Dataform / Dataflow 区域级 MCP 工具前检查并修复未替换的 $GCP_REGION 区域占位符。" },
-    "schema-mapping": { zhName: "源表到目标表 Schema 映射", zhDesc: "面向多表（>3 张表）ETL/ELT 数据集成任务，深入分析并生成高保真的源端到目标端 Schema 转换映射清单。" }
-  };
-
-  // 构建英文描述 -> 中文描述快速查找表（即使某些场景下命令名被过滤也能精确翻译描述）
-  const DESC_LOOKUP = new Map();
-  for (const info of Object.values(SLASH_SKILL_I18N)) {
-    if (info && info.zhDesc) {
-      DESC_LOOKUP.set(info.zhDesc, info.zhDesc);
-    }
-  }
-
-  // 智能词根回退：当未来新装了不在静态表中的新技能（kebab-case 或 mcp:xxx:yyy）时自动生成中文名
-  const SLUG_WORD_DICT = {
-    "mcp": "MCP", "notion": "Notion", "figma": "Figma", "canva": "Canva", "flutter": "Flutter",
-    "dart": "Dart", "firebase": "Firebase", "firestore": "Firestore", "bigquery": "BigQuery",
-    "bigtable": "Bigtable", "gcp": "GCP", "gcs": "GCS", "gemini": "Gemini", "invideo": "InVideo",
-    "chrome": "Chrome", "devtools": "DevTools", "spark": "Spark", "airflow": "Airflow",
-    "dataform": "Dataform", "dataflow": "Dataflow", "dbt": "dbt", "xcode": "Xcode",
-    "create": "创建", "edit": "编辑", "update": "更新", "delete": "删除", "search": "搜索",
-    "debug": "调试", "debugging": "调试", "test": "测试", "testing": "测试", "setup": "配置",
-    "config": "配置", "guide": "指南", "guidance": "指南", "basics": "基础", "optimization": "优化",
-    "optimize": "优化", "troubleshooting": "排障", "observability": "监控", "security": "安全",
-    "audit": "审计", "auditor": "审计", "migration": "迁移", "migrations": "迁移", "migrate": "迁移",
-    "generate": "生成", "design": "设计", "code": "代码", "workflow": "工作流", "workflows": "工作流",
-    "pipeline": "管道", "pipelines": "管道", "data": "数据", "api": "API", "cli": "CLI",
-    "app": "应用", "apps": "应用", "ui": "界面", "theme": "主题", "plugin": "插件", "plugins": "插件",
-    "rules": "规则", "skill": "技能", "skills": "技能", "agent": "智能体", "agents": "智能体"
-  };
-
-  function resolveSlashOrSkillEntry(rawLabel, descText) {
-    if (!rawLabel) return null;
-    if (SLASH_SKILL_I18N[rawLabel]) return SLASH_SKILL_I18N[rawLabel];
-    // 兼容可能已包含中文或括号的情况
-    const parenMatch = rawLabel.match(/\(([a-zA-Z0-9_:-]+)\)\s*$/);
-    if (parenMatch && SLASH_SKILL_I18N[parenMatch[1]]) {
-      return SLASH_SKILL_I18N[parenMatch[1]];
-    }
-    // 针对未知的 mcp:server:prompt 或多段 kebab-case 技能名的智能回退（排除含点号/斜杠的文件名）
-    if (!/[./\\]/.test(rawLabel) && (/^mcp:[a-z0-9_:-]+$/i.test(rawLabel) || (/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(rawLabel) && descText && descText.length > 12))) {
-      const cleanSlug = rawLabel.replace(/^mcp:[^:]+:/i, "");
-      const parts = cleanSlug.split(/[-_:]+/).filter(Boolean);
-      const translatedParts = parts.map((w) => SLUG_WORD_DICT[w.toLowerCase()] || w);
-      const hasChinese = translatedParts.some((p) => /[\u4e00-\u9fa5]/.test(p));
-      if (hasChinese) {
-        return {
-          zhName: translatedParts.join(" "),
-          zhDesc: /[\u4e00-\u9fa5]/.test(descText || "") ? "" : ""
-        };
-      }
-    }
-    return null;
-  }
-
-  function isChineseModeActive() {
-    const html = document.documentElement;
-    if (html && html.getAttribute("data-aura-active") === "false") return false;
-    const ctx = window.__AG_LAST_PATCH_CTX__ || window.__AG_PATCH_CTX__;
-    if (ctx && ctx.config) {
-      if (ctx.config.enabled === false) return false;
-      if (ctx.config.language && ctx.config.language !== "zh-CN") return false;
-    }
-    return true;
-  }
-
-  function clearSlashMenuDom() {
-    document.querySelectorAll("[data-ag-zh-label]").forEach((el) => el.removeAttribute("data-ag-zh-label"));
-    document.querySelectorAll("[data-ag-custom-skill]").forEach((el) => el.removeAttribute("data-ag-custom-skill"));
-    document.querySelectorAll("[data-ag-zh-desc]").forEach((el) => el.removeAttribute("data-ag-zh-desc"));
-  }
-
-  window.__ag_decorate_slash_fn = () => decorateSlashMenuDom();
-  window.__ag_clear_slash_fn = () => clearSlashMenuDom();
-
-  const MENTION_MENU_I18N = {
-    "Browse": "浏览",
-    "Browse rules": "浏览项目规则",
-    "Browse Rules": "浏览项目规则",
-    "Search conversations": "搜索对话",
-    "Search Conversations": "搜索对话",
-    "Context provider failed to start": "上下文服务启动失败",
-    "Extensions": "扩展插件",
-    "Plugins": "扩展插件",
-    "Rules": "项目规则",
-    "Conversation": "对话操作",
-    "Conversations": "对话操作",
-    "MCP": "MCP 服务",
-    "Files": "工作区文件",
-    "Folders": "文件夹",
-    "Recent": "最近使用",
-    "Suggested": "推荐",
-    "MCP Servers": "MCP 服务",
-    "Terminals": "终端",
-    "Git": "Git",
-    "Problems": "诊断问题",
-    "Code": "代码片段",
-    "Docs": "文档"
-  };
-
-  const MENTION_OPTION_LABEL_I18N = {
-    "Rules": "项目规则",
-    "Conversation": "对话操作",
-    "Conversations": "对话操作",
-    "Browse rules": "浏览项目规则",
-    "Search conversations": "搜索对话"
-  };
-
-  const MENTION_DESC_PATTERNS = [
-    [/^Create, edit, review, resize, and brand-check Canva designs/i, "使用 Canva MCP 服务创建、编辑、审阅、调整尺寸并核验品牌规范。"],
-    [/^Reliable automation, in-depth debugging, and performance analysis in Chrome/i, "通过 Chrome DevTools 与 Puppeteer 进行浏览器自动化、深度调试与性能分析。"],
-    [/^This plugin provides a specialized suite of skills for data engineers/i, "面向数据工程师与数据库从业者的 Google Cloud 数据工程专家技能套件。"],
-    [/^Turn Figma designs into production code/i, "连接 Figma 设计稿，将视觉设计转换为生产代码与 Design Token。"],
-    [/^Create, inspect, and implement Figma designs/i, "连接 Figma 设计稿，读取视觉上下文、变量与代码连接规范。"],
-    [/^Connect to Notion workspace/i, "连接 Notion 工作区以检索、创建与同步文档及数据库。"],
-    [/^Integrate Firebase backend services/i, "集成 Firebase 身份认证、Firestore 规则与托管部署工作流。"],
-    [/^Browse, search, and manage Google Drive files/i, "浏览、检索并管理 Google Drive 文件与文件夹。"],
-    [/^Use Gemini API for text, image, audio, and video/i, "调用 Gemini API 进行多模态理解与媒体生成。"],
-    [/^Official Gemini API documentation/i, "查询 Gemini API 官方文档与模型能力参考。"],
-    [/^Firebase tools and skills for building/i, "用于构建、配置与部署 Firebase 应用的官方工具套件。"],
-    [/^Flutter and Dart development workflows/i, "Flutter 与 Dart 全流程开发、测试与界面辅助技能集。"],
-    [/^Mobbin design inspiration/i, "检索 Mobbin 移动端与网页 UI 设计参考与交互流程。"],
-    [/^Create and edit videos with InVideo/i, "使用 InVideo MCP 服务生成、剪辑与导出视频作品。"],
-    [/^Browse workspace rules$/i, "浏览并引用当前工作区的工程规范与规则文件。"],
-    [/^Browse rules$/i, "浏览项目规则"],
-    [/^Search conversations$/i, "搜索对话"],
-    [/^Search previous conversations$/i, "搜索并引用历史对话上下文。"],
-    [/^Context provider failed to start$/i, "上下文服务启动失败"]
-  ];
-
-  function matchMentionDesc(rawDesc) {
-    if (!rawDesc) return "";
-    if (MENTION_MENU_I18N[rawDesc]) return MENTION_MENU_I18N[rawDesc];
-    for (let i = 0; i < MENTION_DESC_PATTERNS.length; i++) {
-      if (MENTION_DESC_PATTERNS[i][0].test(rawDesc)) {
-        return MENTION_DESC_PATTERNS[i][1];
-      }
-    }
-    return "";
-  }
-
-  function translateMentionMenuContainer(menuEl) {
-    if (!menuEl || typeof document.createTreeWalker !== "function") return;
-    const tw = document.createTreeWalker(menuEl, NodeFilter.SHOW_TEXT);
-    let tn;
-    while ((tn = tw.nextNode())) {
-      const parent = tn.parentElement;
-      if (!parent || parent.closest('[data-testid="menu-option-label"], [data-testid="menu-option-description"]')) continue;
-      const raw = tn.nodeValue || "";
-      const trimmed = raw.trim();
-      if (!trimmed || trimmed.length > 260) continue;
-      const zh = matchMentionDesc(trimmed);
-      if (zh && zh !== trimmed) {
-        const nextVal = raw.replace(trimmed, zh);
-        if (tn.nodeValue !== nextVal) tn.nodeValue = nextVal;
-      }
-    }
-  }
-
-  const SLASH_FIRST_BATCH = 20;
-  const SLASH_CHUNK_SIZE = 32;
-  let slashChunkTimer = 0;
-
-  function applySlashOptionRow(labelEl) {
-    if (!labelEl || !labelEl.isConnected) return;
-    const rawName = (labelEl.textContent || "").trim();
-    const row = labelEl.parentElement;
-    const descEl = row ? row.querySelector('[data-testid="menu-option-description"]') : null;
-    const rawDesc = descEl ? (descEl.textContent || "").trim() : "";
-
-    if (labelEl.dataset.nbSlashSeen === rawName && (!descEl || descEl.dataset.nbSlashDescSeen === rawDesc)) {
-      return;
-    }
-    labelEl.dataset.nbSlashSeen = rawName;
-    if (descEl) descEl.dataset.nbSlashDescSeen = rawDesc;
-
-    let entry = resolveSlashOrSkillEntry(rawName, rawDesc);
-    if (!entry && (MENTION_OPTION_LABEL_I18N[rawName] || matchMentionDesc(rawDesc))) {
-      entry = {
-        zhName: MENTION_OPTION_LABEL_I18N[rawName] || "",
-        zhDesc: matchMentionDesc(rawDesc)
-      };
-    }
-
-    if (entry && entry.zhName) {
-      if (labelEl.getAttribute("data-ag-zh-label") !== entry.zhName) {
-        labelEl.setAttribute("data-ag-zh-label", entry.zhName);
-      }
-      if (entry.custom) {
-        labelEl.setAttribute("data-ag-custom-skill", "1");
-      } else if (labelEl.hasAttribute("data-ag-custom-skill")) {
-        labelEl.removeAttribute("data-ag-custom-skill");
-      }
-    } else {
-      if (labelEl.hasAttribute("data-ag-zh-label")) labelEl.removeAttribute("data-ag-zh-label");
-      if (labelEl.hasAttribute("data-ag-custom-skill")) labelEl.removeAttribute("data-ag-custom-skill");
-    }
-
-    if (descEl) {
-      const zhDesc = (entry && entry.zhDesc) || matchMentionDesc(rawDesc);
-      if (zhDesc) {
-        if (descEl.getAttribute("data-ag-zh-desc") !== zhDesc) {
-          descEl.setAttribute("data-ag-zh-desc", zhDesc);
-        }
-      } else if (descEl.hasAttribute("data-ag-zh-desc")) {
-        descEl.removeAttribute("data-ag-zh-desc");
-      }
-    }
-  }
-
-  function decorateSlashMenuDom() {
-    if (slashChunkTimer) {
-      clearTimeout(slashChunkTimer);
-      slashChunkTimer = 0;
-    }
-    if (!isChineseModeActive()) {
-      clearSlashMenuDom();
-      return;
-    }
-
-    const mentionMenus = document.querySelectorAll("[data-mention-menu]");
-    for (let m = 0; m < mentionMenus.length; m++) {
-      translateMentionMenuContainer(mentionMenus[m]);
-    }
-
-    // 1) 处理下拉菜单项 [data-testid="menu-option-label"]：首屏前 20 条同步处理，其余按每批 32 条分片补全
-    const labels = Array.from(document.querySelectorAll('[data-testid="menu-option-label"]'));
-    const firstEnd = Math.min(labels.length, SLASH_FIRST_BATCH);
-    for (let i = 0; i < firstEnd; i++) {
-      applySlashOptionRow(labels[i]);
-    }
-    if (labels.length > firstEnd) {
-      let idx = firstEnd;
-      const runChunk = () => {
-        slashChunkTimer = 0;
-        if (!isChineseModeActive()) return;
-        const end = Math.min(labels.length, idx + SLASH_CHUNK_SIZE);
-        for (; idx < end; idx++) {
-          applySlashOptionRow(labels[idx]);
-        }
-        if (idx < labels.length) {
-          slashChunkTimer = setTimeout(runChunk, 0);
-        }
-      };
-      slashChunkTimer = setTimeout(runChunk, 0);
-    }
-
-    // 2) 处理右侧悬停详情卡片 [data-testid="hover-card-title"] 与 [data-testid="hover-card-description"]
-    const hoverTitles = document.querySelectorAll('[data-testid="hover-card-title"]');
-    for (let i = 0; i < hoverTitles.length; i++) {
-      const titleWrap = hoverTitles[i];
-      const titleSpan = titleWrap.querySelector("span.truncate") || titleWrap.querySelector("span:last-child");
-      if (!titleSpan) continue;
-      const rawTitle = (titleSpan.textContent || "").trim();
-      const card = titleWrap.parentElement;
-      const hoverDescEl = card ? card.querySelector('[data-testid="hover-card-description"]') : null;
-      const rawHoverDesc = hoverDescEl ? (hoverDescEl.textContent || "").trim() : "";
-
-      if (titleSpan.dataset.nbSlashSeen === rawTitle && (!hoverDescEl || hoverDescEl.dataset.nbSlashDescSeen === rawHoverDesc)) {
-        continue;
-      }
-      titleSpan.dataset.nbSlashSeen = rawTitle;
-      if (hoverDescEl) hoverDescEl.dataset.nbSlashDescSeen = rawHoverDesc;
-
-      const entry = resolveSlashOrSkillEntry(rawTitle, rawHoverDesc);
-      if (entry && entry.zhName) {
-        if (titleSpan.getAttribute("data-ag-zh-label") !== entry.zhName) {
-          titleSpan.setAttribute("data-ag-zh-label", entry.zhName);
-        }
-        if (entry.custom) {
-          titleSpan.setAttribute("data-ag-custom-skill", "1");
-        } else if (titleSpan.hasAttribute("data-ag-custom-skill")) {
-          titleSpan.removeAttribute("data-ag-custom-skill");
-        }
-        if (hoverDescEl && entry.zhDesc) {
-          if (hoverDescEl.getAttribute("data-ag-zh-desc") !== entry.zhDesc) {
-            hoverDescEl.setAttribute("data-ag-zh-desc", entry.zhDesc);
-          }
-        }
-      } else {
-        if (titleSpan.hasAttribute("data-ag-zh-label")) {
-          titleSpan.removeAttribute("data-ag-zh-label");
-        }
-        if (titleSpan.hasAttribute("data-ag-custom-skill")) {
-          titleSpan.removeAttribute("data-ag-custom-skill");
-        }
-        if (hoverDescEl && hoverDescEl.hasAttribute("data-ag-zh-desc")) {
-          hoverDescEl.removeAttribute("data-ag-zh-desc");
-        }
-      }
-    }
-  }
-
-  let rafPending = false;
-  function scheduleDecorate(immediate = false) {
-    if (immediate) {
-      decorateSlashMenuDom();
-      return;
-    }
-    if (rafPending) return;
-    rafPending = true;
-    requestAnimationFrame(() => {
-      rafPending = false;
-      decorateSlashMenuDom();
-    });
-  }
-
-  decorateSlashMenuDom();
-
-  if (window.__ag_slash_skill_i18n_observer) {
-    try { window.__ag_slash_skill_i18n_observer.disconnect(); } catch {}
-    window.__ag_slash_skill_i18n_observer = null;
-  }
-  if (window.__ag_slash_portal_cleanup) {
-    try { window.__ag_slash_portal_cleanup(); } catch {}
-    window.__ag_slash_portal_cleanup = null;
-  }
-  if (window.__AG_LAST_PATCH_CTX__?.config?.enabled === false) {
-    clearSlashMenuDom();
-    return;
-  }
-  const slashTargetSel = '[data-mention-menu], [data-testid="menu-option-label"], [data-testid="menu-option-description"], [data-testid="hover-card-title"], [data-testid="hover-card-description"]';
-  const activeInnerObs = new Map();
-  const portalHostObsMap = new Map();
-  const slashProbeTimers = new Set();
-
-  const isOwnedPortalHost = (el) => {
-    if (!(el instanceof Element)) return false;
-    const id = el.id || "";
-    if (!id) return true;
-    return id !== "root" && id !== "app" && !id.startsWith("ag-") && !id.startsWith("nb-");
-  };
-
-  const bindSlashInnerObserver = (node) => {
-    if (!(node instanceof Element) || activeInnerObs.has(node)) return;
-    const subObs = new MutationObserver(() => {
-      if (isChineseModeActive()) scheduleDecorate(true);
-    });
-    subObs.observe(node, { childList: true, subtree: true, characterData: true });
-    activeInnerObs.set(node, subObs);
-  };
-
-  const bindPortalHostObserver = (portalEl) => {
-    if (!isOwnedPortalHost(portalEl) || portalHostObsMap.has(portalEl)) return;
-    const pObs = new MutationObserver((mutations) => {
-      if (!isChineseModeActive()) return;
-      for (let i = 0; i < mutations.length; i++) {
-        const added = mutations[i].addedNodes;
-        if (!added || added.length === 0) continue;
-        for (let j = 0; j < added.length; j++) {
-          const n = added[j];
-          if (n instanceof Element && (n.matches?.(slashTargetSel) || n.querySelector?.(slashTargetSel))) {
-            syncActiveSlashObservers();
-            scheduleDecorate(true);
-            return;
-          }
-        }
-      }
-    });
-    pObs.observe(portalEl, { childList: true, subtree: true });
-    portalHostObsMap.set(portalEl, pObs);
-  };
-
-  const syncPortalHostObservers = () => {
-    if (!isChineseModeActive() || !document.body) {
-      for (const [, pObs] of portalHostObsMap) {
-        try { pObs.disconnect(); } catch {}
-      }
-      portalHostObsMap.clear();
-      return;
-    }
-    const bodyKids = document.body.children;
-    for (let i = 0; i < bodyKids.length; i++) {
-      bindPortalHostObserver(bodyKids[i]);
-    }
-    for (const [el, pObs] of portalHostObsMap) {
-      if (!el.isConnected) {
-        try { pObs.disconnect(); } catch {}
-        portalHostObsMap.delete(el);
-      }
-    }
-  };
-
-  const syncActiveSlashObservers = () => {
-    if (!isChineseModeActive()) {
-      for (const [, subObs] of activeInnerObs) {
-        try { subObs.disconnect(); } catch {}
-      }
-      activeInnerObs.clear();
-      return;
-    }
-    const menus = document.querySelectorAll("[data-mention-menu]");
-    const liveRoots = new Set();
-    for (let i = 0; i < menus.length; i++) {
-      const m = menus[i];
-      const portalRoot = m.closest("body > div") || m.parentElement || m;
-      if (isOwnedPortalHost(portalRoot)) {
-        liveRoots.add(portalRoot);
-        bindSlashInnerObserver(portalRoot);
-      } else {
-        liveRoots.add(m);
-        bindSlashInnerObserver(m);
-      }
-    }
-    const hoverCards = document.querySelectorAll('[data-testid="hover-card-title"]');
-    for (let i = 0; i < hoverCards.length; i++) {
-      const cardRoot = hoverCards[i].closest("body > div") || hoverCards[i].parentElement;
-      if (isOwnedPortalHost(cardRoot)) {
-        liveRoots.add(cardRoot);
-        bindSlashInnerObserver(cardRoot);
-      }
-    }
-    for (const [el, subObs] of activeInnerObs) {
-      if (!el.isConnected || !liveRoots.has(el)) {
-        try { subObs.disconnect(); } catch {}
-        activeInnerObs.delete(el);
-      }
-    }
-  };
-
-  const clearSlashProbeTimers = () => {
-    for (const tid of slashProbeTimers) {
-      clearTimeout(tid);
-    }
-    slashProbeTimers.clear();
-  };
-
-  const probeSlashMenuSoon = () => {
-    if (!isChineseModeActive()) return;
-    clearSlashProbeTimers();
-    for (const delayMs of [16, 70, 180, 380]) {
-      const tid = setTimeout(() => {
-        slashProbeTimers.delete(tid);
-        if (!isChineseModeActive()) return;
-        syncPortalHostObservers();
-        syncActiveSlashObservers();
-        if (document.querySelector("[data-mention-menu]") || document.querySelector('[data-testid="menu-option-label"]')) {
-          scheduleDecorate(true);
-        }
-      }, delayMs);
-      slashProbeTimers.add(tid);
-    }
-  };
-
-  const obs = new MutationObserver((mutations) => {
-    if (!isChineseModeActive()) return;
-    let relevant = false;
-    let portalListChanged = false;
-    for (let i = 0; i < mutations.length; i++) {
-      const m = mutations[i];
-      if (m.addedNodes && m.addedNodes.length > 0) {
-        for (let j = 0; j < m.addedNodes.length; j++) {
-          const n = m.addedNodes[j];
-          if (n instanceof Element) {
-            if (isOwnedPortalHost(n)) portalListChanged = true;
-            if (n.matches?.(slashTargetSel) || n.querySelector?.(slashTargetSel)) {
-              relevant = true;
-              break;
-            }
-          }
-        }
-        if (relevant) break;
-      }
-      if (m.removedNodes && m.removedNodes.length > 0 && activeInnerObs.size > 0) {
-        syncActiveSlashObservers();
-      }
-    }
-    if (portalListChanged) syncPortalHostObservers();
-    if (relevant) {
-      syncActiveSlashObservers();
-      scheduleDecorate(true);
-    }
-  });
-  const onSlashTriggerKey = (e) => {
-    if (
-      e.key === "/" ||
-      e.key === "@" ||
-      e.key === "Escape" ||
-      e.key === "Backspace" ||
-      e.key === "Process" ||
-      e.code === "Slash"
-    ) {
-      probeSlashMenuSoon();
-    }
-  };
-  const onSlashInputOrComp = (e) => {
-    const t = e.target;
-    if (!(t instanceof Element)) return;
-    if (!t.closest?.('#antigravity\\.agentSidePanelInputBox, [contenteditable="true"]')) return;
-    const txt = (t.textContent || t.value || "").slice(-32);
-    if (txt.includes("/") || txt.includes("@") || document.querySelector("[data-mention-menu]")) {
-      probeSlashMenuSoon();
-    }
-  };
-  const onSlashFocusRestore = () => {
-    if (document.hidden) return;
-    syncPortalHostObservers();
-    syncActiveSlashObservers();
-    probeSlashMenuSoon();
-  };
-  const startSlashObservers = () => {
-    if (!document.body) return;
-    obs.observe(document.body, { childList: true, subtree: false });
-    syncPortalHostObservers();
-    syncActiveSlashObservers();
-    document.addEventListener("keydown", onSlashTriggerKey, true);
-    document.addEventListener("input", onSlashInputOrComp, true);
-    document.addEventListener("compositionend", onSlashInputOrComp, true);
-    window.addEventListener("focus", onSlashFocusRestore, true);
-    document.addEventListener("visibilitychange", onSlashFocusRestore, true);
-  };
-  if (document.body) {
-    startSlashObservers();
-  } else {
-    window.addEventListener("DOMContentLoaded", () => {
-      decorateSlashMenuDom();
-      startSlashObservers();
-    });
-  }
-  window.__ag_slash_skill_i18n_observer = obs;
-  window.__ag_slash_portal_cleanup = () => {
-    clearSlashProbeTimers();
-    document.removeEventListener("keydown", onSlashTriggerKey, true);
-    document.removeEventListener("input", onSlashInputOrComp, true);
-    document.removeEventListener("compositionend", onSlashInputOrComp, true);
-    window.removeEventListener("focus", onSlashFocusRestore, true);
-    document.removeEventListener("visibilitychange", onSlashFocusRestore, true);
-    for (const [, pObs] of portalHostObsMap) {
-      try { pObs.disconnect(); } catch {}
-    }
-    portalHostObsMap.clear();
-    for (const [, subObs] of activeInnerObs) {
-      try { subObs.disconnect(); } catch {}
-    }
-    activeInnerObs.clear();
-  };
-})();
 
