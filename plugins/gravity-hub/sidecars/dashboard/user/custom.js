@@ -1918,6 +1918,22 @@ try {
   }
 
   // 3. GitHub 扩展套件新版本非侵入式提醒气泡
+  function fmtUpdateBytes(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${Math.round(b)} B`;
+  }
+
+  function fmtUpdateEta(sec) {
+    const s = Number(sec);
+    if (!Number.isFinite(s) || s <= 0) return "";
+    if (s < 60) return `约 ${Math.round(s)}s`;
+    const m = Math.floor(s / 60);
+    const rem = Math.round(s % 60);
+    return `约 ${m}m${String(rem).padStart(2, "0")}s`;
+  }
+
   function clearTopUpdateBadge() {
     const updBtn = document.getElementById("ag-suite-update-btn");
     if (updBtn) {
@@ -1928,13 +1944,13 @@ try {
   }
 
   function renderUpdateToast(info) {
-    if (!info || !info.hasUpdate) {
+    if (!info || (!info.hasUpdate && !(info.updateProgress && info.updateProgress.active))) {
       const existing = document.getElementById("ag-suite-update-toast");
       if (existing && existing.dataset.updating !== "1") existing.remove();
       clearTopUpdateBadge();
       return;
     }
-    if (!info.shouldNotify) return;
+    if (!info.shouldNotify && !(info.updateProgress && info.updateProgress.active)) return;
     const prevCard = document.getElementById("ag-suite-update-toast");
     if (prevCard) {
       if (prevCard.dataset.updating === "1") return;
@@ -1944,7 +1960,7 @@ try {
     card.id = "ag-suite-update-toast";
     card.setAttribute("data-ag-no-i18n", "1");
     const items = (info.highlights || []).slice(0, 3).map((x) => `<li>${escHtml(x)}</li>`).join("");
-    const safeLatest = escHtml(info.latestVersion || "");
+    const safeLatest = escHtml(info.latestVersion || info.updateProgress?.targetVersion || "");
     const safeCurrent = escHtml(info.currentVersion || "");
     card.innerHTML = `
       <div class="ag-ut-head">
@@ -1953,6 +1969,19 @@ try {
       </div>
       <div class="ag-ut-sub">当前版本 v${safeCurrent} → 最新版本 v${safeLatest}</div>
       ${items ? `<ul class="ag-ut-list">${items}</ul>` : ""}
+      <div class="ag-ut-progress" data-state="idle" style="display:none">
+        <div class="ag-ut-prog-head">
+          <span class="ag-ut-prog-stage">准备更新...</span>
+          <span class="ag-ut-prog-pct">0%</span>
+        </div>
+        <div class="ag-ut-prog-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="ag-ut-prog-fill" style="width:0%"></div>
+        </div>
+        <div class="ag-ut-prog-meta">
+          <span class="ag-ut-prog-bytes"></span>
+          <span class="ag-ut-prog-speed"></span>
+        </div>
+      </div>
       <div class="ag-ut-status" role="status" aria-live="polite" style="display:none"></div>
       <div class="ag-ut-actions">
         <button class="ag-ut-btn primary" type="button" data-act="update">立即一键更新</button>
@@ -1963,36 +1992,202 @@ try {
     document.body.appendChild(card);
 
     const statusEl = card.querySelector(".ag-ut-status");
+    const progEl = card.querySelector(".ag-ut-progress");
+    const progStageEl = card.querySelector(".ag-ut-prog-stage");
+    const progPctEl = card.querySelector(".ag-ut-prog-pct");
+    const progTrackEl = card.querySelector(".ag-ut-prog-track");
+    const progFillEl = card.querySelector(".ag-ut-prog-fill");
+    const progBytesEl = card.querySelector(".ag-ut-prog-bytes");
+    const progSpeedEl = card.querySelector(".ag-ut-prog-speed");
     const updateBtn = card.querySelector('[data-act="update"]');
     const dismissBtn = card.querySelector('[data-act="dismiss"]');
-    let elapsedTimer = null;
+    let pollingCancelled = false;
+    let pollActive = false;
 
-    const stopElapsedTimer = () => {
-      if (elapsedTimer) {
-        clearInterval(elapsedTimer);
-        elapsedTimer = null;
-      }
+    const stageLabels = {
+      connecting: "正在连接 GitHub...",
+      downloading: "正在下载更新...",
+      extracting: "正在解压更新包...",
+      staging: "正在热注入样式...",
+      syncing: "正在同步 3 个扩展...",
+      done: "更新已完成",
+      error: "更新未完成"
     };
+
+    const stopPolling = () => {
+      pollingCancelled = true;
+      pollActive = false;
+    };
+
     const setStatus = (text, state = "") => {
       if (!statusEl) return;
       statusEl.textContent = text || "";
       statusEl.dataset.state = state;
       statusEl.style.display = text ? "flex" : "none";
     };
+
+    const applyToastProgress = (p) => {
+      if (!progEl || !p) return;
+      const stage = p.stage || "connecting";
+      const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+      const indet = Boolean(p.indeterminate) && stage !== "done" && stage !== "error";
+      progEl.style.display = "block";
+      progEl.dataset.state = stage;
+      if (progStageEl) progStageEl.textContent = p.phaseLabel || stageLabels[stage] || "正在同步更新...";
+      if (progPctEl) progPctEl.textContent = indet ? "..." : `${pct}%`;
+      if (progTrackEl) progTrackEl.setAttribute("aria-valuenow", String(pct));
+      if (progFillEl) {
+        progFillEl.dataset.indeterminate = indet ? "1" : "0";
+        progFillEl.style.width = indet ? "38%" : `${pct}%`;
+      }
+      if (progBytesEl) {
+        if (stage === "syncing" && Number(p.totalFiles) > 0) {
+          progBytesEl.textContent = `${p.copiedFiles || 0} / ${p.totalFiles} 文件`;
+        } else if (Number(p.downloadedBytes) > 0 && Number(p.totalBytes) > 0) {
+          progBytesEl.textContent = `${fmtUpdateBytes(p.downloadedBytes)} / ${p.isEstimated ? "约 " : ""}${fmtUpdateBytes(p.totalBytes)}`;
+        } else if (Number(p.downloadedBytes) > 0) {
+          progBytesEl.textContent = `已下载 ${fmtUpdateBytes(p.downloadedBytes)}`;
+        } else {
+          progBytesEl.textContent = p.detail || "";
+        }
+      }
+      if (progSpeedEl) {
+        const parts = [];
+        if (Number(p.speedBps) > 0) parts.push(`${fmtUpdateBytes(p.speedBps)}/s`);
+        const eta = fmtUpdateEta(p.etaSeconds);
+        if (eta && stage !== "done" && stage !== "error") parts.push(`剩余 ${eta}`);
+        else if (Number(p.elapsedMs) >= 1000 && stage !== "done") parts.push(`已用时 ${Math.floor(Number(p.elapsedMs) / 1000)}s`);
+        progSpeedEl.textContent = parts.join(" · ");
+      }
+      const topUpdBtn = document.getElementById("ag-suite-update-btn");
+      if (topUpdBtn && p.active) {
+        const topLbl = topUpdBtn.querySelector(".ag-upd-label");
+        if (topLbl) topLbl.textContent = indet ? "更新中..." : `更新 ${pct}%`;
+      }
+    };
+
     const completeUpdateSuccess = (ver) => {
+      stopPolling();
       delete card.dataset.updating;
-      stopElapsedTimer();
       clearTopUpdateBadge();
+      applyToastProgress({
+        active: false,
+        stage: "done",
+        percent: 100,
+        indeterminate: false,
+        phaseLabel: "更新已完成",
+        detail: `v${ver || info.latestVersion}`
+      });
       card.remove();
       showMiniNotice(`已同步更新至 v${ver || info.latestVersion}，样式已热生效（插件代码更新重启生效）`, false);
     };
 
+    const failUpdate = (errMsg) => {
+      stopPolling();
+      delete card.dataset.updating;
+      if (progEl) {
+        progEl.dataset.state = "error";
+        if (progFillEl) progFillEl.dataset.indeterminate = "0";
+      }
+      if (updateBtn) {
+        updateBtn.disabled = false;
+        updateBtn.textContent = "重试一键更新";
+      }
+      if (dismissBtn) dismissBtn.disabled = false;
+      const topUpdBtn = document.getElementById("ag-suite-update-btn");
+      if (topUpdBtn && info.hasUpdate) {
+        const topLbl = topUpdBtn.querySelector(".ag-upd-label");
+        if (topLbl) topLbl.textContent = `新版 v${info.latestVersion}`;
+      }
+      setStatus(`更新未完成：${errMsg}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`, "error");
+      showMiniNotice(`更新失败：${errMsg}；如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新`, true);
+    };
+
+    const startPollingProgress = async (fallbackTargetVer) => {
+      if (pollActive) return;
+      pollActive = true;
+      pollingCancelled = false;
+      let targetVer = fallbackTargetVer || info.latestVersion || "";
+      let failCount = 0;
+
+      while (!pollingCancelled) {
+        await new Promise((res) => setTimeout(res, 450));
+        if (pollingCancelled) return;
+        try {
+          const pr = await bridgeFetch("/api/suite-update/progress", { method: "GET" });
+          if (!pr.ok) throw new Error(`HTTP ${pr.status}`);
+          const p = await pr.json();
+          failCount = 0;
+          if (p && p.targetVersion) targetVer = p.targetVersion;
+          if (p && (p.active || p.stage === "done" || p.stage === "error")) {
+            applyToastProgress(p);
+          }
+          if (p && p.stage === "done") {
+            completeUpdateSuccess(p.version || targetVer);
+            return;
+          }
+          if (p && p.stage === "error") {
+            failUpdate(p.error || "同步脚本返回失败");
+            return;
+          }
+          if (p && !p.active && p.stage === "idle") {
+            const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
+            if (chk.ok) {
+              const fresh = await chk.json();
+              if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
+                failUpdate(fresh.syncStatus.error || "扩展文件原子同步失败");
+                return;
+              }
+              if (
+                fresh &&
+                fresh.ok &&
+                (fresh.syncedPluginVersion === targetVer ||
+                  (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer) ||
+                  !fresh.hasUpdate)
+              ) {
+                completeUpdateSuccess(fresh.currentVersion || targetVer);
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          failCount++;
+          if (failCount >= 3) {
+            try {
+              const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
+              if (chk.ok) {
+                const fresh = await chk.json();
+                if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
+                  failUpdate(fresh.syncStatus.error || "扩展文件原子同步失败");
+                  return;
+                }
+                if (
+                  fresh &&
+                  fresh.ok &&
+                  (fresh.syncedPluginVersion === targetVer ||
+                    (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer) ||
+                    !fresh.hasUpdate)
+                ) {
+                  completeUpdateSuccess(fresh.currentVersion || targetVer);
+                  return;
+                }
+              }
+            } catch {}
+          }
+          if (failCount >= 12) {
+            failUpdate((err && err.message) || "网络连接中断或 Sidecar 超时，请检查网络或代理状态");
+            return;
+          }
+        }
+      }
+    };
+
     card.querySelector(".ag-ut-close")?.addEventListener("click", () => {
-      stopElapsedTimer();
+      stopPolling();
       card.remove();
     });
     dismissBtn?.addEventListener("click", async () => {
-      stopElapsedTimer();
+      stopPolling();
       card.remove();
       try {
         await bridgeFetch("/api/suite-update/action", {
@@ -2008,84 +2203,54 @@ try {
       btn.disabled = true;
       if (dismissBtn) dismissBtn.disabled = true;
       btn.textContent = "正在同步更新...";
-      const startedAt = Date.now();
-      setStatus("正在从 GitHub 拉取并同步安装（已用时 0s）...", "loading");
-      stopElapsedTimer();
-      elapsedTimer = setInterval(() => {
-        const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
-        setStatus(`正在从 GitHub 拉取并同步安装（已用时 ${sec}s）...`, "loading");
-      }, 1000);
+      setStatus("", "");
+      applyToastProgress({
+        active: true,
+        stage: "connecting",
+        percent: 2,
+        indeterminate: true,
+        phaseLabel: "正在连接 GitHub...",
+        detail: info.latestVersion ? `目标 v${info.latestVersion}` : ""
+      });
 
-      let errMsg = "";
       try {
         const r = await bridgeFetch("/api/suite-update/action", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "update" })
+          body: JSON.stringify({ action: "update", async: true })
         });
         const j = await r.json();
         if (j && j.ok) {
-          const targetVer = j.updatedTo || info.latestVersion;
-          if (j.syncing) {
-            setStatus(`样式已热生效，正在原子同步并校验 3 扩展落盘至 v${targetVer}...`, "loading");
-            for (let attempt = 0; attempt < 25; attempt++) {
-              await new Promise((res) => setTimeout(res, 600));
-              try {
-                const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
-                if (!chk.ok) continue;
-                const fresh = await chk.json();
-                if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
-                  errMsg = fresh.syncStatus.error || "扩展文件原子同步失败";
-                  break;
-                }
-                if (
-                  fresh &&
-                  fresh.ok &&
-                  (fresh.syncedPluginVersion === targetVer ||
-                    (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer))
-                ) {
-                  completeUpdateSuccess(targetVer);
-                  return;
-                }
-              } catch {}
-            }
-            if (!errMsg) {
-              completeUpdateSuccess(targetVer);
-              return;
-            }
-          } else {
-            completeUpdateSuccess(targetVer);
+          if (j.progress) applyToastProgress(j.progress);
+          const targetVer = j.progress?.targetVersion || j.updatedTo || info.latestVersion;
+          if (j.accepted || j.updating || j.syncing) {
+            await startPollingProgress(targetVer);
             return;
           }
-        } else {
-          errMsg = (j && j.error) || "同步脚本返回失败";
+          completeUpdateSuccess(targetVer);
+          return;
         }
+        failUpdate((j && j.error) || "同步脚本返回失败");
       } catch (err) {
-        // Sidecar 热更重建或 reloadAll() 期间可能导致连接瞬断，轮询新 Sidecar 复查本地版本
-        for (let attempt = 0; attempt < 4; attempt++) {
-          await new Promise((res) => setTimeout(res, 900));
-          try {
-            const chk = await bridgeFetch("/api/suite-update", { method: "GET" });
-            if (chk.ok) {
-              const fresh = await chk.json();
-              if (fresh && fresh.ok && (!fresh.hasUpdate || fresh.currentVersion === info.latestVersion)) {
-                completeUpdateSuccess(fresh.currentVersion);
-                return;
-              }
-            }
-          } catch {}
+        // Sidecar 热更重建期间可能瞬断，回查进度与落盘状态
+        await startPollingProgress(info.latestVersion);
+        if (!pollingCancelled && card.dataset.updating === "1") {
+          failUpdate((err && err.message) || "网络连接中断或 Sidecar 超时，请检查网络或代理状态");
         }
-        errMsg = (err && err.message) || "网络连接中断或 Sidecar 超时，请检查网络或代理状态";
       }
-
-      delete card.dataset.updating;
-      stopElapsedTimer();
-      btn.disabled = false;
-      if (dismissBtn) dismissBtn.disabled = false;
-      btn.textContent = "重试一键更新";
-      setStatus(`更新未完成：${errMsg}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`, "error");
-      showMiniNotice(`更新失败：${errMsg}；如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新`, true);
     });
+
+    if (info.updateProgress && info.updateProgress.active) {
+      card.dataset.updating = "1";
+      if (updateBtn) {
+        updateBtn.disabled = true;
+        updateBtn.textContent = "正在同步更新...";
+      }
+      if (dismissBtn) dismissBtn.disabled = true;
+      setStatus("", "");
+      applyToastProgress(info.updateProgress);
+      startPollingProgress(info.updateProgress.targetVersion || info.latestVersion);
+    }
   }
   window.__ag_suite_render_update_toast = renderUpdateToast;
 

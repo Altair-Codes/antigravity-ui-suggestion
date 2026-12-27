@@ -381,7 +381,7 @@ test("v2.2.1 One-Click Update & Installer In-Place Sync: guards deleted cwd", as
   // 1. 静态断言：suite-extensions.mjs 对 git clone 显式传入 cwd 且导出 getSafeExecCwd
   const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
   assert.match(extSrc, /export function getSafeExecCwd\(/);
-  assert.match(extSrc, /execFile\("git",\s*\["clone",\s*"--depth",\s*"1",\s*"--branch",\s*branch,\s*REPO_GIT_URL,\s*tmpDir\],\s*\{\s*cwd:\s*safeCwd/);
+  assert.match(extSrc, /spawn\("git",\s*\["clone",\s*"--progress",\s*"--depth",\s*"1",\s*"--branch",\s*branch,\s*REPO_GIT_URL,\s*tmpDir\],\s*\{\s*cwd:\s*safeCwd/);
 
   // 2. 静态断言：install-mac.sh / install-win.ps1 采用原地同步，避免删除运行中 Sidecar 目录 inode
   const macSh = fs.readFileSync(path.resolve("install-mac.sh"), "utf8");

@@ -94,6 +94,119 @@ function compareSemver(a, b) {
   return 0;
 }
 
+const SIZE_UNIT_MULTIPLIERS = {
+  b: 1,
+  bytes: 1,
+  kb: 1000,
+  kib: 1024,
+  mb: 1000 * 1000,
+  mib: 1024 * 1024,
+  gb: 1000 * 1000 * 1000,
+  gib: 1024 * 1024 * 1024
+};
+
+function parseHumanBytes(numStr, unitStr) {
+  const n = Number(numStr);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  const mult = SIZE_UNIT_MULTIPLIERS[String(unitStr || "b").toLowerCase()] || 1;
+  return Math.round(n * mult);
+}
+
+export function parseGitCloneProgressLine(line) {
+  const text = String(line || "").trim();
+  if (!text) return null;
+  let m = text.match(/Counting objects:\s*(\d+)%/i);
+  if (m) {
+    const phasePct = Math.max(0, Math.min(100, Number(m[1]) || 0));
+    return { phase: "counting", phasePct, overallPct: 3 + Math.round(phasePct * 0.02) };
+  }
+  m = text.match(/Compressing objects:\s*(\d+)%/i);
+  if (m) {
+    const phasePct = Math.max(0, Math.min(100, Number(m[1]) || 0));
+    return { phase: "compressing", phasePct, overallPct: 5 + Math.round(phasePct * 0.01) };
+  }
+  m = text.match(/Receiving objects:\s*(\d+)%(?:\s*\((\d+)\/(\d+)\))?(?:,\s*([\d.]+)\s*(bytes|B|KiB|MiB|GiB|KB|MB|GB))?(?:\s*\|\s*([\d.]+)\s*(bytes|B|KiB|MiB|GiB|KB|MB|GB)\/s)?/i);
+  if (m) {
+    const phasePct = Math.max(0, Math.min(100, Number(m[1]) || 0));
+    const current = m[2] ? Number(m[2]) || 0 : 0;
+    const total = m[3] ? Number(m[3]) || 0 : 0;
+    const receivedBytes = m[4] ? parseHumanBytes(m[4], m[5]) : 0;
+    const speedBps = m[6] ? parseHumanBytes(m[6], m[7]) : 0;
+    return {
+      phase: "receiving",
+      phasePct,
+      current,
+      total,
+      receivedBytes,
+      speedBps,
+      overallPct: 6 + Math.round(phasePct * 0.68)
+    };
+  }
+  m = text.match(/Resolving deltas:\s*(\d+)%/i);
+  if (m) {
+    const phasePct = Math.max(0, Math.min(100, Number(m[1]) || 0));
+    return { phase: "resolving", phasePct, overallPct: 74 + Math.round(phasePct * 0.04) };
+  }
+  m = text.match(/Updating files:\s*(\d+)%(?:\s*\((\d+)\/(\d+)\))?/i);
+  if (m) {
+    const phasePct = Math.max(0, Math.min(100, Number(m[1]) || 0));
+    const current = m[2] ? Number(m[2]) || 0 : 0;
+    const total = m[3] ? Number(m[3]) || 0 : 0;
+    return {
+      phase: "checkout",
+      phasePct,
+      current,
+      total,
+      overallPct: 78 + Math.round(phasePct * 0.08)
+    };
+  }
+  return null;
+}
+
+export function computeArchiveDownloadProgress({
+  downloadedBytes = 0,
+  contentLengthBytes = 0,
+  estimatedTotalBytes = 0,
+  speedBps = 0,
+  basePct = 6,
+  spanPct = 72
+} = {}) {
+  const dl = Math.max(0, Number(downloadedBytes) || 0);
+  const cl = Math.max(0, Number(contentLengthBytes) || 0);
+  const est = Math.max(0, Number(estimatedTotalBytes) || 0);
+  const spd = Math.max(0, Number(speedBps) || 0);
+  const base = Math.max(0, Math.min(99, Number(basePct) || 0));
+  const span = Math.max(1, Math.min(100 - base, Number(spanPct) || 72));
+
+  let ratio = 0;
+  let totalBytes = 0;
+  let isEstimated = false;
+  let indeterminate = false;
+
+  if (cl > 0) {
+    ratio = Math.min(1, dl / cl);
+    totalBytes = cl;
+  } else if (est > 0) {
+    ratio = Math.min(0.96, dl / est);
+    totalBytes = est;
+    isEstimated = true;
+  } else {
+    indeterminate = true;
+  }
+
+  const percent = indeterminate ? base : Math.min(base + span, base + Math.round(ratio * span));
+  const etaSeconds = spd > 0 && totalBytes > dl ? Math.ceil((totalBytes - dl) / spd) : null;
+  return {
+    percent,
+    indeterminate,
+    downloadedBytes: dl,
+    totalBytes,
+    isEstimated,
+    speedBps: spd,
+    etaSeconds
+  };
+}
+
 function readJsonSafe(filePath, fallback) {
   try {
     if (!fs.existsSync(filePath)) return fallback;
@@ -198,6 +311,20 @@ function atomicCopyFile(src, dst) {
   throw lastErr || new Error("copy failed: " + dst);
 }
 
+function countFiles(dir) {
+  let count = 0;
+  try {
+    if (!fs.existsSync(dir)) return 0;
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) count += countFiles(full);
+      else if (ent.isFile() && ent.name !== "sidecar.json") count++;
+    }
+  } catch {}
+  return count;
+}
+
 function syncDirContents(srcDir, dstDir, opts) {
   opts = opts || {};
   fs.mkdirSync(dstDir, { recursive: true });
@@ -213,6 +340,10 @@ function syncDirContents(srcDir, dstDir, opts) {
       if (ent.name === "sidecar.json") continue;
       if (opts.preserveUserFiles && ent.name === "config.json" && fs.existsSync(dPath)) continue;
       atomicCopyFile(sPath, dPath);
+      if (opts.progress) {
+        opts.progress.copiedFiles++;
+        opts.progress.report(false);
+      }
     }
   }
   if (!opts.preserveUserFiles && fs.existsSync(dstDir)) {
@@ -368,12 +499,46 @@ function commitVersionFiles(job, newVer) {
 
 function runPureNodeSync() {
   const { tmpDir, pluginsDst, homeDir, appDataDir, hotTargetDirs, targetVersion, newVer } = job;
-  for (const p of ["gravity-explorer", "gravity-vault", "gravity-hub"]) {
+  const pluginOrder = ["gravity-explorer", "gravity-vault", "gravity-hub"];
+  let totalFiles = 0;
+  for (const p of pluginOrder) {
+    totalFiles += countFiles(path.join(tmpDir, "plugins", p));
+  }
+  const syncStartedAt = Date.now();
+  let lastReportAt = 0;
+  const progress = {
+    copiedFiles: 0,
+    totalFiles,
+    currentPlugin: "",
+    report(force) {
+      const now = Date.now();
+      if (!force && now - lastReportAt < 250) return;
+      lastReportAt = now;
+      const pct = 90 + Math.min(9, Math.round((this.copiedFiles / Math.max(1, this.totalFiles)) * 9));
+      writeSyncStatus(job.syncStatusFile, {
+        state: "syncing",
+        stage: "syncing",
+        percent: pct,
+        copiedFiles: this.copiedFiles,
+        totalFiles: this.totalFiles,
+        currentPlugin: this.currentPlugin,
+        targetVersion,
+        startedAt: syncStartedAt,
+        updatedAt: now
+      });
+    }
+  };
+  progress.report(true);
+
+  for (const p of pluginOrder) {
     const src = path.join(tmpDir, "plugins", p);
     const dst = path.join(pluginsDst, p);
     if (!fs.existsSync(src)) throw new Error("missing source plugin dir: " + p);
-    syncDirContents(src, dst, { isHub: p === "gravity-hub", preserveUserFiles: false });
+    progress.currentPlugin = p;
+    progress.report(true);
+    syncDirContents(src, dst, { isHub: p === "gravity-hub", preserveUserFiles: false, progress });
   }
+  progress.report(true);
 
   for (const [p, rel] of SIDECAR_RELS) {
     const srcSc = path.join(tmpDir, "plugins", p, rel);
@@ -412,6 +577,7 @@ function runPureNodeSync() {
 
   verifyInstalledSuite(pluginsDst, targetVersion);
   commitVersionFiles(job, newVer);
+  return { copiedFiles: progress.copiedFiles, totalFiles: progress.totalFiles };
 }
 
 function runScriptFallback() {
@@ -422,7 +588,7 @@ function runScriptFallback() {
     execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps, "-UpdateOnly"], {
       cwd: job.tmpDir,
       env: cleanEnv,
-      timeout: 90000,
+      timeout: 240000,
       windowsHide: true,
       stdio: "ignore"
     });
@@ -431,7 +597,7 @@ function runScriptFallback() {
     execFileSync("/bin/bash", [sh, "--update-only"], {
       cwd: job.tmpDir,
       env: cleanEnv,
-      timeout: 90000,
+      timeout: 240000,
       stdio: "ignore"
     });
   }
@@ -443,20 +609,53 @@ function runScriptFallback() {
   try {
     sleepSync(Number(job.delayMs) || 0);
     try {
-      runPureNodeSync();
-      writeSyncStatus(job.syncStatusFile, { state: "done", ok: true, version: job.targetVersion, verified: true, via: "node-worker", finishedAt: Date.now() });
+      const stats = runPureNodeSync() || {};
+      const now = Date.now();
+      writeSyncStatus(job.syncStatusFile, {
+        state: "done",
+        stage: "done",
+        ok: true,
+        percent: 100,
+        copiedFiles: Number(stats.copiedFiles) || 0,
+        totalFiles: Number(stats.totalFiles) || 0,
+        version: job.targetVersion,
+        verified: true,
+        via: "node-worker",
+        finishedAt: now,
+        updatedAt: now
+      });
       appendLog("sync ok via=node-worker version=" + job.targetVersion);
     } catch (firstErr) {
       const msg1 = firstErr && firstErr.message ? firstErr.message : String(firstErr);
       appendLog("pure-node sync failed (" + msg1 + "), fallback=" + Boolean(job.allowScriptFallback));
       if (!job.allowScriptFallback) throw firstErr;
       runScriptFallback();
-      writeSyncStatus(job.syncStatusFile, { state: "done", ok: true, version: job.targetVersion, verified: true, via: "script-fallback", finishedAt: Date.now() });
+      const now = Date.now();
+      writeSyncStatus(job.syncStatusFile, {
+        state: "done",
+        stage: "done",
+        ok: true,
+        percent: 100,
+        version: job.targetVersion,
+        verified: true,
+        via: "script-fallback",
+        finishedAt: now,
+        updatedAt: now
+      });
       appendLog("sync ok via=script-fallback version=" + job.targetVersion);
     }
   } catch (err) {
     const msg = err && err.message ? err.message : String(err);
-    writeSyncStatus(job.syncStatusFile, { state: "error", ok: false, targetVersion: job.targetVersion, error: msg, finishedAt: Date.now() });
+    const now = Date.now();
+    writeSyncStatus(job.syncStatusFile, {
+      state: "error",
+      stage: "error",
+      ok: false,
+      targetVersion: job.targetVersion,
+      error: msg,
+      finishedAt: now,
+      updatedAt: now
+    });
     appendLog("sync FAILED version=" + job.targetVersion + " err=" + msg);
     process.exitCode = 1;
   } finally {
@@ -2051,6 +2250,134 @@ export function initSuiteExtensions({
   let cachedRemote = null;
   let lastRemoteCheckAt = 0;
   let updateInProgress = false;
+  let updateProgress = {
+    active: false,
+    stage: "idle",
+    method: "",
+    percent: 0,
+    indeterminate: false,
+    downloadedBytes: 0,
+    totalBytes: 0,
+    isEstimated: false,
+    speedBps: 0,
+    etaSeconds: null,
+    copiedFiles: 0,
+    totalFiles: 0,
+    currentPlugin: "",
+    phaseLabel: "",
+    detail: "",
+    targetVersion: "",
+    startedAt: 0,
+    updatedAt: 0,
+    finishedAt: 0,
+    error: "",
+    result: null
+  };
+
+  function patchUpdateProgress(patch) {
+    updateProgress = {
+      ...updateProgress,
+      ...patch,
+      updatedAt: Date.now()
+    };
+    return updateProgress;
+  }
+
+  function getUpdateProgressSnapshot() {
+    const local = getLocalVersionInfo();
+    const syncStatus = readJsonSafe(syncStatusFile, null);
+    const now = Date.now();
+    const syncUpdatedAt = Number(syncStatus?.updatedAt || syncStatus?.startedAt || 0);
+    const syncStartedAt = Number(syncStatus?.startedAt || 0);
+    const syncFinishedAt = Number(syncStatus?.finishedAt || 0);
+    let snap = { ...updateProgress };
+
+    if (
+      syncStatus?.state === "syncing" &&
+      now - syncUpdatedAt < 35000 &&
+      now - syncStartedAt < 240000 &&
+      (snap.stage === "syncing" || !snap.active)
+    ) {
+      const copiedFiles = Number(syncStatus.copiedFiles) || snap.copiedFiles || 0;
+      const totalFiles = Number(syncStatus.totalFiles) || snap.totalFiles || 0;
+      const currentPlugin = String(syncStatus.currentPlugin || snap.currentPlugin || "");
+      const pct = Math.max(90, Math.min(99, Number(syncStatus.percent) || snap.percent || 90));
+      snap = {
+        ...snap,
+        active: true,
+        stage: "syncing",
+        percent: pct,
+        indeterminate: totalFiles === 0 && copiedFiles === 0,
+        copiedFiles,
+        totalFiles,
+        currentPlugin,
+        targetVersion: String(syncStatus.targetVersion || snap.targetVersion || ""),
+        phaseLabel: currentPlugin ? `正在原子同步 ${currentPlugin}...` : "正在原子同步并校验 3 个扩展...",
+        detail: totalFiles > 0 ? `${copiedFiles} / ${totalFiles} 文件` : "",
+        startedAt: snap.startedAt || syncStartedAt || now,
+        updatedAt: syncUpdatedAt || now
+      };
+    } else if (
+      syncStatus?.state === "done" &&
+      ((snap.targetVersion && syncStatus.version === snap.targetVersion && now - syncFinishedAt < 600000) ||
+        (snap.startedAt > 0 && syncFinishedAt >= snap.startedAt))
+    ) {
+      snap = {
+        ...snap,
+        active: false,
+        stage: "done",
+        ok: true,
+        percent: 100,
+        indeterminate: false,
+        speedBps: 0,
+        etaSeconds: null,
+        copiedFiles: Number(syncStatus.copiedFiles) || snap.copiedFiles || 0,
+        totalFiles: Number(syncStatus.totalFiles) || snap.totalFiles || 0,
+        version: String(syncStatus.version || snap.targetVersion || local.version),
+        verified: Boolean(syncStatus.verified),
+        phaseLabel: "更新已完成",
+        detail: `v${syncStatus.version || snap.targetVersion || local.version}`,
+        finishedAt: syncFinishedAt || snap.finishedAt || now,
+        error: ""
+      };
+      if (updateProgress.active && updateProgress.stage === "syncing") {
+        updateProgress = { ...snap };
+      }
+    } else if (
+      syncStatus?.state === "error" &&
+      snap.startedAt > 0 &&
+      syncFinishedAt >= snap.startedAt
+    ) {
+      snap = {
+        ...snap,
+        active: false,
+        stage: "error",
+        ok: false,
+        indeterminate: false,
+        speedBps: 0,
+        etaSeconds: null,
+        phaseLabel: "更新未完成",
+        error: String(syncStatus.error || snap.error || "扩展文件原子同步失败"),
+        detail: String(syncStatus.error || snap.error || ""),
+        finishedAt: syncFinishedAt || now
+      };
+      if (updateProgress.active && updateProgress.stage === "syncing") {
+        updateProgress = { ...snap };
+      }
+    }
+
+    const elapsedMs = snap.startedAt > 0 ? Math.max(0, (snap.active ? now : (snap.finishedAt || now)) - snap.startedAt) : 0;
+    return {
+      ...snap,
+      currentVersion: local.version,
+      syncedPluginVersion: local.syncedPluginVersion || local.version,
+      elapsedMs
+    };
+  }
+
+  function isUpdateCurrentlyRunning() {
+    return Boolean(updateInProgress || getUpdateProgressSnapshot().active);
+  }
 
   function getLastRouteState() {
     const raw = readJsonSafe(lastRouteFile, {});
@@ -3726,7 +4053,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.44", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.45", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -3734,9 +4061,12 @@ export function initSuiteExtensions({
     const base = fromData && fromData.version
       ? { ...fallback, ...fromData }
       : (fromSeed && fromSeed.version ? { ...fallback, ...fromSeed } : fallback);
+    const syncNow = Date.now();
+    const syncUpdatedAt = Number(syncStatus?.updatedAt || syncStatus?.startedAt || 0);
+    const syncStartedAt = Number(syncStatus?.startedAt || 0);
     const syncInGrace =
-      (syncStatus?.state === "syncing" && Date.now() - Number(syncStatus?.startedAt || 0) < 20000) ||
-      (lastUpdateCompletedAt > 0 && Date.now() - lastUpdateCompletedAt < 20000);
+      (syncStatus?.state === "syncing" && syncNow - syncUpdatedAt < 35000 && syncNow - syncStartedAt < 180000) ||
+      (lastUpdateCompletedAt > 0 && syncNow - lastUpdateCompletedAt < 35000);
     if (
       fromData?.version &&
       syncedPluginVersion &&
@@ -3798,7 +4128,8 @@ export function initSuiteExtensions({
       publishedAt: remote?.publishedAt || local.publishedAt || "",
       repoUrl: remote?.repoUrl || local.repoUrl || REPO_URL,
       lastCheckedAt: lastRemoteCheckAt || state.lastCheckedAt || 0,
-      updating: updateInProgress
+      updating: isUpdateCurrentlyRunning(),
+      updateProgress: getUpdateProgressSnapshot()
     };
   }
 
@@ -3807,11 +4138,20 @@ export function initSuiteExtensions({
       return { ok: false, error: "正在同步更新中，请稍候..." };
     }
     updateInProgress = true;
+    const startedAt = Date.now();
     const safeCwd = getSafeExecCwd();
     ensureValidProcessCwd();
     const local = getLocalVersionInfo();
     const branch = String(local.branch || DEFAULT_UPDATE_BRANCH).trim() || DEFAULT_UPDATE_BRANCH;
-    const stamp = `${Date.now()}-${process.pid}`;
+    const stateSnap = readJsonSafe(updateStateFile, {});
+    const estimatedTotalBytes = Number(
+      cachedRemote?.archiveSizeBytes ||
+      stateSnap?.lastRemote?.archiveSizeBytes ||
+      local?.archiveSizeBytes ||
+      376644742
+    );
+    const targetHintVer = String(cachedRemote?.version || stateSnap?.lastRemote?.version || local?.version || "");
+    const stamp = `${startedAt}-${process.pid}`;
     const tmpDir = path.join(os.tmpdir(), `ag-ui-sync-${stamp}`);
     const archivePath = path.join(os.tmpdir(), `ag-ui-sync-${stamp}.${process.platform === "win32" ? "zip" : "tar.gz"}`);
     const workerPath = path.join(os.tmpdir(), `ag-ui-sync-worker-${stamp}.cjs`);
@@ -3824,6 +4164,29 @@ export function initSuiteExtensions({
     delete childEnv.ELECTRON_RUN_AS_NODE;
     if (isElectronExec) delete childEnv.GRAVITY_NODE_BIN;
 
+    patchUpdateProgress({
+      active: true,
+      stage: "connecting",
+      method: "",
+      percent: 2,
+      indeterminate: true,
+      downloadedBytes: 0,
+      totalBytes: estimatedTotalBytes,
+      isEstimated: true,
+      speedBps: 0,
+      etaSeconds: null,
+      copiedFiles: 0,
+      totalFiles: 0,
+      currentPlugin: "",
+      phaseLabel: "正在连接 GitHub...",
+      detail: targetHintVer ? `目标 v${targetHintVer}` : "",
+      targetVersion: targetHintVer,
+      startedAt,
+      finishedAt: 0,
+      error: "",
+      result: null
+    });
+
     const execAsync = (bin, args, opts) =>
       new Promise((resolve, reject) => {
         execFile(bin, args, opts, (err, stdout, stderr) => {
@@ -3832,13 +4195,90 @@ export function initSuiteExtensions({
         });
       });
 
+    const gitPhaseLabels = {
+      counting: "正在统计仓库对象...",
+      compressing: "正在准备传输压缩包...",
+      receiving: "正在从 GitHub 下载更新...",
+      resolving: "正在校验仓库增量...",
+      checkout: "正在检出更新文件..."
+    };
+
     try {
       let fetchMethod = "git";
       try {
+        const gitEnv = { ...childEnv, GIT_TERMINAL_PROMPT: "0" };
         await new Promise((resolve, reject) => {
-          execFile("git", ["clone", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: childEnv, timeout: 300000, windowsHide: true }, (err, stdout, stderr) => {
-            if (err) reject(new Error(String(stderr || stdout || err.message).slice(-600)));
-            else resolve(stdout || "");
+          let settled = false;
+          let lastOutput = "";
+          let stderrLineBuf = "";
+          let maxPct = 3;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(stallTimer);
+            clearTimeout(hardTimer);
+            if (err) reject(err);
+            else resolve();
+          };
+          const ch = spawn("git", ["clone", "--progress", "--depth", "1", "--branch", branch, REPO_GIT_URL, tmpDir], { cwd: safeCwd, env: gitEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+          let stallTimer = setTimeout(() => {
+            try { ch.kill(); } catch {}
+            finish(new Error("git clone 无响应超过 90 秒"));
+          }, 90000);
+          const hardTimer = setTimeout(() => {
+            try { ch.kill(); } catch {}
+            finish(new Error("git clone 超过 900 秒总上限"));
+          }, 900000);
+          stallTimer.unref?.();
+          hardTimer.unref?.();
+          const resetStall = () => {
+            clearTimeout(stallTimer);
+            stallTimer = setTimeout(() => {
+              try { ch.kill(); } catch {}
+              finish(new Error("git clone 无响应超过 90 秒"));
+            }, 90000);
+            stallTimer.unref?.();
+          };
+          ch.stdout?.on("data", (chunk) => {
+            resetStall();
+            lastOutput = (lastOutput + chunk.toString("utf8")).slice(-1200);
+          });
+          ch.stderr?.on("data", (chunk) => {
+            resetStall();
+            const txt = chunk.toString("utf8");
+            lastOutput = (lastOutput + txt).slice(-1200);
+            stderrLineBuf += txt;
+            const parts = stderrLineBuf.split(/[\r\n]+/);
+            stderrLineBuf = parts.pop() || "";
+            for (const line of parts) {
+              const parsed = parseGitCloneProgressLine(line);
+              if (!parsed) continue;
+              maxPct = Math.max(maxPct, parsed.overallPct);
+              const stage = parsed.phase === "checkout" ? "extracting" : "downloading";
+              patchUpdateProgress({
+                stage,
+                method: "git",
+                percent: maxPct,
+                indeterminate: false,
+                downloadedBytes: parsed.receivedBytes > 0 ? parsed.receivedBytes : updateProgress.downloadedBytes,
+                totalBytes: estimatedTotalBytes,
+                isEstimated: true,
+                speedBps: parsed.speedBps > 0 ? parsed.speedBps : updateProgress.speedBps,
+                etaSeconds:
+                  parsed.phase === "receiving" && parsed.speedBps > 0 && estimatedTotalBytes > (parsed.receivedBytes || updateProgress.downloadedBytes)
+                    ? Math.ceil((estimatedTotalBytes - (parsed.receivedBytes || updateProgress.downloadedBytes)) / parsed.speedBps)
+                    : null,
+                phaseLabel: gitPhaseLabels[parsed.phase] || "正在从 GitHub 下载更新...",
+                detail: parsed.phase === "checkout" && parsed.total > 0
+                  ? `${parsed.current} / ${parsed.total} 文件`
+                  : (parsed.phasePct > 0 ? `${parsed.phasePct}%` : "")
+              });
+            }
+          });
+          ch.on("error", (err) => finish(err));
+          ch.on("close", (code) => {
+            if (code === 0) finish(null);
+            else finish(new Error((lastOutput || `git clone exited with code ${code}`).slice(-600)));
           });
         });
       } catch (gitErr) {
@@ -3846,6 +4286,19 @@ export function initSuiteExtensions({
         appendHubBootLog(`update git clone fallback (${gitErr instanceof Error ? gitErr.message : String(gitErr)})`);
         try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
         fs.mkdirSync(tmpDir, { recursive: true });
+        patchUpdateProgress({
+          stage: "connecting",
+          method: "curl",
+          percent: 5,
+          indeterminate: true,
+          downloadedBytes: 0,
+          totalBytes: estimatedTotalBytes,
+          isEstimated: true,
+          speedBps: 0,
+          etaSeconds: null,
+          phaseLabel: "正在切换归档高速通道...",
+          detail: ""
+        });
         const encBranch = encodeURIComponent(branch);
         const archiveUrls = process.platform === "win32"
           ? [
@@ -3860,32 +4313,185 @@ export function initSuiteExtensions({
         let lastDlErr = null;
         for (const url of archiveUrls) {
           try {
+            try { fs.rmSync(archivePath, { force: true }); } catch {}
             const curlBin = process.platform === "win32" ? "curl.exe" : "curl";
             const curlArgs = process.platform === "win32"
-              ? ["-fsSL", "--ssl-no-revoke", "--max-time", "180", "-o", archivePath, url]
-              : ["-fsSL", "--max-time", "180", "-o", archivePath, url];
-            await execAsync(curlBin, curlArgs, { cwd: safeCwd, env: childEnv, timeout: 185000, windowsHide: true });
+              ? ["-fsSL", "--ssl-no-revoke", "--connect-timeout", "20", "--speed-limit", "10240", "--speed-time", "45", "--max-time", "900", "-o", archivePath, url]
+              : ["-fsSL", "--connect-timeout", "20", "--speed-limit", "10240", "--speed-time", "45", "--max-time", "900", "-o", archivePath, url];
+            await new Promise((resolve, reject) => {
+              let settled = false;
+              let stderrTail = "";
+              let lastSize = 0;
+              let lastGrowthAt = Date.now();
+              const samples = [];
+              const finish = (err) => {
+                if (settled) return;
+                settled = true;
+                clearInterval(pollTimer);
+                clearTimeout(hardTimer);
+                if (err) reject(err);
+                else resolve();
+              };
+              const ch = spawn(curlBin, curlArgs, { cwd: safeCwd, env: childEnv, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+              ch.stderr?.on("data", (d) => {
+                stderrTail = (stderrTail + d.toString("utf8")).slice(-600);
+              });
+              const pollTimer = setInterval(() => {
+                let sz = 0;
+                try {
+                  if (fs.existsSync(archivePath)) sz = fs.statSync(archivePath).size;
+                } catch {}
+                const now = Date.now();
+                if (sz > lastSize) {
+                  lastSize = sz;
+                  lastGrowthAt = now;
+                } else if (now - lastGrowthAt > 65000) {
+                  try { ch.kill(); } catch {}
+                  finish(new Error("curl 下载停滞超过 65 秒（文件未继续增长）"));
+                  return;
+                }
+                samples.push({ t: now, bytes: sz });
+                while (samples.length > 2 && now - samples[0].t > 3000) samples.shift();
+                const first = samples[0];
+                const dt = (now - first.t) / 1000;
+                const speedBps = dt >= 0.25 && sz >= first.bytes ? Math.round((sz - first.bytes) / dt) : 0;
+                const prog = computeArchiveDownloadProgress({
+                  downloadedBytes: sz,
+                  contentLengthBytes: 0,
+                  estimatedTotalBytes,
+                  speedBps,
+                  basePct: 6,
+                  spanPct: 72
+                });
+                patchUpdateProgress({
+                  stage: "downloading",
+                  method: "curl",
+                  ...prog,
+                  phaseLabel: "正在下载更新归档...",
+                  detail: ""
+                });
+              }, 300);
+              const hardTimer = setTimeout(() => {
+                try { ch.kill(); } catch {}
+                finish(new Error("curl 下载超过 910 秒总上限"));
+              }, 910000);
+              pollTimer.unref?.();
+              hardTimer.unref?.();
+              ch.on("error", (err) => finish(err));
+              ch.on("close", (code) => {
+                if (code === 0) finish(null);
+                else finish(new Error((stderrTail || `curl exited with code ${code}`).slice(-600)));
+              });
+            });
+            if (!fs.existsSync(archivePath) || fs.statSync(archivePath).size < 1024) {
+              throw new Error("下载到的更新归档为空或不完整");
+            }
             downloaded = true;
             break;
           } catch (cErr) {
+            try { fs.rmSync(archivePath, { force: true }); } catch {}
             lastDlErr = cErr;
           }
           try {
+            try { fs.rmSync(archivePath, { force: true }); } catch {}
             const ac = typeof AbortController === "function" ? new AbortController() : null;
-            const tm = ac ? setTimeout(() => { try { ac.abort(); } catch {} }, 300000) : null;
+            let stallTimer = null;
+            let hardTimer = null;
+            const armStall = () => {
+              if (!ac) return;
+              if (stallTimer) clearTimeout(stallTimer);
+              stallTimer = setTimeout(() => {
+                try { ac.abort(new Error("下载流停滞超过 45 秒")); } catch {}
+              }, 45000);
+              stallTimer.unref?.();
+            };
+            if (ac) {
+              armStall();
+              hardTimer = setTimeout(() => {
+                try { ac.abort(new Error("下载流超过 900 秒总上限")); } catch {}
+              }, 900000);
+              hardTimer.unref?.();
+            }
             try {
               const resp = await fetch(url, { redirect: "follow", signal: ac ? ac.signal : undefined });
               if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-              const buf = Buffer.from(await resp.arrayBuffer());
-              if (buf.length < 1024) throw new Error(`archive too small (${buf.length}B)`);
-              fs.writeFileSync(archivePath, buf);
+              if (!resp.body || typeof resp.body.getReader !== "function") {
+                throw new Error("当前运行时不支持流式下载响应");
+              }
+              const contentLengthBytes = Number(resp.headers?.get("content-length")) || 0;
+              const reader = resp.body.getReader();
+              const outStream = fs.createWriteStream(archivePath);
+              let streamErr = null;
+              outStream.on("error", (err) => { streamErr = err; });
+              let downloadedBytes = 0;
+              let lastReportAt = 0;
+              const samples = [];
+              try {
+                while (true) {
+                  armStall();
+                  const { done, value } = await reader.read();
+                  if (done) break;
+                  if (streamErr) throw streamErr;
+                  if (value && value.byteLength > 0) {
+                    const bufChunk = Buffer.from(value);
+                    if (!outStream.write(bufChunk)) {
+                      await new Promise((resWrite, rejWrite) => {
+                        const onDrain = () => { cleanup(); resWrite(); };
+                        const onErr = (e) => { cleanup(); rejWrite(e); };
+                        const cleanup = () => {
+                          outStream.removeListener("drain", onDrain);
+                          outStream.removeListener("error", onErr);
+                        };
+                        outStream.once("drain", onDrain);
+                        outStream.once("error", onErr);
+                      });
+                    }
+                    downloadedBytes += bufChunk.length;
+                    const now = Date.now();
+                    samples.push({ t: now, bytes: downloadedBytes });
+                    while (samples.length > 2 && now - samples[0].t > 3000) samples.shift();
+                    if (now - lastReportAt >= 250) {
+                      lastReportAt = now;
+                      const first = samples[0];
+                      const dt = (now - first.t) / 1000;
+                      const speedBps = dt >= 0.25 && downloadedBytes >= first.bytes ? Math.round((downloadedBytes - first.bytes) / dt) : 0;
+                      const prog = computeArchiveDownloadProgress({
+                        downloadedBytes,
+                        contentLengthBytes,
+                        estimatedTotalBytes,
+                        speedBps,
+                        basePct: 6,
+                        spanPct: 72
+                      });
+                      patchUpdateProgress({
+                        stage: "downloading",
+                        method: "node-fetch",
+                        ...prog,
+                        phaseLabel: "正在流式下载更新归档...",
+                        detail: ""
+                      });
+                    }
+                  }
+                }
+                await new Promise((resEnd, rejEnd) => {
+                  outStream.end((err) => (err ? rejEnd(err) : resEnd()));
+                });
+                if (streamErr) throw streamErr;
+              } catch (rwErr) {
+                try { outStream.destroy(); } catch {}
+                try { reader.cancel?.(); } catch {}
+                throw rwErr;
+              }
+              if (downloadedBytes < 1024) throw new Error(`archive too small (${downloadedBytes}B)`);
               fetchMethod = "node-fetch";
               downloaded = true;
               break;
             } finally {
-              if (tm) clearTimeout(tm);
+              if (stallTimer) clearTimeout(stallTimer);
+              if (hardTimer) clearTimeout(hardTimer);
             }
           } catch (fErr) {
+            try { fs.rmSync(archivePath, { force: true }); } catch {}
             lastDlErr = fErr;
           }
         }
@@ -3893,12 +4499,21 @@ export function initSuiteExtensions({
           throw new Error(`下载更新归档失败：${lastDlErr instanceof Error ? lastDlErr.message : String(lastDlErr)}`);
         }
 
+        patchUpdateProgress({
+          stage: "extracting",
+          percent: 80,
+          indeterminate: true,
+          speedBps: 0,
+          etaSeconds: null,
+          phaseLabel: "正在解压更新归档...",
+          detail: ""
+        });
         if (process.platform === "win32") {
           try {
             await execAsync("tar.exe", ["-xf", archivePath, "--strip-components=1", "-C", tmpDir], {
               cwd: safeCwd,
               env: childEnv,
-              timeout: 30000,
+              timeout: 180000,
               windowsHide: true
             });
           } catch {
@@ -3911,17 +4526,24 @@ export function initSuiteExtensions({
                 "-Command",
                 `Expand-Archive -LiteralPath '${escPs(archivePath)}' -DestinationPath '${escPs(tmpDir)}' -Force; $sub = Get-ChildItem -LiteralPath '${escPs(tmpDir)}' -Directory | Select-Object -First 1; if ($sub) { Get-ChildItem -LiteralPath $sub.FullName -Force | Move-Item -Destination '${escPs(tmpDir)}' -Force; Remove-Item -LiteralPath $sub.FullName -Force }`
               ],
-              { cwd: safeCwd, env: childEnv, timeout: 180000, windowsHide: true }
+              { cwd: safeCwd, env: childEnv, timeout: 240000, windowsHide: true }
             );
           }
         } else {
           await execAsync("tar", ["-xzf", archivePath, "--strip-components=1", "-C", tmpDir], {
             cwd: safeCwd,
             env: childEnv,
-            timeout: 30000,
+            timeout: 180000,
             windowsHide: true
           });
         }
+        patchUpdateProgress({
+          stage: "extracting",
+          percent: 86,
+          indeterminate: false,
+          phaseLabel: "正在校验更新包完整性...",
+          detail: ""
+        });
       }
 
       const newVer = readJsonSafe(path.join(tmpDir, "version.json"), null);
@@ -3929,6 +4551,17 @@ export function initSuiteExtensions({
       if (!newVer || !newVer.version || !fs.existsSync(srcCustomJs)) {
         throw new Error("拉取到的更新包不完整（缺少 version.json 或 custom.js），请稍后重试");
       }
+
+      patchUpdateProgress({
+        stage: "staging",
+        percent: 87,
+        indeterminate: false,
+        speedBps: 0,
+        etaSeconds: null,
+        targetVersion: newVer.version,
+        phaseLabel: "正在热注入样式与脚本...",
+        detail: `v${newVer.version}`
+      });
 
       // 第一阶段：仅热写样式/脚本/词典并触发宿主实时热注入；suite-version.json 留待 Worker 校验 3 扩展完整落盘后再提交，杜绝「假已最新」
       const normData = path.resolve(dataDir);
@@ -3970,12 +4603,23 @@ export function initSuiteExtensions({
         } catch {}
       }
 
-      writeJsonSafe(syncStatusFile, { state: "syncing", targetVersion: newVer.version, startedAt: Date.now() });
-      lastUpdateCompletedAt = Date.now();
+      const syncInitNow = Date.now();
+      writeJsonSafe(syncStatusFile, {
+        state: "syncing",
+        stage: "syncing",
+        percent: 90,
+        copiedFiles: 0,
+        totalFiles: 0,
+        currentPlugin: "",
+        targetVersion: newVer.version,
+        startedAt: syncInitNow,
+        updatedAt: syncInitNow
+      });
+      lastUpdateCompletedAt = syncInitNow;
       const st = readJsonSafe(updateStateFile, {});
-      writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: Date.now(), dismissedVersion: "" });
+      writeJsonSafe(updateStateFile, { ...st, lastRemote: newVer, lastCheckedAt: syncInitNow, dismissedVersion: "" });
       cachedRemote = newVer;
-      lastRemoteCheckAt = Date.now();
+      lastRemoteCheckAt = syncInitNow;
 
       if (typeof reloadAll === "function") {
         try { await reloadAll(); } catch {}
@@ -4013,9 +4657,7 @@ export function initSuiteExtensions({
       bg.unref();
       const detachedLaunched = true;
 
-      appendHubBootLog(`update stage1 ok via=${fetchMethod} version=${newVer.version} detached=${detachedLaunched}`);
-      setTimeout(() => { updateInProgress = false; }, 2500).unref?.();
-      return {
+      const stage1Res = {
         ok: true,
         updatedTo: newVer.version,
         syncing: true,
@@ -4023,6 +4665,23 @@ export function initSuiteExtensions({
         via: fetchMethod,
         log: "样式已热生效，后台正在原子同步并校验 3 个扩展落盘"
       };
+      patchUpdateProgress({
+        active: true,
+        stage: "syncing",
+        percent: 90,
+        indeterminate: false,
+        copiedFiles: 0,
+        totalFiles: 0,
+        currentPlugin: "",
+        targetVersion: newVer.version,
+        phaseLabel: "正在原子同步并校验 3 个扩展...",
+        detail: `v${newVer.version}`,
+        result: stage1Res
+      });
+
+      appendHubBootLog(`update stage1 ok via=${fetchMethod} version=${newVer.version} detached=${detachedLaunched}`);
+      setTimeout(() => { updateInProgress = false; }, 2500).unref?.();
+      return stage1Res;
     } catch (err) {
       updateInProgress = false;
       try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
@@ -4030,7 +4689,27 @@ export function initSuiteExtensions({
       try { fs.rmSync(workerPath, { force: true }); } catch {}
       try { fs.rmSync(jobPath, { force: true }); } catch {}
       const msg = err instanceof Error ? err.message : String(err);
-      writeJsonSafe(syncStatusFile, { state: "error", ok: false, error: msg, finishedAt: Date.now() });
+      const now = Date.now();
+      writeJsonSafe(syncStatusFile, {
+        state: "error",
+        stage: "error",
+        ok: false,
+        targetVersion: updateProgress.targetVersion || targetHintVer,
+        error: msg,
+        finishedAt: now,
+        updatedAt: now
+      });
+      patchUpdateProgress({
+        active: false,
+        stage: "error",
+        indeterminate: false,
+        speedBps: 0,
+        etaSeconds: null,
+        phaseLabel: "更新未完成",
+        detail: msg,
+        error: msg,
+        finishedAt: now
+      });
       appendHubBootLog(`update failed: ${msg}`);
       const hint = msg.includes("Unable to read current working directory")
         ? "（当前 Sidecar 工作目录已失效，请重启一次 Antigravity 或在仓库目录执行一次 bash install-mac.sh 后重试）"
@@ -4051,6 +4730,55 @@ export function initSuiteExtensions({
       return await checkSuiteUpdate({ force: true });
     }
     if (action === "update") {
+      if (body?.async === true) {
+        if (isUpdateCurrentlyRunning()) {
+          return {
+            ok: true,
+            accepted: true,
+            alreadyRunning: true,
+            updating: true,
+            progress: getUpdateProgressSnapshot()
+          };
+        }
+        const local = getLocalVersionInfo();
+        const stateSnap = readJsonSafe(updateStateFile, {});
+        const targetHintVer = String(cachedRemote?.version || stateSnap?.lastRemote?.version || local?.version || "");
+        const estimatedTotalBytes = Number(
+          cachedRemote?.archiveSizeBytes ||
+          stateSnap?.lastRemote?.archiveSizeBytes ||
+          local?.archiveSizeBytes ||
+          376644742
+        );
+        patchUpdateProgress({
+          active: true,
+          stage: "connecting",
+          method: "",
+          percent: 2,
+          indeterminate: true,
+          downloadedBytes: 0,
+          totalBytes: estimatedTotalBytes,
+          isEstimated: true,
+          speedBps: 0,
+          etaSeconds: null,
+          copiedFiles: 0,
+          totalFiles: 0,
+          currentPlugin: "",
+          phaseLabel: "正在连接 GitHub...",
+          detail: targetHintVer ? `目标 v${targetHintVer}` : "",
+          targetVersion: targetHintVer,
+          startedAt: Date.now(),
+          finishedAt: 0,
+          error: "",
+          result: null
+        });
+        runOneClickUpdate().catch(() => {});
+        return {
+          ok: true,
+          accepted: true,
+          updating: true,
+          progress: getUpdateProgressSnapshot()
+        };
+      }
       return await runOneClickUpdate();
     }
     return { ok: false, error: `未知操作: ${action}` };
@@ -5735,6 +6463,8 @@ ${relaunchLine}
         result = setGuardrailsTier(bodyObj.tier);
       } else if (urlObj.pathname === "/api/suite-update" && req.method === "GET") {
         result = await checkSuiteUpdate({ force: urlObj.searchParams.get("force") === "1" });
+      } else if (urlObj.pathname === "/api/suite-update/progress" && req.method === "GET") {
+        result = { ok: true, ...getUpdateProgressSnapshot() };
       } else if (urlObj.pathname === "/api/suite-update/action" && req.method === "POST") {
         result = await handleUpdateAction(bodyObj);
       } else if (urlObj.pathname === "/api/suite-quota" && req.method === "GET") {
@@ -5853,6 +6583,7 @@ ${relaunchLine}
     res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(result));
   });
+  bridgeServer.requestTimeout = 0;
 
   let bridgeClosed = false;
   const bridgeCandidatePorts = isBridgeTestEnv ? [0] : [51989, 51989, 51990, 51991, 51992, 51993, 0];
@@ -5917,6 +6648,7 @@ ${relaunchLine}
     Oe.api("/api/launch-cli", (e) => launchAgyCli(parseBody(e)), "POST");
 
     Oe.api("/api/suite-update", async (e) => await checkSuiteUpdate({ force: e?.force === "1" || e?.force === true }), "GET");
+    Oe.api("/api/suite-update/progress", () => ({ ok: true, ...getUpdateProgressSnapshot() }), "GET");
     Oe.api("/api/suite-update/action", async (e) => await handleUpdateAction(parseBody(e)), "POST");
 
     Oe.api("/api/suite-quota", async (e, req) => {

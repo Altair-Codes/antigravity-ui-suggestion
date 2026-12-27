@@ -19,7 +19,12 @@ import {
   createCrossPlatformKeychainExec,
   syncStandaloneTokenFileIfPresent
 } from "../plugins/gravity-hub/sidecars/dashboard/win-keyring.mjs";
-import { initSuiteExtensions, buildDetachedSyncWorkerSource } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
+import {
+  initSuiteExtensions,
+  buildDetachedSyncWorkerSource,
+  parseGitCloneProgressLine,
+  computeArchiveDownloadProgress
+} from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
 
 function makePayload(email, tokenSuffix = "tok") {
   const json = JSON.stringify({
@@ -4000,6 +4005,198 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.equal(sbF.querySelectorAll("[data-nb-sb-drop-slot-misaligned]").length, 0);
   assert.equal(guideF.style.display, "none");
   assert.equal(guideF.style.opacity, "0");
+});
+
+test("Hot-update stall-safe timeouts, streaming fetch, real-time progress API, worker file progress, and dual-UI progress bar stay wired", async () => {
+  // 1. 纯函数单测：git clone --progress 解析
+  const pCount = parseGitCloneProgressLine("remote: Counting objects:  42% (21/50)");
+  assert.equal(pCount.phase, "counting");
+  assert.equal(pCount.phasePct, 42);
+  assert.ok(pCount.overallPct >= 3 && pCount.overallPct <= 5);
+
+  const pComp = parseGitCloneProgressLine("remote: Compressing objects: 100% (30/30), done.");
+  assert.equal(pComp.phase, "compressing");
+  assert.equal(pComp.phasePct, 100);
+  assert.equal(pComp.overallPct, 6);
+
+  const pRecv = parseGitCloneProgressLine("Receiving objects:  50% (120/240), 12.50 MiB | 1.50 MiB/s");
+  assert.equal(pRecv.phase, "receiving");
+  assert.equal(pRecv.phasePct, 50);
+  assert.equal(pRecv.current, 120);
+  assert.equal(pRecv.total, 240);
+  assert.equal(pRecv.receivedBytes, Math.round(12.5 * 1024 * 1024));
+  assert.equal(pRecv.speedBps, Math.round(1.5 * 1024 * 1024));
+  assert.equal(pRecv.overallPct, 40);
+
+  const pRecvKiB = parseGitCloneProgressLine("Receiving objects:  10% (2/20), 512.00 KiB | 256.00 KiB/s");
+  assert.equal(pRecvKiB.receivedBytes, 512 * 1024);
+  assert.equal(pRecvKiB.speedBps, 256 * 1024);
+
+  const pRes = parseGitCloneProgressLine("Resolving deltas: 75% (15/20)");
+  assert.equal(pRes.phase, "resolving");
+  assert.equal(pRes.overallPct, 77);
+
+  const pOut = parseGitCloneProgressLine("Updating files:  50% (100/200)");
+  assert.equal(pOut.phase, "checkout");
+  assert.equal(pOut.current, 100);
+  assert.equal(pOut.total, 200);
+  assert.equal(pOut.overallPct, 82);
+
+  assert.equal(parseGitCloneProgressLine("Cloning into 'foo'..."), null);
+
+  // 2. 纯函数单测：归档下载进度与 ETA
+  const exactProg = computeArchiveDownloadProgress({
+    downloadedBytes: 500,
+    contentLengthBytes: 1000,
+    estimatedTotalBytes: 2000,
+    speedBps: 100
+  });
+  assert.equal(exactProg.isEstimated, false);
+  assert.equal(exactProg.indeterminate, false);
+  assert.equal(exactProg.totalBytes, 1000);
+  assert.equal(exactProg.percent, 42);
+  assert.equal(exactProg.etaSeconds, 5);
+
+  const estCapProg = computeArchiveDownloadProgress({
+    downloadedBytes: 5000,
+    contentLengthBytes: 0,
+    estimatedTotalBytes: 1000,
+    speedBps: 100
+  });
+  assert.equal(estCapProg.isEstimated, true);
+  assert.equal(estCapProg.indeterminate, false);
+  assert.equal(estCapProg.percent, 6 + Math.round(0.96 * 72));
+  assert.equal(estCapProg.etaSeconds, null);
+
+  const indetProg = computeArchiveDownloadProgress({
+    downloadedBytes: 100,
+    contentLengthBytes: 0,
+    estimatedTotalBytes: 0,
+    speedBps: 0
+  });
+  assert.equal(indetProg.indeterminate, true);
+  assert.equal(indetProg.percent, 6);
+
+  // 3. 静态断言：防停滞超时、流式 node-fetch 与双端进度 API
+  const extSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs"), "utf8");
+  for (const needle of [
+    '"--connect-timeout"',
+    '"--speed-limit"',
+    '"--speed-time"',
+    '"--max-time", "900"',
+    "GIT_TERMINAL_PROMPT",
+    "resp.body.getReader()",
+    "timeout: 180000",
+    "timeout: 240000",
+    "/api/suite-update/progress",
+    "body?.async === true",
+    "bridgeServer.requestTimeout = 0"
+  ]) {
+    assert.ok(extSrc.includes(needle), `suite-extensions.mjs missing ${needle}`);
+  }
+  assert.ok(!extSrc.includes("resp.arrayBuffer()"), "archive download must stream instead of buffering via resp.arrayBuffer()");
+
+  // 4. 真实 HTTP 接口校验：/api/suite-update/progress 与 /api/suite-update 含 updateProgress
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "ag-upd-prog-"));
+  const dataDir = path.join(sandbox, "data");
+  const pluginRoot = path.join(sandbox, "plugins", "gravity-hub");
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.mkdirSync(path.join(pluginRoot, "sidecars/dashboard/user"), { recursive: true });
+  fs.writeFileSync(path.join(pluginRoot, "plugin.json"), JSON.stringify({ name: "gravity-hub", version: "2.2.44" }));
+  fs.writeFileSync(path.join(dataDir, "suite-version.json"), JSON.stringify({ version: "2.2.44" }));
+  const ext = initSuiteExtensions({ dataDir, pluginRoot, appDataDir: sandbox });
+  try {
+    await ext.waitReady();
+    const info = ext.getBridgeInfo();
+    assert.ok(info && info.origin && info.token, "bridgeServer must expose origin and token");
+    const progResp = await fetch(`${info.origin}/api/suite-update/progress`, {
+      headers: { "X-Suite-Token": info.token }
+    });
+    assert.equal(progResp.status, 200);
+    const progJson = await progResp.json();
+    assert.equal(progJson.ok, true);
+    assert.equal(progJson.active, false);
+    assert.equal(progJson.stage, "idle");
+    assert.equal(progJson.percent, 0);
+
+    const updResp = await fetch(`${info.origin}/api/suite-update`, {
+      headers: { "X-Suite-Token": info.token }
+    });
+    assert.equal(updResp.status, 200);
+    const updJson = await updResp.json();
+    assert.ok(updJson.updateProgress && updJson.updateProgress.stage === "idle", "/api/suite-update must return updateProgress");
+
+    // 5. Detached Worker 落盘文件进度验证
+    const tmpHome = path.join(sandbox, "home");
+    const pluginsDst = path.join(tmpHome, ".gemini", "config", "plugins");
+    const workerData = path.join(sandbox, "wdata");
+    const srcTmpDir = path.join(sandbox, "src-repo");
+    const workerPath = path.join(sandbox, "worker.cjs");
+    const jobPath = path.join(sandbox, "job.json");
+    const syncStatusFile = path.join(workerData, "suite-sync-status.json");
+    const versionFile = path.join(workerData, "suite-version.json");
+    const scMap = [
+      ["gravity-explorer", "sidecars/panel"],
+      ["gravity-vault", "sidecars/dock"],
+      ["gravity-hub", "sidecars/dashboard"]
+    ];
+    for (const [p, relDir] of scMap) {
+      const sDir = path.join(srcTmpDir, "plugins", p, relDir);
+      fs.mkdirSync(sDir, { recursive: true });
+      fs.writeFileSync(path.join(srcTmpDir, "plugins", p, "plugin.json"), JSON.stringify({ name: p, version: "2.2.45" }));
+      fs.writeFileSync(path.join(sDir, "sidecar.json"), JSON.stringify({ command: "node", args: ["main.mjs"] }));
+      fs.writeFileSync(path.join(sDir, "main.mjs"), "// 2.2.45");
+      if (p === "gravity-hub") fs.writeFileSync(path.join(sDir, "index.html"), "<span>v2.2.45</span>");
+    }
+    fs.mkdirSync(path.join(srcTmpDir, "plugin_data", "gravity-hub"), { recursive: true });
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.css"), "/* 2.2.45 */");
+    fs.writeFileSync(path.join(srcTmpDir, "plugin_data", "gravity-hub", "custom.js"), "// 2.2.45");
+    fs.writeFileSync(workerPath, buildDetachedSyncWorkerSource(), "utf8");
+    fs.writeFileSync(jobPath, JSON.stringify({
+      tmpDir: srcTmpDir,
+      archivePath: path.join(sandbox, "none.zip"),
+      workerPath,
+      pluginsDst,
+      homeDir: tmpHome,
+      appDataDir: sandbox,
+      hotTargetDirs: [workerData],
+      versionFile,
+      syncStatusFile,
+      bootLogFile: path.join(sandbox, "boot.log"),
+      targetVersion: "2.2.45",
+      newVer: { version: "2.2.45" },
+      delayMs: 0,
+      allowScriptFallback: false
+    }));
+    execFileSync(process.execPath, [workerPath, jobPath], { encoding: "utf8", timeout: 15000 });
+    const wStatus = JSON.parse(fs.readFileSync(syncStatusFile, "utf8"));
+    assert.equal(wStatus.stage, "done");
+    assert.equal(wStatus.percent, 100);
+    assert.equal(wStatus.totalFiles, 7, "worker totalFiles must exclude sidecar.json (2+2+3=7)");
+    assert.equal(wStatus.copiedFiles, wStatus.totalFiles, "worker must report copiedFiles === totalFiles");
+  } finally {
+    ext.closeBridge?.();
+    fs.rmSync(sandbox, { recursive: true, force: true });
+  }
+
+  // 6. 双端 UI 进度条控件、浅色样式与镜像字节一致性断言
+  const cJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const cCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
+  const uJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  const uCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
+  assert.equal(Buffer.compare(cJsBuf, uJsBuf), 0, "user/custom.js mirror must stay byte-identical");
+  assert.equal(Buffer.compare(cCssBuf, uCssBuf), 0, "user/custom.css mirror must stay byte-identical");
+
+  const cJs = cJsBuf.toString("utf8");
+  const cCss = cCssBuf.toString("utf8");
+  const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const css = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(cJs.includes("ag-ut-progress") && cJs.includes("/api/suite-update/progress") && cJs.includes("async: true"));
+  assert.ok(cCss.includes(".ag-ut-prog-track") && cCss.includes(".ag-ut-prog-fill") && cCss.includes("tabular-nums"));
+  assert.ok(html.includes('id="nb-upd-progress"') && html.includes('id="nb-sys-upd-progress"'));
+  assert.ok(css.includes(".nb-upd-progress") && css.includes('html[data-theme="light"] .nb-upd-progress'));
+  assert.ok(appJs.includes("renderPanelUpdateProgress") && appJs.includes("/api/suite-update/progress") && appJs.includes("async: true"));
 });
 
 

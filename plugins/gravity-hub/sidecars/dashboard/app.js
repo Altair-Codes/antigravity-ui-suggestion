@@ -4244,6 +4244,203 @@
     }
   });
 
+  let panelUpdatePolling = false;
+
+  function fmtUpdBytes(bytes) {
+    const b = Math.max(0, Number(bytes) || 0);
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    if (b >= 1024) return `${(b / 1024).toFixed(0)} KB`;
+    return `${Math.round(b)} B`;
+  }
+
+  function fmtUpdEta(sec) {
+    const s = Number(sec);
+    if (!Number.isFinite(s) || s <= 0) return "";
+    if (s < 60) return `约 ${Math.round(s)}s`;
+    const m = Math.floor(s / 60);
+    const rem = Math.round(s % 60);
+    return `约 ${m}m${String(rem).padStart(2, "0")}s`;
+  }
+
+  function renderPanelUpdateProgress(p) {
+    const containers = [
+      document.getElementById("nb-upd-progress"),
+      document.getElementById("nb-sys-upd-progress")
+    ].filter(Boolean);
+    if (!p || (!p.active && p.stage === "idle")) {
+      for (const el of containers) el.style.display = "none";
+      return;
+    }
+    const stageLabels = {
+      connecting: "正在连接 GitHub...",
+      downloading: "正在下载更新...",
+      extracting: "正在解压更新包...",
+      staging: "正在热注入样式...",
+      syncing: "正在同步 3 个扩展...",
+      done: "更新已完成",
+      error: "更新未完成"
+    };
+    const stage = p.stage || "connecting";
+    const pct = Math.max(0, Math.min(100, Math.round(Number(p.percent) || 0)));
+    const indet = Boolean(p.indeterminate) && stage !== "done" && stage !== "error";
+    let bytesText = "";
+    if (stage === "syncing" && Number(p.totalFiles) > 0) {
+      bytesText = `${p.copiedFiles || 0} / ${p.totalFiles} 文件`;
+    } else if (Number(p.downloadedBytes) > 0 && Number(p.totalBytes) > 0) {
+      bytesText = `${fmtUpdBytes(p.downloadedBytes)} / ${p.isEstimated ? "约 " : ""}${fmtUpdBytes(p.totalBytes)}`;
+    } else if (Number(p.downloadedBytes) > 0) {
+      bytesText = `已下载 ${fmtUpdBytes(p.downloadedBytes)}`;
+    } else {
+      bytesText = p.detail || "";
+    }
+    const speedParts = [];
+    if (Number(p.speedBps) > 0) speedParts.push(`${fmtUpdBytes(p.speedBps)}/s`);
+    const eta = fmtUpdEta(p.etaSeconds);
+    if (eta && stage !== "done" && stage !== "error") speedParts.push(`剩余 ${eta}`);
+    else if (Number(p.elapsedMs) >= 1000 && stage !== "done") speedParts.push(`已用时 ${Math.floor(Number(p.elapsedMs) / 1000)}s`);
+    const speedText = speedParts.join(" · ");
+
+    for (const el of containers) {
+      el.style.display = "block";
+      el.dataset.state = stage;
+      const stEl = el.querySelector(".nb-upd-prog-stage");
+      const pcEl = el.querySelector(".nb-upd-prog-pct");
+      const trEl = el.querySelector(".nb-upd-prog-track");
+      const flEl = el.querySelector(".nb-upd-prog-fill");
+      const btEl = el.querySelector(".nb-upd-prog-bytes");
+      const spEl = el.querySelector(".nb-upd-prog-speed");
+      if (stEl) stEl.textContent = p.phaseLabel || stageLabels[stage] || "正在同步更新...";
+      if (pcEl) pcEl.textContent = indet ? "..." : `${pct}%`;
+      if (trEl) trEl.setAttribute("aria-valuenow", String(pct));
+      if (flEl) {
+        flEl.dataset.indeterminate = indet ? "1" : "0";
+        flEl.style.width = indet ? "38%" : `${pct}%`;
+      }
+      if (btEl) btEl.textContent = bytesText;
+      if (spEl) spEl.textContent = speedText;
+    }
+
+    if (p.active) {
+      const btnText = indet ? "更新中..." : `更新中 ${pct}%`;
+      for (const b of [document.getElementById("nb-btn-sys-update"), document.getElementById("nb-btn-banner-update")]) {
+        if (b) {
+          b.disabled = true;
+          b.textContent = btnText;
+        }
+      }
+    }
+  }
+
+  function restorePanelUpdateButtons() {
+    for (const b of [document.getElementById("nb-btn-sys-update"), document.getElementById("nb-btn-banner-update")]) {
+      if (b) {
+        b.disabled = false;
+        b.textContent = "立即一键更新";
+      }
+    }
+  }
+
+  async function pollPanelUpdateProgress(targetVerHint, triggerBtn) {
+    if (panelUpdatePolling) return;
+    panelUpdatePolling = true;
+    let targetVer = targetVerHint || latestUpdateInfo?.latestVersion || "";
+    let failCount = 0;
+
+    try {
+      while (true) {
+        await new Promise((res) => setTimeout(res, 450));
+        try {
+          const pr = await apiFetch("/api/suite-update/progress", { method: "GET" });
+          if (!pr.ok) throw new Error(`HTTP ${pr.status}`);
+          const p = await pr.json();
+          failCount = 0;
+          if (p && p.targetVersion) targetVer = p.targetVersion;
+          if (p && (p.active || p.stage === "done" || p.stage === "error")) {
+            renderPanelUpdateProgress(p);
+          }
+          if (p && p.stage === "done") {
+            const chk = await apiFetch("/api/suite-update", { method: "GET" }).catch(() => null);
+            const fresh = chk && chk.ok ? await chk.json().catch(() => null) : null;
+            if (fresh) applyUpdateState(fresh);
+            const doneVer = p.version || targetVer || fresh?.currentVersion || "";
+            showToast(`已完整同步至 v${doneVer}，正在刷新面板...`);
+            setTimeout(() => {
+              try { window.location.reload(); } catch {}
+            }, 300);
+            return;
+          }
+          if (p && p.stage === "error") {
+            showToast(`更新失败：${p.error || "请重试或执行安装脚本"}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
+            return;
+          }
+          if (p && !p.active && p.stage === "idle") {
+            const chk = await apiFetch("/api/suite-update", { method: "GET" });
+            if (chk.ok) {
+              const fresh = await chk.json();
+              if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
+                renderPanelUpdateProgress({ active: false, stage: "error", percent: 0, phaseLabel: "更新未完成", detail: fresh.syncStatus.error || "" });
+                showToast(`插件同步未完成：${fresh.syncStatus.error || "请重试或执行安装脚本"}`);
+                applyUpdateState(fresh);
+                return;
+              }
+              if (
+                fresh &&
+                fresh.ok &&
+                (fresh.syncedPluginVersion === targetVer ||
+                  (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer) ||
+                  !fresh.hasUpdate)
+              ) {
+                renderPanelUpdateProgress({ active: false, stage: "done", percent: 100, phaseLabel: "更新已完成", detail: `v${fresh.currentVersion || targetVer}` });
+                applyUpdateState(fresh);
+                showToast(`已完整同步至 v${fresh.currentVersion || targetVer}，正在刷新面板...`);
+                setTimeout(() => {
+                  try { window.location.reload(); } catch {}
+                }, 300);
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          failCount++;
+          if (failCount >= 3) {
+            try {
+              const chk = await apiFetch("/api/suite-update", { method: "GET" });
+              if (chk.ok) {
+                const fresh = await chk.json();
+                applyUpdateState(fresh);
+                if (
+                  fresh &&
+                  fresh.ok &&
+                  (fresh.syncedPluginVersion === targetVer ||
+                    (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer) ||
+                    !fresh.hasUpdate)
+                ) {
+                  showToast(`已同步至 v${fresh.currentVersion || targetVer}，正在刷新面板...`);
+                  setTimeout(() => {
+                    try { window.location.reload(); } catch {}
+                  }, 300);
+                  return;
+                }
+              }
+            } catch {}
+          }
+          if (failCount >= 12) {
+            renderPanelUpdateProgress({ active: false, stage: "error", percent: 0, phaseLabel: "更新未完成", detail: (err && err.message) || "连接中断或超时" });
+            showToast(`更新失败：${(err && err.message) || "连接中断或超时"}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
+            return;
+          }
+        }
+      }
+    } finally {
+      panelUpdatePolling = false;
+      restorePanelUpdateButtons();
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = "立即一键更新";
+      }
+    }
+  }
+
   function applyUpdateState(info) {
     if (!info || !info.ok) return;
     latestUpdateInfo = info;
@@ -4273,7 +4470,7 @@
       sysUpdBtn.style.display = info.hasUpdate ? "inline-flex" : "none";
     }
     if (banner) {
-      if (info.shouldNotify) {
+      if (info.shouldNotify || (info.updateProgress && info.updateProgress.active)) {
         banner.style.display = "block";
         banner.dataset.ver = info.latestVersion;
         const tag = document.getElementById("nb-upd-ver-tag");
@@ -4283,6 +4480,10 @@
       } else {
         banner.style.display = "none";
       }
+    }
+    if (info.updateProgress && info.updateProgress.active && !panelUpdatePolling) {
+      renderPanelUpdateProgress(info.updateProgress);
+      pollPanelUpdateProgress(info.updateProgress.targetVersion || info.latestVersion, sysUpdBtn);
     }
   }
 
@@ -4305,80 +4506,44 @@
   }
 
   async function performOneClickUpdate(btn) {
-    const startedAt = Date.now();
-    let timerId = null;
+    if (panelUpdatePolling) return;
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "同步更新中 (0s)...";
-      timerId = setInterval(() => {
-        const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
-        btn.textContent = `同步更新中 (${sec}s)...`;
-      }, 1000);
+      btn.textContent = "更新中...";
     }
+    renderPanelUpdateProgress({
+      active: true,
+      stage: "connecting",
+      percent: 2,
+      indeterminate: true,
+      phaseLabel: "正在连接 GitHub...",
+      detail: latestUpdateInfo?.latestVersion ? `目标 v${latestUpdateInfo.latestVersion}` : ""
+    });
     try {
       const r = await apiFetch("/api/suite-update/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update" })
+        body: JSON.stringify({ action: "update", async: true })
       });
       const j = await r.json();
-      if (j.ok) {
-        const targetVer = j.updatedTo;
-        if (btn) btn.textContent = "校验落盘同步中...";
-        showToast(`样式已热生效，正在校验 3 个扩展落盘至 v${targetVer}...`);
-        if (timerId) { clearInterval(timerId); timerId = null; }
-        let verified = false;
-        for (let attempt = 0; attempt < 30; attempt++) {
-          await new Promise((res) => setTimeout(res, 500));
-          try {
-            const chk = await apiFetch("/api/suite-update", { method: "GET" });
-            if (!chk.ok) continue;
-            const fresh = await chk.json();
-            if (fresh && fresh.syncStatus && fresh.syncStatus.state === "error") {
-              showToast(`插件同步未完成：${fresh.syncStatus.error || "请重试或执行安装脚本"}`);
-              applyUpdateState(fresh);
-              return;
-            }
-            if (
-              fresh &&
-              fresh.ok &&
-              (fresh.syncedPluginVersion === targetVer ||
-                (fresh.syncStatus && fresh.syncStatus.state === "done" && fresh.syncStatus.version === targetVer))
-            ) {
-              verified = true;
-              applyUpdateState(fresh);
-              break;
-            }
-          } catch {}
-        }
-        if (verified) {
-          showToast(`已完整同步至 v${targetVer}，正在刷新面板...`);
-          setTimeout(() => {
-            try { window.location.reload(); } catch {}
-          }, 300);
-        } else {
-          showToast(`已触发同步至 v${targetVer}，请稍候手动刷新或重启一次客户端核对`);
-        }
-      } else {
-        showToast(`更新失败：${j.error || ""}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
-      }
-    } catch (err) {
-      await new Promise((res) => setTimeout(res, 500));
-      try {
-        const fresh = await (await apiFetch("/api/suite-update", { method: "GET" })).json();
-        applyUpdateState(fresh);
-        if (fresh && fresh.ok && !fresh.hasUpdate) {
-          showToast(`已同步至 v${fresh.currentVersion}，样式已实时热生效`);
+      if (j && j.ok) {
+        if (j.progress) renderPanelUpdateProgress(j.progress);
+        const targetVer = j.progress?.targetVersion || j.updatedTo || latestUpdateInfo?.latestVersion || "";
+        if (j.accepted || j.updating || j.syncing) {
+          await pollPanelUpdateProgress(targetVer, btn);
           return;
         }
-      } catch {}
-      showToast(`更新失败：${(err && err.message) || "连接中断或超时"}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
-    } finally {
-      if (timerId) clearInterval(timerId);
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "立即一键更新";
+        showToast(`已完整同步至 v${targetVer}，正在刷新面板...`);
+        setTimeout(() => {
+          try { window.location.reload(); } catch {}
+        }, 300);
+        return;
       }
+      renderPanelUpdateProgress({ active: false, stage: "error", percent: 0, phaseLabel: "更新未完成", detail: j?.error || "" });
+      showToast(`更新失败：${j?.error || ""}（如果无法热更新，请执行安装脚本手动更新，或让 Antigravity 帮您更新）`);
+      restorePanelUpdateButtons();
+    } catch (err) {
+      await pollPanelUpdateProgress(latestUpdateInfo?.latestVersion || "", btn);
     }
   }
 

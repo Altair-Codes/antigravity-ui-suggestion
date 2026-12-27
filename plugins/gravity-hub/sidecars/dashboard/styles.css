@@ -304,6 +304,109 @@ html[data-theme="light"] .nb-ver-dot {
   gap: 6px;
 }
 
+.nb-upd-progress {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(138, 180, 248, 0.24);
+}
+
+.nb-upd-progress[data-state="error"] {
+  border-color: rgba(242, 139, 130, 0.42);
+  background: rgba(242, 139, 130, 0.09);
+}
+
+.nb-upd-prog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+}
+
+.nb-upd-prog-stage {
+  color: var(--nb-fg);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-upd-prog-pct {
+  color: var(--nb-blue);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.nb-upd-progress[data-state="error"] .nb-upd-prog-pct {
+  color: var(--nb-red);
+}
+
+.nb-upd-prog-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.nb-upd-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ai-gradient);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nb-upd-progress[data-state="error"] .nb-upd-prog-fill {
+  background: var(--nb-red);
+}
+
+.nb-upd-prog-fill[data-indeterminate="1"] {
+  width: 38% !important;
+  animation: nbUpdIndeterminate 1.4s ease-in-out infinite;
+}
+
+.nb-upd-prog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--nb-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.nb-upd-prog-bytes {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nb-upd-prog-speed {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@keyframes nbUpdIndeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nb-upd-prog-fill,
+  .nb-upd-prog-fill[data-indeterminate="1"] {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* 四舱导航 */
 .nb-tabs {
   display: grid;
@@ -2172,6 +2275,36 @@ html[data-theme="light"] .nb-tps-stat-box {
 html[data-theme="light"] .nb-sweep-banner.is-warn {
   background: rgba(251, 188, 4, 0.14);
   border-color: rgba(217, 119, 6, 0.36);
+}
+
+html[data-theme="light"] .nb-upd-progress {
+  background: #f6f8fb;
+  border-color: rgba(26, 115, 232, 0.24);
+}
+
+html[data-theme="light"] .nb-upd-progress[data-state="error"] {
+  background: rgba(217, 48, 37, 0.08);
+  border-color: rgba(217, 48, 37, 0.34);
+}
+
+html[data-theme="light"] .nb-upd-prog-stage {
+  color: #1f1f1f;
+}
+
+html[data-theme="light"] .nb-upd-prog-pct {
+  color: #1a73e8;
+}
+
+html[data-theme="light"] .nb-upd-progress[data-state="error"] .nb-upd-prog-pct {
+  color: #d93025;
+}
+
+html[data-theme="light"] .nb-upd-prog-track {
+  background: rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="light"] .nb-upd-progress[data-state="error"] .nb-upd-prog-fill {
+  background: #d93025;
 }
 
 html[data-theme="light"] .nb-preset-card:hover {

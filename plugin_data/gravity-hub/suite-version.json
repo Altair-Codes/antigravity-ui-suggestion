@@ -1,16 +1,25 @@
 {
-  "version": "2.2.44",
-  "publishedAt": "2026-12-25T21:45:00+08:00",
+  "version": "2.2.45",
+  "publishedAt": "2026-12-27T18:35:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
+  "archiveSizeBytes": 376644742,
   "highlights": [
-    "内置壁纸库全面升级为 200 款 100% 原生真 4K 无黑边超清精选（3840×2160 · 334 MB）：清退全部低于 4K 及上下黑边旧图，新增 100 款「丝袜蕾丝」扩展库与国风/日漫/原神/崩坏/绝区零/游戏/碧蓝·FGO·NIKKE 全 4K 重制；搜索框精简为「搜索角色、作品、元素」，冷启动本地壁纸缓存扩至 300 条并加入纯 JS JPEG SOF 真 4K 自动化测试护栏",
-    "新增三栏一体 Antigravity 窗口壁纸背景与「卡片透明」自由调节：开启启动动画后可在引力中枢按需开启壁纸背景（默认关闭，移除纯色着色入口），引力中枢嵌入宿主时自动切为 passthrough 全透明单图无缝贯穿左侧栏、中央对话流与右侧中枢；提供「可见度（10%–85%）」「卡片透明（0%–100%，默认 56%）」「虚化（0–24px）」三滑块 60fps 实时联动三栏通透度，并内置本地兜底记忆避免旧 Sidecar 进程未重启前回弹",
-    "解耦壁纸模式中央对话流通透玻璃与 60fps 丝滑流光防透穿：Section 15 对话卡片、用户气泡与代码块在壁纸模式下实时跟随卡片透明度透出 4K 壁纸（严格保持零常驻动效护栏），同时以独立不透明 --nb-popup-bg / --nb-composer-bg 彻底阻断底部输入框与 / 斜杠菜单透出底层 conic-gradient 炫彩风车；主输入框光环、/ 菜单、模型菜单与遥测浮窗流光旋转由 10 FPS 阶梯跳帧升级为 60 FPS 丝滑 linear 线性转动",
-    "修复左侧栏「项目 ⌄」胶囊挤压及会话行 now / 悬停 ⋮ 背景脱节：升级 findSidebarSectionHeader 兼容新版 Antigravity 按钮式下拉标题并拆分为独立 section-trigger 胶囊，清除标题暗色方块；壁纸模式下透明化 section-header、account-footer 及会话行内层 now 角标与悬停操作条容器并加 overflow: hidden，整行呈现单一通透胶囊",
-    "修复引力中枢卡片上边框缺失、实现内置库防外层滚动穿透与热重载自动刷新中枢：加固「Antigravity 窗口壁纸背景」卡片规避 .nb-form-row:first-of-type 覆盖；内置 4K 壁纸库叠加 overscroll-behavior: contain 与非被动 wheel 边界拦截，列表滚到顶/底绝不带动外层滚动；顶栏「↻ 更新」与热重载自动刷新已打开的引力中枢 iframe，并将套件一键热更下载/克隆超时加固至 300s（Windows 解压 180s）"
+    "防停滞超时与流式下载重构：git clone --progress 新增 90s 无活动停滞看门狗与 900s 总上限，curl 升级为 --connect-timeout 20 --speed-limit 10240 --speed-time 45 --max-time 900 配合文件增长检测，node-fetch 改为流式落盘零内存尖峰，tar/Expand-Archive 与 Worker 兜底超时同步加固至 180s/240s，并新增 archiveSizeBytes 预估归档体积",
+    "异步非阻塞热更新与实时进度 API：POST /api/suite-update/action 支持 async: true 立即返回，新增 GET /api/suite-update/progress 双端路由（bridgeServer.requestTimeout = 0），Detached Sync Worker 落盘阶段按文件计数实时上报 90% → 100% 同步进度",
+    "宿主悬浮更新弹窗与引力中枢面板（横幅 + 系统中枢）双端新增实时进度条：展示当前阶段、等宽数字百分比、已下载/预估总大小或同步文件数、速率与剩余 ETA，支持中途重连附着轮询、深浅色主题及 prefers-reduced-motion 无障碍降级"
   ],
   "releases": [
+    {
+      "version": "2.2.45",
+      "publishedAt": "2026-12-27T18:35:00+08:00",
+      "title": "修复大体积更新包热更超时并新增双端实时更新进度条",
+      "highlights": [
+        "防停滞超时与流式下载重构：git clone --progress 新增 90s 无活动停滞看门狗与 900s 总上限，curl 升级为 --connect-timeout 20 --speed-limit 10240 --speed-time 45 --max-time 900 配合文件增长检测，node-fetch 改为流式落盘零内存尖峰，tar/Expand-Archive 与 Worker 兜底超时同步加固至 180s/240s，并新增 archiveSizeBytes 预估归档体积",
+        "异步非阻塞热更新与实时进度 API：POST /api/suite-update/action 支持 async: true 立即返回，新增 GET /api/suite-update/progress 双端路由（bridgeServer.requestTimeout = 0），Detached Sync Worker 落盘阶段按文件计数实时上报 90% → 100% 同步进度",
+        "宿主悬浮更新弹窗与引力中枢面板（横幅 + 系统中枢）双端新增实时进度条：展示当前阶段、等宽数字百分比、已下载/预估总大小或同步文件数、速率与剩余 ETA，支持中途重连附着轮询、深浅色主题及 prefers-reduced-motion 无障碍降级"
+      ]
+    },
     {
       "version": "2.2.44",
       "publishedAt": "2026-12-25T21:45:00+08:00",
