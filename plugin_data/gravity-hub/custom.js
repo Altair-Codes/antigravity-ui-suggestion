@@ -311,6 +311,20 @@ try {
         try { document.body.removeEventListener("pointerover", window.__ag_sidebar_hover_fn); } catch {}
         window.__ag_sidebar_hover_fn = null;
       }
+      if (window.__ag_conv_hover_raf) {
+        try { cancelAnimationFrame(window.__ag_conv_hover_raf); } catch {}
+        window.__ag_conv_hover_raf = 0;
+      }
+      if (window.__ag_conv_hover_timer) {
+        try { clearTimeout(window.__ag_conv_hover_timer); } catch {}
+        window.__ag_conv_hover_timer = 0;
+      }
+      document.querySelectorAll?.('[data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]').forEach((el) => {
+        try {
+          el.style?.removeProperty?.("--nb-conv-fade-cut");
+          el.style?.removeProperty?.("--nb-conv-fade-span");
+        } catch {}
+      });
       if (window.__ag_sidebar_ctxmenu_fn) {
         try { document.removeEventListener("contextmenu", window.__ag_sidebar_ctxmenu_fn, true); } catch {}
         window.__ag_sidebar_ctxmenu_fn = null;
@@ -3107,6 +3121,87 @@ try {
     }
   }
 
+  const SB_CONV_TIME_ONLY_RE = /^(?:now|just\s+now|yesterday|刚刚|昨天|\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|\d+\s*(?:秒|分|分钟|小时|天|周|月|个月|年)(?:前)?)$/i;
+  const SB_CONV_SKIP_TAGS = new Set(["BUTTON", "SVG", "PATH", "CIRCLE", "RECT", "LINE", "POLYLINE", "POLYGON", "TIME", "INPUT"]);
+
+  function findConvRowTitleEl(cr) {
+    if (!cr) return null;
+    const walk = (root) => {
+      const children = root?.children || [];
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (!ch || ch.nodeType !== 1) continue;
+        const tag = String(ch.tagName || "").toUpperCase();
+        if (SB_CONV_SKIP_TAGS.has(tag)) continue;
+        const role = ch.getAttribute?.("data-nb-sb-role");
+        if (role === "conv-actions" || role === "conv-time") continue;
+        const txt = String(ch.textContent || "").trim();
+        if (!txt || SB_CONV_TIME_ONLY_RE.test(txt)) continue;
+        const hasBtn = Boolean(ch.querySelector?.("button"));
+        if (!hasBtn) return ch;
+        const nested = walk(ch);
+        if (nested) return nested;
+      }
+      return null;
+    };
+    const linkEl = cr.querySelector?.('a[href^="/c/"]');
+    if (linkEl) {
+      const linkTxt = String(linkEl.textContent || "").trim();
+      if (linkTxt && !SB_CONV_TIME_ONLY_RE.test(linkTxt)) {
+        if (!linkEl.querySelector?.("button")) return linkEl;
+        const insideLink = walk(linkEl);
+        if (insideLink) return insideLink;
+      }
+    }
+    return walk(cr);
+  }
+
+  function markConvRowTitle(cr) {
+    if (!cr) return null;
+    const titleEl = findConvRowTitleEl(cr);
+    if (titleEl) {
+      setSbRoleAttr(titleEl, "conv-title");
+      return titleEl;
+    }
+    return null;
+  }
+
+  function syncConvRowHoverMask(cr) {
+    if (!cr) return false;
+    const titleEl = cr.querySelector?.('[data-nb-sb-role="conv-title"]') || markConvRowTitle(cr);
+    if (!titleEl || typeof titleEl.getBoundingClientRect !== "function") return false;
+    const titleRect = titleEl.getBoundingClientRect();
+    if (!titleRect || !(titleRect.width > 4)) return false;
+    const btns = cr.querySelectorAll?.("button") || [];
+    let minBtnLeft = Infinity;
+    for (let i = 0; i < btns.length; i++) {
+      const btn = btns[i];
+      if (!btn || titleEl.contains?.(btn)) continue;
+      if (typeof btn.getBoundingClientRect !== "function") continue;
+      const br = btn.getBoundingClientRect();
+      if (!br || !(br.width > 4 && br.height > 4)) continue;
+      if (typeof getComputedStyle === "function") {
+        try {
+          const cs = getComputedStyle(btn);
+          if (cs && (cs.display === "none" || cs.visibility === "hidden")) continue;
+        } catch {}
+      }
+      if (br.left < minBtnLeft) minBtnLeft = br.left;
+    }
+    if (!Number.isFinite(minBtnLeft)) return false;
+    const overlap = titleRect.right - minBtnLeft;
+    if (overlap <= -4) {
+      cr.style.setProperty("--nb-conv-fade-cut", "0px");
+      cr.style.setProperty("--nb-conv-fade-span", "0px");
+    } else {
+      const cutPx = Math.max(0, Math.min(Math.floor(titleRect.width * 0.65), Math.ceil(overlap + 8)));
+      const spanPx = Math.min(20, Math.max(12, Math.floor((titleRect.width - cutPx) * 0.25)));
+      cr.style.setProperty("--nb-conv-fade-cut", `${cutPx}px`);
+      cr.style.setProperty("--nb-conv-fade-span", `${spanPx}px`);
+    }
+    return true;
+  }
+
   const SB_SETTINGS_LABEL_RE = /^(?:settings|系统设置|设置|preferences|偏好设置)$/i;
 
   function isSidebarSettingsControl(el) {
@@ -3440,6 +3535,7 @@ try {
       setSbActiveFlag(row);
       markConvRowTimes(row);
       markConvRowActions(row);
+      markConvRowTitle(row);
       sbCtx.convRows.push(row);
       return "conv-row";
     }
@@ -5151,10 +5247,50 @@ try {
       }
       let lastHoverTs = 0;
       let lastHoverSidebarTs = 0;
+      let lastHoverConvRow = null;
+      let lastHoverConvWidth = 0;
       const onPointerOver = (e) => {
         if (!isSuiteActive() || document.hidden) return;
         const target = e.target instanceof Element ? e.target : null;
         if (!target || target.closest?.('#antigravity\\.agentSidePanelInputBox, [data-mention-menu], .prose, .markdown, [class*="chat-message"]')) return;
+        const convRow = target.closest?.('[data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]');
+        if (convRow) {
+          const w = convRow.getBoundingClientRect ? Math.round(convRow.getBoundingClientRect().width) : 0;
+          if (convRow !== lastHoverConvRow || w !== lastHoverConvWidth) {
+            lastHoverConvRow = convRow;
+            lastHoverConvWidth = w;
+            markConvRowActions(convRow);
+            markConvRowTitle(convRow);
+            syncConvRowHoverMask(convRow);
+            if (window.__ag_conv_hover_raf) {
+              try { cancelAnimationFrame(window.__ag_conv_hover_raf); } catch {}
+              window.__ag_conv_hover_raf = 0;
+            }
+            if (window.__ag_conv_hover_timer) {
+              try { clearTimeout(window.__ag_conv_hover_timer); } catch {}
+              window.__ag_conv_hover_timer = 0;
+            }
+            window.__ag_conv_hover_raf = requestAnimationFrame(() => {
+              window.__ag_conv_hover_raf = 0;
+              if (convRow.matches?.(":hover")) {
+                markConvRowActions(convRow);
+                markConvRowTitle(convRow);
+                syncConvRowHoverMask(convRow);
+              }
+            });
+            window.__ag_conv_hover_timer = setTimeout(() => {
+              window.__ag_conv_hover_timer = 0;
+              if (convRow.matches?.(":hover")) {
+                markConvRowActions(convRow);
+                markConvRowTitle(convRow);
+                syncConvRowHoverMask(convRow);
+              }
+            }, 160);
+          }
+        } else {
+          lastHoverConvRow = null;
+          lastHoverConvWidth = 0;
+        }
         const now = Date.now();
         if (now - lastHoverTs < 180) return;
         lastHoverTs = now;

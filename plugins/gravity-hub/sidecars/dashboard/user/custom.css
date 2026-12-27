@@ -5487,6 +5487,26 @@ html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-nb-sidebar="1"] :is([da
 html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-nb-sidebar="1"] :is([data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]) button:hover {
   background: color-mix(in srgb, var(--primary, #8ab4f8) 22%, transparent) !important;
 }
+/* 会话行悬停/菜单展开时对标题右缘做平滑羽化避让，避免透明或渐变操作区下的归档与 ⋮ 按钮压字 */
+[data-nb-sidebar="1"] :is([data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]):is(:hover, :focus-within, :has(button[aria-expanded="true"], button[data-state="open"])):has(button) [data-nb-sb-role="conv-title"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--nb-conv-fade-cut, 56px) - var(--nb-conv-fade-span, 18px)),
+    transparent calc(100% - var(--nb-conv-fade-cut, 56px)),
+    transparent 100%
+  ) !important;
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--nb-conv-fade-cut, 56px) - var(--nb-conv-fade-span, 18px)),
+    transparent calc(100% - var(--nb-conv-fade-cut, 56px)),
+    transparent 100%
+  ) !important;
+}
+html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-nb-sidebar="1"] :is([data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]):is(:hover, :focus-within, :has(button[aria-expanded="true"], button[data-state="open"])):has(button) :is([data-nb-sb-role="conv-time"], div:has(> [data-nb-sb-role="conv-time"])) {
+  opacity: 0 !important;
+}
 html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-testid="aux-pane-split"],
 html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-testid="aux-pane-split"] > div:has([data-side-panel-strip="true"][data-active-tab-id^="sidecar__gravity-hub/dashboard"]),
 html[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-testid="aux-pane-split"] > div:has([data-side-panel-strip="true"][data-active-tab-id^="sidecar__gravity-hub/dashboard"]) :has([data-testid="sidecar-iframe-slot"][data-sidecar-id="gravity-hub/dashboard"]),

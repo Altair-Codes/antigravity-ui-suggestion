@@ -4199,6 +4199,125 @@ test("Hot-update stall-safe timeouts, streaming fetch, real-time progress API, w
   assert.ok(appJs.includes("renderPanelUpdateProgress") && appJs.includes("/api/suite-update/progress") && appJs.includes("async: true"));
 });
 
+test("Sidebar conversation row hover actions fade title cleanly without overlapping archive/more buttons", () => {
+  const cJsBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"));
+  const cCssBuf = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"));
+  const uJsBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"));
+  const uCssBuf = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"));
+  assert.equal(Buffer.compare(cJsBuf, uJsBuf), 0, "user/custom.js mirror must stay byte-identical");
+  assert.equal(Buffer.compare(cCssBuf, uCssBuf), 0, "user/custom.css mirror must stay byte-identical");
+
+  const cJs = cJsBuf.toString("utf8");
+  const cCss = cCssBuf.toString("utf8");
+  for (const sym of ["findConvRowTitleEl", "markConvRowTitle", "syncConvRowHoverMask", "--nb-conv-fade-cut", "--nb-conv-fade-span"]) {
+    assert.ok(cJs.includes(sym), `custom.js missing ${sym}`);
+  }
+  assert.ok(cCss.includes('[data-nb-sb-role="conv-title"]') && cCss.includes("mask-image:") && cCss.includes("-webkit-mask-image:"));
+  assert.match(cCss, /data-nb-host-bg="wallpaper"[\s\S]*conv-time[\s\S]*opacity:\s*0\s*!important;/);
+
+  // 从 custom.js 提取标题定位与羽化测算函数进行 4 场景沙箱验证
+  const fnStart = cJs.indexOf("const SB_CONV_TIME_ONLY_RE =");
+  const fnEnd = cJs.indexOf("const SB_SETTINGS_LABEL_RE =");
+  assert.ok(fnStart > 0 && fnEnd > fnStart, "must locate conv title helpers in custom.js");
+  const helperCode = cJs.slice(fnStart, fnEnd);
+  const sandbox = {
+    setSbRoleAttr: (el, role) => el.setAttribute("data-nb-sb-role", role),
+    getComputedStyle: (el) => el._style || { display: "flex", visibility: "visible" }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(helperCode, sandbox);
+
+  class MockNode {
+    constructor(tagName, attrs = {}, children = [], rect = { left: 0, top: 0, width: 0, height: 0, right: 0 }, text = "") {
+      this.nodeType = 1;
+      this.tagName = tagName.toUpperCase();
+      this._attrs = { ...attrs };
+      this.children = children;
+      this._rect = rect;
+      this._text = text;
+      const map = new Map();
+      this.style = {
+        setProperty: (k, v) => map.set(k, v),
+        getPropertyValue: (k) => map.get(k) || "",
+        removeProperty: (k) => map.delete(k)
+      };
+    }
+    getAttribute(k) { return this._attrs[k] ?? null; }
+    setAttribute(k, v) { this._attrs[k] = String(v); }
+    get textContent() {
+      return this._text || this.children.map((c) => c.textContent).join(" ");
+    }
+    getBoundingClientRect() { return this._rect; }
+    contains(target) {
+      if (target === this) return true;
+      return this.children.some((c) => c.contains(target));
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const visit = (n) => {
+        for (const c of n.children) {
+          if (sel === "button" && c.tagName === "BUTTON") out.push(c);
+          visit(c);
+        }
+      };
+      visit(this);
+      return out;
+    }
+    querySelector(sel) {
+      const visit = (n) => {
+        for (const c of n.children) {
+          if (sel === "button" && c.tagName === "BUTTON") return c;
+          if (sel === 'a[href^="/c/"]' && c.tagName === "A" && String(c.getAttribute("href") || "").startsWith("/c/")) return c;
+          if (sel === '[data-nb-sb-role="conv-title"]' && c.getAttribute("data-nb-sb-role") === "conv-title") return c;
+          const hit = visit(c);
+          if (hit) return hit;
+        }
+        return null;
+      };
+      return visit(this);
+    }
+  }
+
+  // 场景 A：全宽 <a> + 兄弟 conv-actions (titleRect.right=232, minBtnLeft=172) -> cut=68px
+  const aA = new MockNode("a", { href: "/c/1" }, [], { left: 32, top: 0, width: 200, height: 32, right: 232 }, "OpenMail Redesign And Fix");
+  const btnArchA = new MockNode("button", {}, [], { left: 172, top: 4, width: 24, height: 24, right: 196 });
+  const btnMoreA = new MockNode("button", {}, [], { left: 200, top: 4, width: 24, height: 24, right: 224 });
+  const actsA = new MockNode("div", { "data-nb-sb-role": "conv-actions" }, [btnArchA, btnMoreA]);
+  const rowA = new MockNode("div", { "data-nb-sb-role": "conv-row" }, [aA, actsA]);
+  assert.equal(sandbox.findConvRowTitleEl(rowA), aA);
+  assert.equal(sandbox.syncConvRowHoverMask(rowA), true);
+  assert.equal(rowA.style.getPropertyValue("--nb-conv-fade-cut"), "68px");
+
+  // 场景 B：含 conv-time 占位缩窄的 <a> (titleRect.right=204, minBtnLeft=172) -> cut=40px
+  const aB = new MockNode("a", { href: "/c/2" }, [], { left: 32, top: 0, width: 172, height: 32, right: 204 }, "OpenMail Redesign And Fix");
+  const timeB = new MockNode("span", { "data-nb-sb-role": "conv-time" }, [], { left: 206, top: 8, width: 24, height: 16, right: 230 }, "now");
+  const btnArchB = new MockNode("button", {}, [], { left: 172, top: 4, width: 24, height: 24, right: 196 });
+  const rowB = new MockNode("div", { "data-nb-sb-role": "conv-row" }, [aB, timeB, btnArchB]);
+  assert.equal(sandbox.syncConvRowHoverMask(rowB), true);
+  assert.equal(rowB.style.getPropertyValue("--nb-conv-fade-cut"), "40px");
+
+  // 场景 C：<a> 包裹内部 <span> 与 conv-actions -> 绝不标中含 <button> 的 <a>，准确标中内层 <span>
+  const spanC = new MockNode("span", {}, [], { left: 32, top: 0, width: 180, height: 32, right: 212 }, "Nested Title Text");
+  const btnArchC = new MockNode("button", {}, [], { left: 172, top: 4, width: 24, height: 24, right: 196 });
+  const actsC = new MockNode("div", { "data-nb-sb-role": "conv-actions" }, [btnArchC]);
+  const aC = new MockNode("a", { href: "/c/3" }, [spanC, actsC], { left: 32, top: 0, width: 200, height: 32, right: 232 });
+  const rowC = new MockNode("div", { "data-nb-sb-role": "conv-row" }, [aC]);
+  assert.equal(sandbox.findConvRowTitleEl(rowC), spanC);
+  assert.equal(sandbox.markConvRowTitle(rowC), spanC);
+  assert.equal(aC.getAttribute("data-nb-sb-role"), null);
+  assert.equal(spanC.getAttribute("data-nb-sb-role"), "conv-title");
+  assert.equal(sandbox.syncConvRowHoverMask(rowC), true);
+  assert.equal(rowC.style.getPropertyValue("--nb-conv-fade-cut"), "48px");
+
+  // 场景 D：短标题不重叠 (titleRect.right=120, minBtnLeft=172) -> cut=0px, span=0px
+  const aD = new MockNode("a", { href: "/c/4" }, [], { left: 32, top: 0, width: 88, height: 32, right: 120 }, "Short");
+  const btnArchD = new MockNode("button", {}, [], { left: 172, top: 4, width: 24, height: 24, right: 196 });
+  const rowD = new MockNode("div", { "data-nb-sb-role": "conv-row" }, [aD, btnArchD]);
+  assert.equal(sandbox.syncConvRowHoverMask(rowD), true);
+  assert.equal(rowD.style.getPropertyValue("--nb-conv-fade-cut"), "0px");
+  assert.equal(rowD.style.getPropertyValue("--nb-conv-fade-span"), "0px");
+});
+
 
 
 
