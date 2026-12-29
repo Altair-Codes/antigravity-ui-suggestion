@@ -425,3 +425,62 @@ html[data-theme="light"][data-preset] {
   --v-gold: var(--nb-yellow, #b06000);
 }
 /* === /Gravity Suite 48 Presets Auto-Synced === */
+
+/* 精修：等宽数字、单色 SVG 图标与等待态（Spinner + 等高骨架屏） */
+.gvv-ico {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.gvv-sub,
+.gvv-pill,
+.gvv-chip-btn,
+#gvv-batch-info {
+  font-variant-numeric: tabular-nums;
+}
+.gvv-icon-btn:focus:not(:focus-visible),
+.gvv-chip-btn:focus:not(:focus-visible),
+.gvv-mini-btn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+@keyframes gvvSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes gvvSkelShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.gvv-icon-btn.is-spinning .gvv-ico,
+.gvv-mini-btn.is-spinning .gvv-ico {
+  animation: gvvSpin 680ms linear infinite;
+}
+.gvv-skel-row {
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--v-border);
+  background: var(--v-card);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gvv-skel-bar {
+  display: block;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.10) 50%, rgba(255, 255, 255, 0.04) 75%);
+  background-size: 220% 100%;
+  animation: gvvSkelShimmer 1.35s ease-in-out infinite;
+}
+html[data-theme="light"] .gvv-skel-bar {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.11) 50%, rgba(15, 23, 42, 0.05) 75%);
+  background-size: 220% 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gvv-icon-btn.is-spinning .gvv-ico,
+  .gvv-mini-btn.is-spinning .gvv-ico,
+  .gvv-skel-bar {
+    animation: none !important;
+  }
+}

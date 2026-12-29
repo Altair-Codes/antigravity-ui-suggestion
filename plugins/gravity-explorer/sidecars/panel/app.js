@@ -45,6 +45,48 @@
   let currentOutlineItems = [];
   let outlineOpen = false;
 
+  const ICO_OPEN_TAB = `<svg class="gv-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`;
+  const ICO_REVEAL = `<svg class="gv-ico" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`;
+  const SKEL_TREE_HTML = Array.from({ length: 8 }, (_, i) => `
+    <div class="gv-skel-row" aria-hidden="true">
+      <span class="gv-skel-bar" style="width:${46 + (i % 4) * 12}%;height:11px;"></span>
+      <span class="gv-skel-bar" style="width:68%;height:10px;"></span>
+      <span class="gv-skel-bar" style="width:74%;height:10px;margin-left:auto;"></span>
+      <span class="gv-skel-bar" style="width:62%;height:10px;"></span>
+    </div>
+  `).join("");
+
+  function scheduleTreeSkeleton(delayMs = 300) {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      if (treeContainer.querySelector(".gv-row")) return;
+      treeContainer.innerHTML = SKEL_TREE_HTML;
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }
+
+  async function withIconSpinner(btn, taskFn, minSpinMs = 380) {
+    if (!btn) return await taskFn();
+    if (btn.dataset.busy === "1") return;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.classList.add("is-spinning");
+    const t0 = Date.now();
+    try {
+      return await taskFn();
+    } finally {
+      const wait = Math.max(0, minSpinMs - (Date.now() - t0));
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      btn.classList.remove("is-spinning");
+      btn.disabled = false;
+      delete btn.dataset.busy;
+    }
+  }
+
   const BADGE_MAP = {
     ".md": ["M", "#4285F4"], ".markdown": ["M", "#4285F4"],
     ".js": ["JS", "#F59E0B"], ".mjs": ["JS", "#F59E0B"], ".cjs": ["JS", "#F59E0B"],
@@ -122,7 +164,9 @@
       return;
     }
     outlineBtnEl.hidden = false;
-    outlineBtnEl.textContent = `☰ 大纲 (${currentOutlineItems.length})`;
+    const outSpan = outlineBtnEl.querySelector("span");
+    if (outSpan) outSpan.textContent = `大纲 (${currentOutlineItems.length})`;
+    else outlineBtnEl.textContent = `大纲 (${currentOutlineItems.length})`;
     outlinePanelEl.hidden = !outlineOpen;
     if (!outlineOpen) return;
 
@@ -222,8 +266,8 @@
         <span class="gv-col-kind">${getKind(item.ext, item.isDirectory)}</span>
         <div class="gv-row-actions">
           <button type="button" class="gv-row-act-btn" data-act="mention" title="复制 @引用">@</button>
-          ${!item.isDirectory ? '<button type="button" class="gv-row-act-btn" data-act="tab" title="原生标签打开">↗</button>' : ""}
-          <button type="button" class="gv-row-act-btn" data-act="reveal" title="在访达中显示">📁</button>
+          ${!item.isDirectory ? `<button type="button" class="gv-row-act-btn" data-act="tab" title="原生标签打开" aria-label="原生标签打开">${ICO_OPEN_TAB}</button>` : ""}
+          <button type="button" class="gv-row-act-btn" data-act="reveal" title="在访达中显示" aria-label="在访达中显示">${ICO_REVEAL}</button>
         </div>
       `;
 
@@ -389,25 +433,30 @@
     if (!ctxMenuEl.contains(e.target)) ctxMenuEl.hidden = true;
   });
 
-  async function refreshAll() {
-    dirCache.clear();
-    if (searchQuery) {
-      const res = await api("/api/search", { root: currentRoot, workspaceUri: currentWorkspaceUri, query: searchQuery, showHidden });
-      visibleFlat = (res.items || []).map((item) => ({ item, depth: 0 }));
+  async function refreshAll(opts = {}) {
+    const cancelSkel = opts.silent ? () => {} : scheduleTreeSkeleton(300);
+    try {
+      dirCache.clear();
+      if (searchQuery) {
+        const res = await api("/api/search", { root: currentRoot, workspaceUri: currentWorkspaceUri, query: searchQuery, showHidden });
+        visibleFlat = (res.items || []).map((item) => ({ item, depth: 0 }));
+        renderTree();
+        return;
+      }
+      const res = await api("/api/tree", { root: currentRoot, workspaceUri: currentWorkspaceUri, dir: "", showHidden });
+      currentRoot = res.root || currentRoot;
+      wsNameEl.textContent = res.name || currentRoot;
+      wsPathEl.textContent = currentRoot;
+      breadcrumbEl.textContent = currentRoot;
+      dirCache.set("", res.items || []);
+      for (const d of Array.from(expandedDirs)) {
+        const sub = await api("/api/tree", { root: currentRoot, dir: d, showHidden });
+        dirCache.set(d, sub.items || []);
+      }
       renderTree();
-      return;
+    } finally {
+      cancelSkel();
     }
-    const res = await api("/api/tree", { root: currentRoot, workspaceUri: currentWorkspaceUri, dir: "", showHidden });
-    currentRoot = res.root || currentRoot;
-    wsNameEl.textContent = res.name || currentRoot;
-    wsPathEl.textContent = currentRoot;
-    breadcrumbEl.textContent = currentRoot;
-    dirCache.set("", res.items || []);
-    for (const d of Array.from(expandedDirs)) {
-      const sub = await api("/api/tree", { root: currentRoot, dir: d, showHidden });
-      dirCache.set(d, sub.items || []);
-    }
-    renderTree();
   }
 
   let searchTimer = null;
@@ -415,16 +464,18 @@
     searchQuery = searchInput.value.trim();
     clearSearchBtn.hidden = !searchQuery;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(refreshAll, 160);
+    searchTimer = setTimeout(() => refreshAll({ silent: true }), 160);
   });
   clearSearchBtn.addEventListener("click", () => {
     searchInput.value = "";
     searchQuery = "";
     clearSearchBtn.hidden = true;
-    refreshAll();
+    refreshAll({ silent: true });
   });
 
-  document.getElementById("gv-btn-refresh").addEventListener("click", refreshAll);
+  document.getElementById("gv-btn-refresh").addEventListener("click", (e) => {
+    withIconSpinner(e.currentTarget, () => refreshAll({ silent: true }));
+  });
   document.getElementById("gv-btn-collapse").addEventListener("click", () => {
     expandedDirs.clear();
     renderTree();

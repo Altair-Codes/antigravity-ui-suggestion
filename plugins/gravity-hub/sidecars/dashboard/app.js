@@ -26,6 +26,81 @@
     window.__nb_toast_timer = setTimeout(() => el.classList.remove("show"), 3200);
   }
 
+  // 等待态 4 模式工具：Spinner 原地锁宽转圈（>=380ms 防闪烁 + 防连点）& >300ms 延迟等高骨架屏
+  const SKEL_QUOTA_HTML = Array.from({ length: 2 }, () => `
+    <div class="nb-skel-quota-card" aria-hidden="true">
+      <div style="display:flex;justify-content:space-between;gap:12px;"><span class="nb-skel-bar" style="width:42%;height:13px;"></span><span class="nb-skel-bar" style="width:26%;height:13px;"></span></div>
+      <span class="nb-skel-bar" style="width:100%;height:7px;"></span>
+      <span class="nb-skel-bar" style="width:60%;height:10px;"></span>
+    </div>
+  `).join("");
+
+  const SKEL_ACCOUNT_HTML = Array.from({ length: 3 }, () => `
+    <div class="nb-skel-account-row" aria-hidden="true">
+      <div style="display:flex;justify-content:space-between;gap:10px;"><span class="nb-skel-bar" style="width:48%;height:13px;"></span><span class="nb-skel-bar" style="width:22%;height:18px;"></span></div>
+      <div style="display:flex;gap:8px;"><span class="nb-skel-bar" style="width:36%;height:18px;"></span><span class="nb-skel-bar" style="width:34%;height:18px;"></span></div>
+    </div>
+  `).join("");
+
+  function scheduleDelayedSkeleton(containerEl, skeletonHtml, delayMs = 300) {
+    if (!containerEl) return () => {};
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled || !containerEl.isConnected) return;
+      if (containerEl.querySelector(".nb-quota-box, .nb-order-item")) return;
+      containerEl.innerHTML = skeletonHtml;
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }
+
+  async function withButtonSpinner(btn, taskFn, { minSpinMs = 380, loadingLabel = "", slowWarnMs = 10000 } = {}) {
+    if (!btn) return await taskFn();
+    if (btn.dataset.nbBusy === "1") return;
+    btn.dataset.nbBusy = "1";
+    const startAt = Date.now();
+    const prevMinWidth = btn.style.minWidth;
+    const rectW = btn.offsetWidth;
+    if (rectW > 0) btn.style.minWidth = `${rectW}px`;
+    const labelSpan = btn.querySelector(":scope > span:last-of-type");
+    const prevText = labelSpan ? labelSpan.textContent : btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.classList.add("is-spinning");
+    if (loadingLabel) {
+      if (labelSpan) labelSpan.textContent = loadingLabel;
+      else btn.textContent = loadingLabel;
+    }
+    let slowTimer = null;
+    if (slowWarnMs > 0) {
+      slowTimer = setTimeout(() => {
+        if (btn.dataset.nbBusy === "1") {
+          showToast("仍在处理中，请稍候...");
+        }
+      }, slowWarnMs);
+    }
+    try {
+      return await taskFn();
+    } finally {
+      if (slowTimer) clearTimeout(slowTimer);
+      const waitMs = Math.max(0, minSpinMs - (Date.now() - startAt));
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      if (loadingLabel) {
+        if (labelSpan) labelSpan.textContent = prevText;
+        else btn.textContent = prevText;
+      }
+      btn.classList.remove("is-spinning");
+      btn.removeAttribute("aria-busy");
+      btn.disabled = false;
+      btn.style.minWidth = prevMinWidth;
+      delete btn.dataset.nbBusy;
+    }
+  }
+
   function fmtInt(n) {
     return Math.round(Number(n) || 0).toLocaleString("en-US");
   }
@@ -242,7 +317,11 @@
   let onHistoryTabActivated = null;
   function activateTab(target) {
     const valid = views[target] ? target : "cockpit";
-    tabs.forEach((b) => b.classList.toggle("active", b.dataset.tab === valid));
+    tabs.forEach((b) => {
+      const isAct = b.dataset.tab === valid;
+      b.classList.toggle("active", isAct);
+      b.setAttribute("aria-selected", isAct ? "true" : "false");
+    });
     Object.entries(views).forEach(([k, el]) => {
       if (el) el.classList.toggle("active", k === valid);
     });
@@ -262,17 +341,15 @@
 
   // 2. 顶部快捷动作：热重载、检查更新、启动 CLI、主题模式重启
   document.getElementById("nb-btn-top-reload")?.addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    try {
-      const r = await apiFetch("/api/reload", { method: "POST" });
-      showToast(r.ok ? "✦ 引力视觉样式与脚本已实时热重载" : "热重载失败");
-      refreshStatus();
-    } catch {
-      showToast("热重载请求失败");
-    } finally {
-      b.disabled = false;
-    }
+    await withButtonSpinner(e.currentTarget, async () => {
+      try {
+        const r = await apiFetch("/api/reload", { method: "POST" });
+        showToast(r.ok ? "引力视觉样式与脚本已实时热重载" : "热重载失败");
+        refreshStatus();
+      } catch {
+        showToast("热重载请求失败");
+      }
+    }, { loadingLabel: "重载中" });
   });
 
   async function triggerLaunchCli(btn) {
@@ -316,7 +393,7 @@
 
     const topBtn = document.getElementById("nb-btn-top-theme-toggle");
     if (topBtn) {
-      topBtn.textContent = isEnabled ? "⏸ 暂停主题" : "▶ 恢复主题";
+      topBtn.textContent = isEnabled ? "暂停主题" : "恢复主题";
       topBtn.classList.toggle("warn-action", !isEnabled);
       topBtn.classList.toggle("ghost", isEnabled);
       topBtn.title = isEnabled
@@ -326,14 +403,14 @@
 
     const studioBtn = document.getElementById("nb-btn-studio-theme-toggle");
     if (studioBtn) {
-      studioBtn.textContent = isEnabled ? "⏸ 暂停主题" : "▶ 恢复主题";
+      studioBtn.textContent = isEnabled ? "暂停主题" : "恢复主题";
       studioBtn.classList.toggle("primary", !isEnabled);
       studioBtn.classList.toggle("ghost", isEnabled);
     }
 
     const sysBtn = document.getElementById("nb-btn-sys-theme-toggle");
     if (sysBtn) {
-      sysBtn.textContent = isEnabled ? "⏸ 暂停并还原原生" : "▶ 恢复引力主题";
+      sysBtn.textContent = isEnabled ? "暂停并还原原生" : "恢复引力主题";
       sysBtn.classList.toggle("primary", !isEnabled);
       sysBtn.classList.toggle("ghost", isEnabled);
     }
@@ -403,11 +480,16 @@
     return raw.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (em) => maskAccountEmail(em));
   }
 
+  const ICO_EYE_ON = `<svg class="nb-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
+  const ICO_EYE_OFF = `<svg class="nb-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
   function syncMaskAccountsBtn() {
     const btn = document.getElementById("nb-btn-mask-accounts");
     if (!btn) return;
     btn.classList.toggle("is-active", maskAccountsState);
-    btn.textContent = maskAccountsState ? "👁 显示账号" : "🙈 隐藏账号";
+    btn.innerHTML = maskAccountsState
+      ? `${ICO_EYE_ON}<span>显示账号</span>`
+      : `${ICO_EYE_OFF}<span>隐藏账号</span>`;
   }
   syncMaskAccountsBtn();
 
@@ -478,11 +560,9 @@
     }
   }
 
-  async function runManualQuotaRefresh(btn, idleLabel) {
+  async function runManualQuotaRefresh(btn) {
     if (!btn) return;
-    btn.disabled = true;
-    btn.textContent = "↻ 刷新中...";
-    try {
+    await withButtonSpinner(btn, async () => {
       const qRes = await refreshQuota(true);
       await syncAutoSwitch();
       if (qRes?.refreshed) {
@@ -492,18 +572,15 @@
       } else {
         showToast("已同步最近缓存配额（未连上实时接口，请确认 Antigravity 窗口已打开）");
       }
-    } finally {
-      btn.textContent = idleLabel;
-      btn.disabled = false;
-    }
+    }, { loadingLabel: "刷新中..." });
   }
 
   document.getElementById("nb-btn-refresh-quota")?.addEventListener("click", async (e) => {
-    await runManualQuotaRefresh(e.currentTarget, "↻ 刷新配额");
+    await runManualQuotaRefresh(e.currentTarget);
   });
 
   document.getElementById("nb-btn-refresh-vault-quota")?.addEventListener("click", async (e) => {
-    await runManualQuotaRefresh(e.currentTarget, "↻ 刷新额度");
+    await runManualQuotaRefresh(e.currentTarget);
   });
 
   // 4. 多账号备选金库与自动切号
@@ -542,7 +619,10 @@
 
     if (sweepBtn) {
       sweepBtn.disabled = active;
-      sweepBtn.textContent = active ? "↻ 巡检中..." : "↻ 巡检全部额度";
+      sweepBtn.classList.toggle("is-spinning", active);
+      const sweepSpan = sweepBtn.querySelector("span");
+      if (sweepSpan) sweepSpan.textContent = active ? "巡检中..." : "巡检全部额度";
+      else sweepBtn.textContent = active ? "巡检中..." : "巡检全部额度";
       const cdSec = Number(s?.cooldownRemainingSec) || 0;
       sweepBtn.title = !active && cdSec > 0
         ? `${SWEEP_BTN_DEFAULT_TITLE}（冷却剩余约 ${cdSec >= 60 ? `${Math.ceil(cdSec / 60)} 分钟` : `${cdSec} 秒`}）`
@@ -631,6 +711,8 @@
       const fiveHourThEl = document.getElementById("nb-as-5h-threshold");
       const cdEl = document.getElementById("nb-as-cooldown");
       const reloadEl = document.getElementById("nb-as-reload");
+      const autoResumeEl = document.getElementById("nb-as-auto-resume");
+      const resumePromptEl = document.getElementById("nb-as-resume-prompt");
       const countBadge = document.getElementById("nb-vault-count-badge");
       const activeBadge = document.getElementById("nb-autoswitch-active-badge");
       const summaryEl = document.getElementById("nb-as-summary");
@@ -640,6 +722,8 @@
       const fiveHourOn = cfg.fiveHourEnabled !== false;
       const weeklyTh = Number.isFinite(Number(cfg.thresholdPct)) ? Number(cfg.thresholdPct) : 5;
       const fiveHourTh = Number.isFinite(Number(cfg.fiveHourThresholdPct)) ? Number(cfg.fiveHourThresholdPct) : 0;
+      const autoResumeOn = cfg.autoResumeStopped !== false;
+      const autoResumePromptVal = String(cfg.autoResumePrompt || "继续执行刚才因额度不足中断的任务").trim();
 
       const rawPoolKey = cfg.poolKey || "gemini-weekly";
       const normalizedPoolKey = /\bargon\b/i.test(rawPoolKey) ? "gemini-weekly" : rawPoolKey;
@@ -651,6 +735,10 @@
       if (fiveHourThEl) fiveHourThEl.value = String(fiveHourTh);
       if (cdEl) cdEl.value = String(cfg.cooldownMinutes ?? 10);
       if (reloadEl) reloadEl.checked = cfg.reloadWindow !== false;
+      if (autoResumeEl) autoResumeEl.checked = autoResumeOn;
+      if (resumePromptEl && document.activeElement !== resumePromptEl) {
+        resumePromptEl.value = autoResumePromptVal;
+      }
       const totalAccounts = Number(j.vaultCount) || 0;
       const backupAccounts = Number.isFinite(Number(j.backupCount)) ? Number(j.backupCount) : Math.max(0, totalAccounts - (j.currentEmail ? 1 : 0));
       if (countBadge) {
@@ -663,6 +751,21 @@
       if (weeklyOn) ruleParts.push(`周≤${weeklyTh}%`);
       if (fiveHourOn) ruleParts.push(`5h≤${fiveHourTh}%`);
       const ruleText = ruleParts.length > 0 ? ruleParts.join(" · ") : `≤${weeklyTh}%`;
+
+      const briefEl = document.getElementById("nb-as-strategy-brief");
+      if (briefEl) {
+        const poolNameMap = {
+          "gemini-weekly": "Gemini 核心池",
+          "3p-weekly": "Claude / GPT",
+          "any-weekly": "任意模型池"
+        };
+        const poolDisplay = poolNameMap[normalizedPoolKey] || normalizedPoolKey;
+        const briefRules = [];
+        if (weeklyOn) briefRules.push(`周剩余 ≤ ${weeklyTh}%`);
+        if (fiveHourOn) briefRules.push(`5h 剩余 ≤ ${fiveHourTh}%`);
+        const cdVal = cfg.cooldownMinutes ?? 10;
+        briefEl.textContent = `策略：${poolDisplay} · ${briefRules.length ? briefRules.join(" / ") : "双规则关闭"} · 冷却 ${cdVal} 分钟${cfg.reloadWindow === false ? " · 不重载窗口" : ""}${autoResumeOn ? " · 自动续跑" : ""}`;
+      }
 
       if (activeBadge) {
         activeBadge.style.display = cfg.enabled ? "inline-flex" : "none";
@@ -701,10 +804,19 @@
             ? ` · 上次手动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}`
             : ` · 上次自动切号：${cfg.lastSwitchFrom || ""} → ${cfg.lastSwitchTo || ""}（${cfg.lastTriggerReason}）`)
           : "";
+        const activeAr = j.activeAutoResume || null;
+        const lastAr = j.lastAutoResume || cfg.lastAutoResume || null;
+        const resumeNote = activeAr
+          ? (activeAr.status === "waiting_account"
+            ? ` · ⏳ 等待新账号就绪后自动续跑中断会话${activeAr.total > 0 ? `（已识别 ${activeAr.total} 个）` : ""}`
+            : ` · 🔄 正在自动续跑中断会话（已发送 ${activeAr.sent}/${activeAr.total}，待处理 ${activeAr.pending}）`)
+          : lastAr && Number(lastAr.total) > 0
+          ? ` · 上次自动续跑：已发送 ${lastAr.sent}/${lastAr.total} 个会话${lastAr.skipped > 0 ? `（跳过 ${lastAr.skipped}）` : ""}${lastAr.failed > 0 ? `（${lastAr.failed} 个需手动确认）` : ""}`
+          : "";
         const rawSummary =
           j.vaultCount >= 2
-            ? `${monNote}轮换队列已就绪（共 ${j.vaultCount} 个账号${j.nextTargetEmail ? "，下一顺位：" + j.nextTargetEmail : ""}），可用 ↑/↓ 调整顺位${guardNote}${coolNote}${lastLog}`
-            : `${monNote}当前金库已存 ${j.vaultCount} 个账号。点击「+ 添加账号」通过官方 Google OAuth 一键登记其他账号（无需退出当前会话），也可切换登录后点「+ 保存当前账号入库」${guardNote}${lastLog}`;
+            ? `${monNote}轮换队列已就绪（共 ${j.vaultCount} 个账号${j.nextTargetEmail ? "，下一顺位：" + j.nextTargetEmail : ""}），可用 ↑/↓ 调整顺位${guardNote}${coolNote}${lastLog}${resumeNote}`
+            : `${monNote}当前金库已存 ${j.vaultCount} 个账号。点击「+ 添加账号」通过官方 Google OAuth 一键登记其他账号（无需退出当前会话），也可切换登录后点「+ 保存当前账号入库」${guardNote}${lastLog}${resumeNote}`;
         summaryEl.textContent = maskEmailsInText(rawSummary);
       }
       const accounts = j.accounts || [];
@@ -737,6 +849,23 @@
           const dd = String(d.getDate()).padStart(2, "0");
           const hh = String(d.getHours()).padStart(2, "0");
           const mi = String(d.getMinutes()).padStart(2, "0");
+          return `${mm}/${dd} ${hh}:${mi}重置`;
+        };
+        const fmtShortFiveHourReset = (iso) => {
+          if (!iso) return "";
+          const ms = Date.parse(iso);
+          if (!Number.isFinite(ms) || ms <= Date.now()) return "";
+          const d = new Date(ms);
+          const nowD = new Date();
+          const sameDay =
+            d.getFullYear() === nowD.getFullYear() &&
+            d.getMonth() === nowD.getMonth() &&
+            d.getDate() === nowD.getDate();
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mi = String(d.getMinutes()).padStart(2, "0");
+          if (sameDay) return `${hh}:${mi}重置`;
+          const mm = String(d.getMonth() + 1).padStart(2, "0");
+          const dd = String(d.getDate()).padStart(2, "0");
           return `${mm}/${dd} ${hh}:${mi}重置`;
         };
         const formatPlanTierBadge = (planName, isPro) => {
@@ -786,15 +915,25 @@
                       const wText = p.resetRecovered
                         ? `周 已重置≈100%`
                         : `周 ${typeof wPct === "number" ? `${wPct}%` : "--"}${wResetHtml}`;
+                      const hResetText =
+                        !p.fiveHourResetRecovered && typeof hPct === "number" && hPct < 100 && p.fiveHourResetTime
+                          ? fmtShortFiveHourReset(p.fiveHourResetTime)
+                          : "";
+                      const hResetHtml = hResetText
+                        ? `<span class="nb-pool-reset">(${esc(hResetText)})</span>`
+                        : "";
                       const hInner =
                         hPct !== null && typeof hPct === "number"
-                          ? (p.fiveHourResetRecovered ? "5h 已重置≈100%" : `5h ${hPct}%`)
+                          ? (p.fiveHourResetRecovered ? "5h 已重置≈100%" : `5h ${hPct}%${hResetHtml}`)
                           : "";
                       const hHtml = hInner
                         ? `<span class="nb-pool-sep" aria-hidden="true">·</span><span class="nb-pool-5h">${hInner}</span>`
                         : "";
                       const poolName = shortPoolName(p.label, p.key);
-                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val"><span class="nb-pool-weekly">${wText}</span>${hHtml}</span></span>`;
+                      const hResetTip = hResetText ? ` · 5h ${hResetText}` : "";
+                      const wResetTip = resetText ? ` · 周 ${resetText}` : "";
+                      const chipTitle = `${poolName}${wResetTip}${hResetTip}`;
+                      return `<span class="nb-pool-chip" style="color:${col};border-color:${col}44" title="${esc(chipTitle)}"><span class="nb-pool-name">${esc(poolName)}</span><span class="nb-pool-val"><span class="nb-pool-weekly">${wText}</span>${hHtml}</span></span>`;
                     })
                     .join("")}</div>`
                 : (!a.isCurrent
@@ -806,11 +945,13 @@
             const agoTxt = agoLabel ? `<span class="nb-muted nb-order-ago">${esc(agoLabel)}</span>` : "";
             const tierBadgeHtml = formatPlanTierBadge(a.planName || (a.isCurrent ? j.currentPlanName : ""), Boolean(a.isPro));
             const isProbing = Boolean(sweepActive && sweepState?.currentEmail && a.email && a.email.toLowerCase() === String(sweepState.currentEmail).toLowerCase());
+            const rankNum = Number(a.orderIndex) || (idx + 1);
+            const rankCls = rankNum === 1 ? " is-rank-1" : (rankNum === 2 ? " is-rank-2" : (rankNum === 3 ? " is-rank-3" : ""));
             return `
               <div class="nb-order-item${a.isCurrent ? " is-current" : ""}${a.isNext ? " is-next" : ""}${isProbing ? " is-probing" : ""}">
                 <div class="nb-order-main">
                   <div class="nb-order-head">
-                    <span class="nb-order-idx">#${a.orderIndex || idx + 1}</span>
+                    <span class="nb-order-idx${rankCls}">#${rankNum}</span>
                     <span class="nb-order-email">${esc(maskAccountEmail(a.email))}</span>
                     ${tierBadgeHtml}
                     ${a.isCurrent ? `<span class="nb-badge ok">当前在线</span>` : ""}
@@ -933,6 +1074,8 @@
     const cooldownRaw = Number(document.getElementById("nb-as-cooldown")?.value ?? 10);
     const cooldownMinutes = Number.isFinite(cooldownRaw) ? Math.max(1, Math.min(180, Math.round(cooldownRaw))) : 10;
     const reloadWindow = document.getElementById("nb-as-reload")?.checked !== false;
+    const autoResumeStopped = document.getElementById("nb-as-auto-resume")?.checked !== false;
+    const autoResumePrompt = String(document.getElementById("nb-as-resume-prompt")?.value || "").trim() || "继续执行刚才因额度不足中断的任务";
     const r = await apiFetch("/api/suite-auto-switch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -944,7 +1087,9 @@
         fiveHourEnabled,
         fiveHourThresholdPct,
         cooldownMinutes,
-        reloadWindow
+        reloadWindow,
+        autoResumeStopped,
+        autoResumePrompt
       })
     });
     const j = await r.json();
@@ -952,7 +1097,7 @@
       const ruleNotes = [];
       if (weeklyEnabled) ruleNotes.push(`周余 ≤ ${thresholdPct}%`);
       if (fiveHourEnabled) ruleNotes.push(`5h余 ≤ ${fiveHourThresholdPct}%`);
-      showToast(enabled ? `已启用双限额自动切号（${ruleNotes.join(" 或 ")} · 冷却 ${cooldownMinutes} 分钟）` : "已关闭低额度自动切号");
+      showToast(enabled ? `已启用双限额自动切号（${ruleNotes.join(" 或 ")} · 冷却 ${cooldownMinutes} 分钟${autoResumeStopped ? " · 自动续跑" : ""}）` : "已关闭低额度自动切号");
       syncAutoSwitch();
     }
   }
@@ -960,7 +1105,47 @@
   document.getElementById("nb-as-weekly-enabled")?.addEventListener("change", saveAutoSwitchPolicy);
   document.getElementById("nb-as-5h-enabled")?.addEventListener("change", saveAutoSwitchPolicy);
   document.getElementById("nb-as-reload")?.addEventListener("change", saveAutoSwitchPolicy);
-  document.getElementById("nb-btn-as-save")?.addEventListener("click", saveAutoSwitchPolicy);
+  document.getElementById("nb-as-auto-resume")?.addEventListener("change", saveAutoSwitchPolicy);
+  document.getElementById("nb-btn-as-save")?.addEventListener("click", (e) => {
+    withButtonSpinner(e.currentTarget, saveAutoSwitchPolicy, { loadingLabel: "保存中..." });
+  });
+
+  // 多账号头部「⋯ 更多」下拉菜单 & 折叠策略编辑面板
+  const vaultMoreBtn = document.getElementById("nb-btn-vault-more");
+  const vaultMoreMenu = document.getElementById("nb-vault-more-menu");
+  function setVaultMoreOpen(open) {
+    if (!vaultMoreMenu || !vaultMoreBtn) return;
+    vaultMoreMenu.hidden = !open;
+    vaultMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  vaultMoreBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setVaultMoreOpen(vaultMoreMenu ? vaultMoreMenu.hidden : false);
+  });
+  vaultMoreMenu?.addEventListener("click", () => {
+    setVaultMoreOpen(false);
+  });
+  document.addEventListener("click", (e) => {
+    if (!vaultMoreMenu || vaultMoreMenu.hidden) return;
+    if (!vaultMoreMenu.contains(e.target) && !vaultMoreBtn?.contains(e.target)) {
+      setVaultMoreOpen(false);
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && vaultMoreMenu && !vaultMoreMenu.hidden) {
+      setVaultMoreOpen(false);
+    }
+  });
+
+  const asStrategyToggleBtn = document.getElementById("nb-btn-as-toggle-edit");
+  const asStrategyPanel = document.getElementById("nb-as-strategy-panel");
+  asStrategyToggleBtn?.addEventListener("click", () => {
+    if (!asStrategyPanel) return;
+    const nextOpen = asStrategyPanel.hidden;
+    asStrategyPanel.hidden = !nextOpen;
+    asStrategyToggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+    asStrategyToggleBtn.textContent = nextOpen ? "收起策略 ▴" : "编辑策略 ▾";
+  });
   document.getElementById("nb-btn-save-current-acct")?.addEventListener("click", async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
@@ -1045,11 +1230,18 @@
     }
   });
   document.getElementById("nb-btn-mask-accounts")?.addEventListener("click", async () => {
-    maskAccountsState = !maskAccountsState;
+    const prev = maskAccountsState;
+    maskAccountsState = !prev;
     syncMaskAccountsBtn();
-    await persistAccountPrefs({ maskAccounts: maskAccountsState });
+    const saved = await persistAccountPrefs({ maskAccounts: maskAccountsState });
+    if (saved === false) {
+      maskAccountsState = prev;
+      syncMaskAccountsBtn();
+      showToast("保存隐私显示设置失败，已自动回滚");
+      return;
+    }
     await Promise.all([refreshQuota(false), syncAutoSwitch()]);
-    showToast(maskAccountsState ? "🙈 已开启账号隐私脱敏，可安心截图分享" : "👁 已恢复完整账号显示");
+    showToast(maskAccountsState ? "已开启账号隐私脱敏，可安心截图分享" : "已恢复完整账号显示");
   });
 
   // 4.5 添加备选账号弹窗（同源 Google OAuth 浏览器授权 + Refresh Token 导入）
@@ -2108,12 +2300,22 @@
     const liveCount = Math.round(Number(tpsMonitorState.sampleCount) || 0);
 
     const isSessionView = spec?.range === "session" || Boolean(agg?.isSession);
-    const useLiveOnly = isSessionView || (rangePeak <= 0 && livePeak > 0);
+    const isRemoteOnlyScope = Boolean(
+      typeof cloudDbScope === "string" &&
+      cloudDbScope.startsWith("machine:") &&
+      cloudDbState?.machineId &&
+      cloudDbScope !== `machine:${cloudDbState.machineId}`
+    );
+    const useLiveOnly = !isRemoteOnlyScope && (isSessionView || (rangePeak <= 0 && livePeak > 0));
     let peak = 0;
     let avg = 0;
     let min = 0;
 
-    if (useLiveOnly && liveCount > 0) {
+    if (isRemoteOnlyScope) {
+      peak = rangePeak;
+      avg = rangeAvg;
+      min = rangeMin;
+    } else if (useLiveOnly && liveCount > 0) {
       peak = Math.max(rangePeak, livePeak);
       avg = rangeAvg > 0 ? rangeAvg : liveAvg;
       min = rangeMin > 0 && liveMin > 0 ? Math.min(rangeMin, liveMin) : (liveMin || rangeMin);
@@ -2132,7 +2334,15 @@
     if (minEl) minEl.textContent = min > 0 ? `${min} tok/s` : "-- tok/s";
 
     if (noteEl) {
-      if (liveCount > 0) {
+      if (isRemoteOnlyScope) {
+        const remoteMachine = (cachedCloudOverview?._cloudMeta?.machines || cloudDbState?.machines || []).find(
+          (m) => `machine:${m.machineId}` === cloudDbScope
+        );
+        const mLabel = remoteMachine?.machineName || "远端设备";
+        noteEl.textContent = peak > 0
+          ? `远端统计 · 「${mLabel}」在「${spec?.labelZh || "当前范围"}」的合并吞吐样本`
+          : `远端统计 · 「${mLabel}」在当前范围内暂无吞吐样本`;
+      } else if (liveCount > 0) {
         noteEl.textContent = `监控中 · 实时累计采样 ${liveCount} 次（峰 ${livePeak} / 均 ${liveAvg} / 低 ${liveMin} tok/s）`;
       } else if (peak > 0) {
         noteEl.textContent = `监控中 · 已结合「${spec?.labelZh || "当前范围"}」历史样本，新生成回复将实时累加`;
@@ -2255,20 +2465,50 @@
 
     const n = bars.length;
     const step = chartW / n;
-    const barW = Math.max(4, Math.min(20, step * 0.62));
+    const barW = Math.max(5, Math.min(20, step * 0.66));
     const labelStep = Math.max(1, Math.ceil(n / 10));
+    // 点阵式堆叠图参数（参考设计工程高工艺数据可视化，兼顾 24h/7d/30d/90d 密度）
+    const colsPerBar = barW >= 14 ? 2 : 1;
+    const dotR = colsPerBar === 2 ? Math.min(2.6, Math.max(1.8, (barW - 3) / 4.2)) : Math.min(2.8, Math.max(1.5, barW / 2.6));
+    const rowPitch = dotR * 2 + 2.4;
+    const maxDotRows = Math.max(6, Math.floor((chartH - 2) / rowPitch));
+    const colGap = colsPerBar === 2 ? Math.max(dotR * 2 + 2, barW - dotR * 2) : 0;
 
     const barsSvg = bars
       .map((b, i) => {
-        const x = padL + i * step + (step - barW) / 2;
-        const cacheH = ((b.cacheRead || 0) / yMax) * chartH;
-        const inH = ((b.inTok || 0) / yMax) * chartH;
-        const outH = ((b.outTok || 0) / yMax) * chartH;
-        const tot = (b.inTok || 0) + (b.outTok || 0) + (b.cacheRead || 0);
+        const centerX = padL + i * step + step / 2;
+        const cacheVal = b.cacheRead || 0;
+        const inVal = b.inTok || 0;
+        const outVal = b.outTok || 0;
+        const tot = cacheVal + inVal + outVal;
 
-        const yCache = padT + chartH - cacheH;
-        const yIn = yCache - inH;
-        const yOut = yIn - outH;
+        const totalRows = tot > 0 ? Math.max(1, Math.min(maxDotRows, Math.round((tot / yMax) * maxDotRows))) : 0;
+        let cacheRows = tot > 0 ? Math.round((cacheVal / tot) * totalRows) : 0;
+        let inRows = tot > 0 ? Math.round((inVal / tot) * totalRows) : 0;
+        let outRows = Math.max(0, totalRows - cacheRows - inRows);
+        if (tot > 0 && cacheRows + inRows + outRows === 0) {
+          if (cacheVal >= inVal && cacheVal >= outVal) cacheRows = 1;
+          else if (inVal >= outVal) inRows = 1;
+          else outRows = 1;
+        }
+        // 避免四舍五入溢出 maxDotRows
+        while (cacheRows + inRows + outRows > maxDotRows) {
+          if (cacheRows >= inRows && cacheRows >= outRows && cacheRows > 0) cacheRows -= 1;
+          else if (inRows >= outRows && inRows > 0) inRows -= 1;
+          else if (outRows > 0) outRows -= 1;
+          else break;
+        }
+
+        const dots = [];
+        const xOffsets = colsPerBar === 2 ? [centerX - colGap / 2, centerX + colGap / 2] : [centerX];
+        const totalStack = cacheRows + inRows + outRows;
+        for (let r = 0; r < totalStack; r++) {
+          const cy = padT + chartH - dotR - 1 - r * rowPitch;
+          const color = r < cacheRows ? "#10b981" : r < cacheRows + inRows ? "#6366f1" : "#60a5fa";
+          for (let c = 0; c < xOffsets.length; c++) {
+            dots.push(`<circle cx="${xOffsets[c].toFixed(1)}" cy="${cy.toFixed(1)}" r="${dotR.toFixed(2)}" fill="${color}" />`);
+          }
+        }
 
         const tip = `
           <div class="nb-tip-head"><span>${esc(b.fullLabel)}</span><span class="nb-tip-tag">${b.requests} 次调用</span></div>
@@ -2282,11 +2522,9 @@
         return `
           <g class="nb-svg-bar-grp" data-tooltip-html="${esc(tip)}">
             <rect x="${(padL + i * step).toFixed(1)}" y="${padT}" width="${step.toFixed(1)}" height="${chartH}" fill="transparent" />
-            ${cacheH > 0 ? `<rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, cacheH).toFixed(1)}" rx="1.5" fill="#10b981" />` : ""}
-            ${inH > 0 ? `<rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, inH).toFixed(1)}" fill="#6366f1" />` : ""}
-            ${outH > 0 ? `<rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, outH).toFixed(1)}" rx="1.5" fill="#60a5fa" />` : ""}
+            ${dots.join("")}
           </g>
-          ${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#6b7280" font-size="9.5" font-family="var(--nb-font-mono)">${esc(b.label)}</text>` : ""}
+          ${showLbl ? `<text x="${centerX.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="#6b7280" font-size="9.5" font-family="var(--nb-font-mono)">${esc(b.label)}</text>` : ""}
         `;
       })
       .join("");
@@ -2709,14 +2947,19 @@
     lsSet("nb.analytics.heatmapDays", String(accountPrefs.heatmapDays));
     lsSet("nb.analytics.maskAccounts", maskAccountsState ? "1" : "0");
     lsSet("nb.analytics.accountViewMode", accountPrefs.accountViewMode);
+    let savedOk = true;
     try {
-      await apiFetch("/api/suite-account-prefs", {
+      const r = await apiFetch("/api/suite-account-prefs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(accountPrefs)
       });
-    } catch {}
+      savedOk = Boolean(r && r.ok);
+    } catch {
+      savedOk = false;
+    }
     renderAllAnalytics();
+    return savedOk;
   }
 
   function resolveDailyAcctStat(dailyAccountStats, dt, accountEmail, mergeUntracked) {
@@ -3204,19 +3447,241 @@
     renderAccountsDistribution(agg, cachedOverview, spec);
   }
 
+  const savedCloudScopeRaw = lsGet("nb.cloud.scope", "");
+  let cloudDbScope = savedCloudScopeRaw || "local";
+  let cloudDbScopeUserPicked = Boolean(savedCloudScopeRaw);
+  let cloudDbState = null;
+  let cachedLocalOverview = null;
+  let cachedCloudOverview = null;
+
+  function ensureNonSessionRangeForCloud(notify = false) {
+    if (activeRange !== "session") return;
+    activeRange = "last-30-days";
+    lsSet("nb.analytics.range", activeRange);
+    document.querySelectorAll("#nb-range-seg button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.range === activeRange);
+    });
+    const customRowEl = document.getElementById("nb-custom-range-row");
+    if (customRowEl) customRowEl.style.display = "none";
+    if (notify) {
+      showToast("已切换至「近 30 天」以展示跨设备合并统计图表");
+    }
+  }
+
+  function detectDialectLabel(rawUrl) {
+    const s = String(rawUrl || "").trim();
+    if (!s) return { label: "自动识别", ddl: "" };
+    if (/^mysqls:\/\//i.test(s)) return { label: "MySQL (TLS)", ddl: "mysql" };
+    if (/^(mysql|mariadb):\/\//i.test(s)) return { label: "MySQL", ddl: "mysql" };
+    if (/^postgres(ql)?:\/\//i.test(s)) return { label: "PostgreSQL", ddl: "postgres" };
+    if (/^(libsql|https?):\/\//i.test(s)) return { label: "libSQL", ddl: "sqlite" };
+    if (/^sqlite:/i.test(s) || /\.(db|sqlite|sqlite3)$/i.test(s) || /^[~./\\]/.test(s) || /^[A-Za-z]:[\\/]/.test(s)) {
+      return { label: "SQLite", ddl: "sqlite" };
+    }
+    return { label: "未知格式", ddl: "" };
+  }
+
+  function fmtSyncClock(ts) {
+    const n = Number(ts) || 0;
+    if (!n) return "尚未同步";
+    const d = new Date(n);
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    return `${mm}-${dd} ${hh}:${mi}`;
+  }
+
+  function renderCloudScopeControls() {
+    const seg = document.getElementById("nb-cloud-scope-seg");
+    const sel = document.getElementById("nb-cloud-machine-select");
+    const syncBtn = document.getElementById("nb-btn-cloud-quick-sync");
+    const strip = document.getElementById("nb-cloud-machines-strip");
+    const configured = Boolean(cloudDbState?.configured);
+    if (seg) seg.style.display = configured ? "inline-flex" : "none";
+    if (syncBtn) syncBtn.style.display = configured ? "inline-flex" : "none";
+
+    if (!configured) {
+      if (sel) sel.style.display = "none";
+      if (strip) strip.style.display = "none";
+      if (cloudDbScope !== "local") {
+        cloudDbScope = "local";
+        lsSet("nb.cloud.scope", "local");
+      }
+      return;
+    }
+
+    const machines = cachedCloudOverview?._cloudMeta?.machines || cloudDbState?.machines || [];
+    if (seg) {
+      const segVal = cloudDbScope === "local" ? "local" : "merged";
+      seg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.cloudScope === segVal && !cloudDbScope.startsWith("machine:"));
+      });
+    }
+    if (sel) {
+      if (machines.length > 0) {
+        sel.style.display = "inline-block";
+        const curVal = cloudDbScope.startsWith("machine:") ? cloudDbScope : "";
+        sel.innerHTML = `<option value="">全部设备 (${machines.length})</option>` + machines.map((m) => {
+          const val = `machine:${m.machineId}`;
+          const tag = m.isLocal ? " · 本机" : "";
+          return `<option value="${esc(val)}">${esc(m.machineName || m.machineId)}${tag}</option>`;
+        }).join("");
+        sel.value = machines.some((m) => `machine:${m.machineId}` === curVal) ? curVal : "";
+      } else {
+        sel.style.display = "none";
+      }
+    }
+
+    if (strip) {
+      const meta = cachedCloudOverview?._cloudMeta;
+      if (cloudDbScope !== "local" && meta && Array.isArray(meta.machines) && meta.machines.length > 0) {
+        strip.style.display = "flex";
+        const chips = meta.machines.map((m) => {
+          const isLocal = Boolean(m.isLocal || m.machineId === cloudDbState?.machineId);
+          const tok = fmtTokenZh(m.totalTokens || 0);
+          return `<span class="nb-cloud-machine-chip${isLocal ? " is-local" : ""}" title="${esc(m.machineId)} · ${esc(m.platform || "")}"><span>${esc(m.machineName || m.machineId)}${isLocal ? " (本机)" : ""}</span><b>${m.sharePct ?? 0}%</b><span class="nb-muted">${esc(tok)}</span></span>`;
+        }).join("");
+        const offlineTag = meta.offlineCache ? `<span class="nb-badge warn">离线缓存</span>` : "";
+        const scopeTag = cloudDbScope.startsWith("machine:") ? "单机筛选" : `已合并 ${meta.machineCount} 台设备`;
+        strip.innerHTML = `<div class="nb-cloud-chips"><span class="nb-muted">${esc(scopeTag)}</span>${chips}</div><div class="nb-inline-controls" style="gap:6px;">${offlineTag}<span class="nb-muted">同步于 ${esc(fmtSyncClock(meta.syncedAt || cloudDbState?.lastSyncAt))}</span></div>`;
+      } else {
+        strip.style.display = "none";
+      }
+    }
+  }
+
+  function renderCloudDbCard() {
+    const st = cloudDbState;
+    if (!st) return;
+    const badge = document.getElementById("nb-cdb-status-badge");
+    const autoEl = document.getElementById("nb-cdb-auto-sync");
+    const nameEl = document.getElementById("nb-cdb-machine-name");
+    const dialectEl = document.getElementById("nb-cdb-dialect-badge");
+    const hintEl = document.getElementById("nb-cdb-masked-hint");
+    const metaEl = document.getElementById("nb-cdb-sync-meta");
+    const ddlSel = document.getElementById("nb-cdb-ddl-dialect");
+    const listEl = document.getElementById("nb-cdb-machines-list");
+
+    const dialectMap = { mysql: "MySQL", postgres: "PostgreSQL", sqlite: "SQLite", libsql: "libSQL" };
+    const dialectName = dialectMap[st.dialect] || "自动识别";
+
+    if (badge) {
+      badge.classList.remove("ok", "warn", "danger");
+      if (!st.configured) {
+        badge.textContent = "未配置";
+      } else if (st.lastError) {
+        badge.textContent = "同步异常 · 已降级缓存";
+        badge.classList.add("warn");
+      } else if (st.lastSyncAt) {
+        badge.textContent = `已连接 · ${dialectName}`;
+        badge.classList.add("ok");
+      } else {
+        badge.textContent = `已配置 · ${dialectName}`;
+        badge.classList.add("ok");
+      }
+    }
+    if (autoEl) autoEl.checked = st.autoSync !== false;
+    if (nameEl && document.activeElement !== nameEl) {
+      nameEl.value = st.machineName || "";
+    }
+    const urlInput = document.getElementById("nb-cdb-url");
+    if (dialectEl && (!urlInput || !urlInput.value.trim())) {
+      dialectEl.textContent = st.configured ? dialectName : "自动识别";
+    }
+    if (ddlSel && st.dialect && (!urlInput || !urlInput.value.trim())) {
+      ddlSel.value = st.dialect === "libsql" ? "sqlite" : st.dialect;
+    }
+    if (hintEl) {
+      hintEl.textContent = st.configured && st.maskedUrl
+        ? `当前已保存：${st.maskedUrl}`
+        : "支持 mysql:// · postgresql:// · sqlite:///path/stats.db · libsql://";
+    }
+    if (metaEl) {
+      if (st.lastError) {
+        metaEl.textContent = `最近同步失败：${st.lastError}`;
+      } else if (st.lastSyncAt) {
+        const cnt = Array.isArray(st.machines) ? st.machines.length : 0;
+        metaEl.textContent = `最近同步：${fmtSyncClock(st.lastSyncAt)} · 云端共 ${cnt} 台设备 · 密码仅存本机 0600 凭据文件`;
+      } else {
+        metaEl.textContent = "密码仅存本机 0600 凭据文件，连接串留空保存可保留原密码";
+      }
+    }
+    if (listEl) {
+      const machines = Array.isArray(st.machines) ? st.machines : [];
+      if (st.configured && machines.length > 0) {
+        listEl.style.display = "flex";
+        listEl.innerHTML = machines.map((m) => {
+          const isMe = m.machineId === st.machineId;
+          return `<div class="nb-cdb-machine-row"><span><b>${esc(m.machineName || m.machineId)}</b>${isMe ? ` <span class="nb-badge ok">本机</span>` : ""} <span class="nb-muted">${esc(m.platform || "")}${m.appVersion ? " · v" + esc(m.appVersion) : ""}</span></span><span class="nb-muted">更新于 ${esc(fmtSyncClock(m.lastSyncAt))}</span></div>`;
+        }).join("");
+      } else {
+        listEl.style.display = "none";
+      }
+    }
+  }
+
+  async function loadCloudDbState() {
+    try {
+      const r = await apiFetch("/api/suite-cloud-db", { method: "GET" });
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j && j.ok) {
+        cloudDbState = j;
+        if (j.configured && !cloudDbScopeUserPicked) {
+          cloudDbScope = "merged";
+          lsSet("nb.cloud.scope", "merged");
+          cloudDbScopeUserPicked = true;
+          ensureNonSessionRangeForCloud(false);
+        }
+        renderCloudDbCard();
+        renderCloudScopeControls();
+      }
+    } catch {}
+  }
+
   async function refreshTelemetry(force = false) {
     try {
       const q = force ? "?force=1" : "";
-      const [ovRes, sessRes] = await Promise.allSettled([
+      const wantCloud = Boolean(cloudDbState?.configured && cloudDbScope !== "local");
+      const cloudRefreshParam = force ? "1" : (cloudDbState?.autoSync !== false ? "auto" : "");
+      const cloudUrl = `/api/suite-cloud-db/overview?scope=${encodeURIComponent(cloudDbScope)}${cloudRefreshParam ? `&refresh=${cloudRefreshParam}` : ""}`;
+      const reqs = [
         apiFetch(`/api/analytics/overview${q}`, { method: "GET" }).then((r) => r.json()),
         apiFetch(`/api/analytics/session${q}`, { method: "GET" }).then((r) => r.json())
-      ]);
+      ];
+      if (wantCloud) {
+        reqs.push(apiFetch(cloudUrl, { method: "GET" }).then((r) => r.json()));
+      }
+      const results = await Promise.allSettled(reqs);
+      const ovRes = results[0];
+      const sessRes = results[1];
+      const cloudRes = results[2];
+
       if (ovRes.status === "fulfilled" && ovRes.value?.ok && ovRes.value.data) {
-        cachedOverview = ovRes.value.data;
+        cachedLocalOverview = ovRes.value.data;
       }
       if (sessRes.status === "fulfilled" && sessRes.value?.ok && sessRes.value.data) {
         cachedSession = sessRes.value.data;
       }
+      if (wantCloud && cloudRes && cloudRes.status === "fulfilled" && cloudRes.value?.ok && cloudRes.value.data) {
+        cachedCloudOverview = cloudRes.value.data;
+        cachedOverview = cachedCloudOverview;
+        if (cachedCloudOverview._cloudMeta && cloudDbState) {
+          cloudDbState = {
+            ...cloudDbState,
+            lastSyncAt: cachedCloudOverview._cloudMeta.syncedAt || cloudDbState.lastSyncAt,
+            machines: Array.isArray(cachedCloudOverview._cloudMeta.machines) && cachedCloudOverview._cloudMeta.machines.length
+              ? cachedCloudOverview._cloudMeta.machines
+              : cloudDbState.machines
+          };
+          renderCloudDbCard();
+        }
+      } else {
+        cachedCloudOverview = null;
+        cachedOverview = cachedLocalOverview;
+      }
+      renderCloudScopeControls();
       renderAllAnalytics();
     } catch {}
     syncTpsMonitor();
@@ -3337,14 +3802,243 @@
   });
 
   document.getElementById("nb-btn-refresh-analytics")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
+    await withButtonSpinner(e.currentTarget, async () => {
       await refreshTelemetry(true);
-      showToast("已刷新本地 SQLite 会话遥测数据");
-    } finally {
-      btn.disabled = false;
+      showToast(cloudDbScope !== "local" && cloudDbState?.configured ? "已刷新多机合并遥测数据" : "已刷新本地 SQLite 会话遥测数据");
+    }, { loadingLabel: "刷新中" });
+  });
+
+  // 多机云端消耗同步范围切换 & 快捷同步 & 系统中枢配置交互
+  document.getElementById("nb-cloud-scope-seg")?.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.cloudScope || "local";
+      cloudDbScope = next;
+      cloudDbScopeUserPicked = true;
+      lsSet("nb.cloud.scope", next);
+      if (next !== "local") ensureNonSessionRangeForCloud(true);
+      refreshTelemetry(false);
+    });
+  });
+
+  document.getElementById("nb-cloud-machine-select")?.addEventListener("change", (e) => {
+    const val = String(e.currentTarget.value || "");
+    cloudDbScope = val || "merged";
+    cloudDbScopeUserPicked = true;
+    lsSet("nb.cloud.scope", cloudDbScope);
+    ensureNonSessionRangeForCloud(true);
+    refreshTelemetry(false);
+  });
+
+  async function triggerCloudDbSync(btn, { switchToMerged = false, savePendingInput = false } = {}) {
+    await withButtonSpinner(btn, async () => {
+      try {
+        if (savePendingInput) {
+          const machineName = String(document.getElementById("nb-cdb-machine-name")?.value || "").trim();
+          const databaseUrl = String(document.getElementById("nb-cdb-url")?.value || "").trim();
+          const autoSync = Boolean(document.getElementById("nb-cdb-auto-sync")?.checked);
+          const saveRes = await apiFetch("/api/suite-cloud-db", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ machineName, databaseUrl, autoSync })
+          }).then((r) => r.json());
+          if (!saveRes.ok) {
+            showToast(`保存配置失败：${saveRes.error || "请检查连接串格式"}`);
+            return;
+          }
+          cloudDbState = saveRes;
+          const urlInput = document.getElementById("nb-cdb-url");
+          if (urlInput && databaseUrl) urlInput.value = "";
+        }
+        const j = await apiFetch("/api/suite-cloud-db/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        }).then((r) => r.json());
+        await loadCloudDbState();
+        if (j && j.ok) {
+          if (switchToMerged && cloudDbScope === "local") {
+            cloudDbScope = "merged";
+            cloudDbScopeUserPicked = true;
+            lsSet("nb.cloud.scope", "merged");
+          }
+          if (cloudDbScope !== "local") ensureNonSessionRangeForCloud(false);
+          await refreshTelemetry(false);
+          const up = j.uploaded || {};
+          showToast(`云端同步完成：已上传 ${up.daily || 0} 天 / ${up.breakdowns || 0} 条聚合桶，已更新全部图表（合并 ${j.machineCount || 1} 台设备）`);
+        } else {
+          showToast(`云同步失败：${j?.error || "请检查数据库连通性"}`);
+        }
+      } catch {
+        showToast("云同步请求失败");
+      }
+    }, { loadingLabel: "同步中..." });
+  }
+
+  document.getElementById("nb-btn-cloud-quick-sync")?.addEventListener("click", (e) => {
+    triggerCloudDbSync(e.currentTarget, { switchToMerged: true });
+  });
+
+  document.getElementById("nb-cdb-url")?.addEventListener("input", (e) => {
+    const info = detectDialectLabel(e.currentTarget.value);
+    const dialectEl = document.getElementById("nb-cdb-dialect-badge");
+    const ddlSel = document.getElementById("nb-cdb-ddl-dialect");
+    if (dialectEl) dialectEl.textContent = info.label;
+    if (ddlSel && info.ddl) ddlSel.value = info.ddl;
+  });
+
+  document.getElementById("nb-cdb-auto-sync")?.addEventListener("change", async (e) => {
+    const cb = e.currentTarget;
+    const next = Boolean(cb.checked);
+    try {
+      const r = await apiFetch("/api/suite-cloud-db", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoSync: next })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j?.error || "failed");
+      cloudDbState = j;
+      renderCloudDbCard();
+      showToast(next ? "已开启云端统计自动后台同步（每 5 分钟增量合并）" : "已关闭自动后台同步，仍可随时手动同步");
+    } catch {
+      cb.checked = !next;
+      showToast("更新自动同步开关失败，已回滚");
     }
+  });
+
+  document.getElementById("nb-btn-cdb-save")?.addEventListener("click", async (e) => {
+    await withButtonSpinner(e.currentTarget, async () => {
+      const machineName = String(document.getElementById("nb-cdb-machine-name")?.value || "").trim();
+      const databaseUrl = String(document.getElementById("nb-cdb-url")?.value || "").trim();
+      const autoSync = Boolean(document.getElementById("nb-cdb-auto-sync")?.checked);
+      try {
+        const j = await apiFetch("/api/suite-cloud-db", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ machineName, databaseUrl, autoSync })
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          cloudDbState = j;
+          const urlInput = document.getElementById("nb-cdb-url");
+          if (urlInput && databaseUrl) urlInput.value = "";
+          renderCloudDbCard();
+          renderCloudScopeControls();
+          if (j.configured && databaseUrl) {
+            // 新配置了远端链接时立即拉取一次并切至多机合并，确保所有统计图表同步刷新
+            const syncRes = await apiFetch("/api/suite-cloud-db/sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({})
+            }).then((r) => r.json()).catch(() => null);
+            await loadCloudDbState();
+            if (syncRes && syncRes.ok) {
+              cloudDbScope = "merged";
+              cloudDbScopeUserPicked = true;
+              lsSet("nb.cloud.scope", "merged");
+              ensureNonSessionRangeForCloud(false);
+              await refreshTelemetry(false);
+              showToast(`已保存 ${j.dialect?.toUpperCase() || "数据库"} 连接并完成首轮同步，全部统计图已更新（合并 ${syncRes.machineCount || 1} 台设备）`);
+            } else {
+              showToast(`已安全保存 ${j.dialect?.toUpperCase() || "数据库"} 配置（首次自动同步未成功：${syncRes?.error || "请点「测试并建表」排查"}）`);
+            }
+          } else {
+            showToast(j.configured ? `已保存设备名称配置（${j.machineName || ""}）` : "已保存设备名称配置");
+          }
+        } else {
+          showToast(`保存失败：${j?.error || "连接串格式不正确"}`);
+        }
+      } catch {
+        showToast("保存云端数据库配置失败");
+      }
+    }, { loadingLabel: "保存中" });
+  });
+
+  document.getElementById("nb-btn-cdb-test")?.addEventListener("click", async (e) => {
+    await withButtonSpinner(e.currentTarget, async () => {
+      const databaseUrl = String(document.getElementById("nb-cdb-url")?.value || "").trim();
+      try {
+        const j = await apiFetch("/api/suite-cloud-db/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(databaseUrl ? { databaseUrl } : {})
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          showToast(`连接成功（${j.dialect}${j.serverVersion ? " " + j.serverVersion : ""}），4 张统计表已就绪`);
+        } else {
+          showToast(`连接测试失败：${j?.error || "无法连接目标数据库"}`);
+        }
+      } catch {
+        showToast("连接测试请求失败");
+      }
+    }, { loadingLabel: "测试中..." });
+  });
+
+  document.getElementById("nb-btn-cdb-sync")?.addEventListener("click", (e) => {
+    triggerCloudDbSync(e.currentTarget, { switchToMerged: true, savePendingInput: true });
+  });
+
+  document.getElementById("nb-btn-cdb-copy-ddl")?.addEventListener("click", async () => {
+    const dialect = document.getElementById("nb-cdb-ddl-dialect")?.value || "mysql";
+    try {
+      const j = await apiFetch(`/api/suite-cloud-db/ddl?dialect=${encodeURIComponent(dialect)}`, { method: "GET" }).then((r) => r.json());
+      if (!j?.ok || !j.sql) {
+        showToast("获取建表 SQL 失败");
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(j.sql);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = j.sql;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast(`已复制 ${dialect.toUpperCase()} 建表 SQL（共 4 张聚合统计表）`);
+    } catch {
+      showToast("复制建表 SQL 失败");
+    }
+  });
+
+  document.getElementById("nb-btn-cdb-clear")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.confirm !== "1") {
+      btn.dataset.confirm = "1";
+      btn.textContent = "确认解绑?";
+      setTimeout(() => {
+        if (btn.isConnected && btn.dataset.confirm === "1") {
+          delete btn.dataset.confirm;
+          btn.textContent = "解绑";
+        }
+      }, 3000);
+      return;
+    }
+    delete btn.dataset.confirm;
+    btn.textContent = "解绑";
+    await withButtonSpinner(btn, async () => {
+      try {
+        const j = await apiFetch("/api/suite-cloud-db", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clearUrl: true })
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          cloudDbState = j;
+          cloudDbScope = "local";
+          lsSet("nb.cloud.scope", "local");
+          const urlInput = document.getElementById("nb-cdb-url");
+          if (urlInput) urlInput.value = "";
+          renderCloudDbCard();
+          await refreshTelemetry(false);
+          showToast("已清除远端数据库连接并切回本机统计");
+        }
+      } catch {
+        showToast("解绑失败");
+      }
+    });
   });
 
   document.getElementById("nb-projects-scope-seg")?.querySelectorAll("button").forEach((btn) => {
@@ -3439,6 +4133,8 @@
         const chatFxOn = tv["--nb-fx-chat"] !== "off";
         const replyCardsFxOn = tv["--nb-fx-reply-cards"] === "on";
         const brandFxOn = tv["--nb-fx-brand"] !== "off";
+        const minimalIdeOn = tv["--nb-fx-minimal-ide"] === "on";
+        const hideLocalSuffixOn = tv["--nb-sb-hide-local"] === "on";
 
         document.documentElement.dataset.nbFxBrand = brandFxOn ? "on" : "off";
 
@@ -3448,6 +4144,8 @@
         const chatFxEl = document.getElementById("nb-fx-chat-enabled");
         const replyCardsFxEl = document.getElementById("nb-fx-reply-cards-enabled");
         const brandFxEl = document.getElementById("nb-fx-brand-enabled");
+        const minimalIdeEl = document.getElementById("nb-fx-minimal-ide-enabled");
+        const hideLocalSuffixEl = document.getElementById("nb-sb-hide-local-enabled");
         const compParamsEl = document.getElementById("nb-composer-fx-params");
         if (sbFxEl) sbFxEl.checked = sidebarFxOn;
         if (compFxEl) compFxEl.checked = composerFxOn;
@@ -3455,7 +4153,9 @@
         if (chatFxEl) chatFxEl.checked = chatFxOn;
         if (replyCardsFxEl) replyCardsFxEl.checked = replyCardsFxOn;
         if (brandFxEl) brandFxEl.checked = brandFxOn;
-        if (compParamsEl) compParamsEl.classList.toggle("is-dimmed", !composerFxOn);
+        if (minimalIdeEl) minimalIdeEl.checked = minimalIdeOn;
+        if (hideLocalSuffixEl) hideLocalSuffixEl.checked = hideLocalSuffixOn;
+        if (compParamsEl) compParamsEl.classList.toggle("is-dimmed", !composerFxOn || minimalIdeOn);
 
         const speedNum = parseFloat(String(tv["--nb-glow-speed"] || "4.8s").replace(/s$/i, "")) || 4.8;
         const speedInput = document.getElementById("nb-glow-speed");
@@ -3808,6 +4508,33 @@
       { themeVars: { "--nb-fx-brand": on ? "on" : "off" } },
       on ? "已开启引力中枢与品牌区域光影特效" : "已关闭其他品牌区域装饰光影特效"
     );
+  });
+
+  document.getElementById("nb-fx-minimal-ide-enabled")?.addEventListener("change", async (e) => {
+    const cb = e.currentTarget;
+    const on = Boolean(cb.checked);
+    const compOn = Boolean(document.getElementById("nb-fx-composer-enabled")?.checked);
+    document.getElementById("nb-composer-fx-params")?.classList.toggle("is-dimmed", !compOn || on);
+    const ok = await patchConfig(
+      { themeVars: { "--nb-fx-minimal-ide": on ? "on" : "off" } },
+      on ? "已开启极简 IDE 去 AI 味聚焦模式（单强调色静态冷边）" : "已恢复默认引力流光特效风格"
+    );
+    if (!ok) {
+      cb.checked = !on;
+      document.getElementById("nb-composer-fx-params")?.classList.toggle("is-dimmed", !compOn || !on);
+    }
+  });
+
+  document.getElementById("nb-sb-hide-local-enabled")?.addEventListener("change", async (e) => {
+    const cb = e.currentTarget;
+    const on = Boolean(cb.checked);
+    const ok = await patchConfig(
+      { themeVars: { "--nb-sb-hide-local": on ? "on" : "off" } },
+      on ? "已隐藏左侧栏项目名后的「· 这台电脑」后缀" : "已恢复显示「· 这台电脑」后缀（弱化样式）"
+    );
+    if (!ok) {
+      cb.checked = !on;
+    }
   });
 
   let glowSpeedTimer = null;
@@ -4488,21 +5215,20 @@
   }
 
   async function checkUpdateNow(btn) {
-    if (btn) btn.disabled = true;
-    try {
-      const r = await apiFetch("/api/suite-update/action", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "check" })
-      });
-      const j = await r.json();
-      applyUpdateState(j);
-      showToast(j.hasUpdate ? `发现新版本 v${j.latestVersion}！` : `当前已是最新版本 v${j.currentVersion}`);
-    } catch {
-      showToast("检查更新失败");
-    } finally {
-      if (btn) btn.disabled = false;
-    }
+    await withButtonSpinner(btn, async () => {
+      try {
+        const r = await apiFetch("/api/suite-update/action", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "check" })
+        });
+        const j = await r.json();
+        applyUpdateState(j);
+        showToast(j.hasUpdate ? `发现新版本 v${j.latestVersion}！` : `当前已是最新版本 v${j.currentVersion}`);
+      } catch {
+        showToast("检查更新失败");
+      }
+    }, { loadingLabel: "检查中" });
   }
 
   async function performOneClickUpdate(btn) {
@@ -5169,20 +5895,14 @@
   });
 
   document.getElementById("nb-btn-hist-sync")?.addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    try {
+    await withButtonSpinner(e.currentTarget, async () => {
       await loadHistoryOverview(true);
       showToast("已完成增量索引同步");
-    } finally {
-      b.disabled = false;
-    }
+    }, { loadingLabel: "同步中..." });
   });
 
   document.getElementById("nb-btn-hist-rebuild")?.addEventListener("click", async (e) => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    try {
+    await withButtonSpinner(e.currentTarget, async () => {
       historyState.detailCache.clear();
       historyState.verifyCache.clear();
       historyState.expanded.clear();
@@ -5194,9 +5914,7 @@
       });
       await loadHistoryOverview(false);
       showToast("已重建当前会话本地历史索引（已保留 ★ 收藏）");
-    } finally {
-      b.disabled = false;
-    }
+    }, { loadingLabel: "重建中..." });
   });
 
   document.getElementById("nb-hist-search")?.addEventListener("input", (e) => {
@@ -5595,11 +6313,16 @@
         }
       }
     } catch {}
+    await loadCloudDbState();
     refreshTelemetry(false);
   })();
   refreshStatus();
-  refreshQuota();
-  syncAutoSwitch();
+  {
+    const cancelQuotaSkel = scheduleDelayedSkeleton(document.getElementById("nb-quota-grid"), SKEL_QUOTA_HTML, 300);
+    refreshQuota().finally(cancelQuotaSkel);
+    const cancelAcctSkel = scheduleDelayedSkeleton(document.getElementById("nb-as-order-list"), SKEL_ACCOUNT_HTML, 300);
+    syncAutoSwitch().finally(cancelAcctSkel);
+  }
   loadStudioConfig();
   syncSystemCenter();
   renderTpsMonitorSection();

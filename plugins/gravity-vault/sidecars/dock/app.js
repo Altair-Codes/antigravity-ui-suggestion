@@ -34,6 +34,94 @@
   let selectMode = false;
   let selectedIds = new Set();
   let previewTarget = null;
+  const inflightMutations = new Set();
+
+  const SKEL_LIST_HTML = Array.from({ length: 5 }, (_, i) => `
+    <div class="gvv-skel-row" aria-hidden="true">
+      <span class="gvv-skel-bar" style="width:28px;height:20px;flex-shrink:0;"></span>
+      <div style="flex:1;display:flex;flex-direction:column;gap:4px;min-width:0;">
+        <span class="gvv-skel-bar" style="width:${52 + (i % 3) * 14}%;height:11px;"></span>
+        <span class="gvv-skel-bar" style="width:36%;height:8px;"></span>
+      </div>
+      <span class="gvv-skel-bar" style="width:52px;height:20px;flex-shrink:0;"></span>
+    </div>
+  `).join("");
+
+  function scheduleDelayedSkeleton(delayMs = 300) {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      if (listEl.querySelector(".gvv-row")) return;
+      listEl.innerHTML = SKEL_LIST_HTML;
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }
+
+  async function withIconSpinner(btn, taskFn, minSpinMs = 380) {
+    if (!btn) return await taskFn();
+    if (btn.dataset.busy === "1") return;
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    btn.classList.add("is-spinning");
+    const t0 = Date.now();
+    try {
+      return await taskFn();
+    } finally {
+      const wait = Math.max(0, minSpinMs - (Date.now() - t0));
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      btn.classList.remove("is-spinning");
+      btn.disabled = false;
+      delete btn.dataset.busy;
+    }
+  }
+
+  async function optimisticTogglePin(item) {
+    const key = `pin:${item.path}`;
+    if (inflightMutations.has(key)) return;
+    inflightMutations.add(key);
+    const prevPinned = Boolean(item.pinned);
+    const prevCount = Number(state.pinnedCount) || 0;
+    item.pinned = !prevPinned;
+    state.pinnedCount = Math.max(0, prevCount + (item.pinned ? 1 : -1));
+    render();
+    try {
+      const res = await api("/api/pin", { path: item.path, name: item.name, conversationId: item.convId });
+      if (!res || res.ok === false) throw new Error(res?.error || "收藏更新失败");
+      showToast(item.pinned ? `已加入 ★ 收藏：${item.name}` : `已取消收藏：${item.name}`);
+      await loadState({ silent: true });
+    } catch (err) {
+      item.pinned = prevPinned;
+      state.pinnedCount = prevCount;
+      render();
+      showToast(`收藏操作失败，已回滚：${err?.message || "请重试"}`);
+    } finally {
+      inflightMutations.delete(key);
+    }
+  }
+
+  async function optimisticArchiveItem(item) {
+    const key = `arch:${item.path}`;
+    if (inflightMutations.has(key)) return;
+    inflightMutations.add(key);
+    const prevCount = Number(state.archivedCount) || 0;
+    state.archivedCount = prevCount + 1;
+    render();
+    try {
+      const res = await api("/api/archive", { path: item.path });
+      if (!res || !res.ok) throw new Error(res?.error || "归档失败");
+      showToast(`已归档至 ${res.record?.dateKey || "今日目录"}`);
+      await loadState({ silent: true });
+    } catch (err) {
+      state.archivedCount = prevCount;
+      render();
+      showToast(`归档失败，已回滚：${err?.message || "请重试"}`);
+    } finally {
+      inflightMutations.delete(key);
+    }
+  }
 
   const CAT_COLORS = {
     Markdown: "#4285F4", Word: "#2563EB", PPT: "#EA580C", 表格: "#16A34A",
@@ -269,19 +357,12 @@
       { label: "复制完整路径", fn: () => copyRefText(item.path, "已复制完整路径") },
       {
         label: item.pinned ? "取消 ★ 防压缩收藏" : "加入 ★ 防压缩收藏",
-        fn: async () => {
-          await api("/api/pin", { path: item.path, name: item.name, conversationId: item.convId });
-          await loadState();
-        }
+        fn: () => optimisticTogglePin(item)
       },
       item.exists
         ? {
-            label: "📦 按日归档副本",
-            fn: async () => {
-              const res = await api("/api/archive", { path: item.path });
-              showToast(res.ok ? `已归档至 ${res.record.dateKey}` : res.error || "归档失败");
-              await loadState();
-            }
+            label: "按日归档副本",
+            fn: () => optimisticArchiveItem(item)
           }
         : null,
       { sep: true },
@@ -312,22 +393,29 @@
     if (!menuEl.contains(e.target)) menuEl.hidden = true;
   });
 
-  async function loadState() {
-    const res = await api("/api/state", {
-      conversationId: window.sidecar?.conversationId || "",
-      workspaceUris,
-      scope: scopeEl.value || "session"
-    });
-    if (res && res.ok) {
-      state = res;
-      render();
+  async function loadState(opts = {}) {
+    const cancelSkel = opts.silent ? () => {} : scheduleDelayedSkeleton(300);
+    try {
+      const res = await api("/api/state", {
+        conversationId: window.sidecar?.conversationId || "",
+        workspaceUris,
+        scope: scopeEl.value || "session"
+      });
+      if (res && res.ok) {
+        state = res;
+        render();
+      }
+    } finally {
+      cancelSkel();
     }
   }
 
   scopeEl.addEventListener("change", () => { showArchivedView = false; loadState(); });
   searchEl.addEventListener("input", render);
   sortEl.addEventListener("change", render);
-  document.getElementById("gvv-btn-refresh").addEventListener("click", loadState);
+  document.getElementById("gvv-btn-refresh").addEventListener("click", (e) => {
+    withIconSpinner(e.currentTarget, () => loadState({ silent: true }));
+  });
 
   document.querySelectorAll("#gvv-source-pills button").forEach((b) => {
     b.addEventListener("click", () => {
@@ -339,9 +427,18 @@
   });
 
   codeBtn.addEventListener("click", async () => {
-    const next = !(state.config?.showCodeFiles);
-    await api("/api/settings", { showCodeFiles: next });
-    await loadState();
+    const prev = Boolean(state.config?.showCodeFiles);
+    state.config = { ...(state.config || {}), showCodeFiles: !prev };
+    render();
+    try {
+      const res = await api("/api/settings", { showCodeFiles: !prev });
+      if (res && res.ok === false) throw new Error(res.error || "保存失败");
+      await loadState({ silent: true });
+    } catch {
+      state.config = { ...(state.config || {}), showCodeFiles: prev };
+      render();
+      showToast("切换文件过滤失败，已回滚");
+    }
   });
 
   archBtn.addEventListener("click", () => {

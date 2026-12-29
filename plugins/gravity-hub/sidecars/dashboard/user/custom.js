@@ -53,6 +53,7 @@ try {
 
 (function initGeminiSuiteHostBridge(ctxObj) {
   const bridge = ctxObj && ctxObj.suiteBridge;
+  const SUITE_INJECT_GEN = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   window.__AG_LAST_PATCH_CTX__ = ctxObj || null;
 
   function isSuiteActive() {
@@ -85,6 +86,13 @@ try {
         clearTimeout(window.__ag_suite_notice_timer);
         window.__ag_suite_notice_timer = null;
       }
+      if (window.__ag_auto_resume_boot_timer) {
+        clearTimeout(window.__ag_auto_resume_boot_timer);
+        window.__ag_auto_resume_boot_timer = null;
+      }
+      if (window.__NB_AUTO_RESUME__) {
+        window.__NB_AUTO_RESUME__.inFlight = false;
+      }
       if (window.__nb_preset_scheme_observer) {
         try { window.__nb_preset_scheme_observer.disconnect(); } catch {}
         window.__nb_preset_scheme_observer = null;
@@ -96,6 +104,14 @@ try {
       if (window.__ag_sidebar_scroll_timer) {
         clearTimeout(window.__ag_sidebar_scroll_timer);
         window.__ag_sidebar_scroll_timer = null;
+      }
+      if (window.__ag_sidebar_scroll_state) {
+        const sst = window.__ag_sidebar_scroll_state;
+        if (sst.settleTimer) { try { clearTimeout(sst.settleTimer); } catch {} sst.settleTimer = 0; }
+        if (sst.flushRaf) { try { cancelAnimationFrame(sst.flushRaf); } catch {} sst.flushRaf = 0; }
+        if (sst.pendingNodes && typeof sst.pendingNodes.clear === "function") sst.pendingNodes.clear();
+        sst.scrolling = false;
+        window.__ag_sidebar_scroll_state = null;
       }
       if (window.__ag_sidebar_scroll_fn && window.__ag_sidebar_scroll_target) {
         try { window.__ag_sidebar_scroll_target.removeEventListener("scroll", window.__ag_sidebar_scroll_fn, true); } catch {}
@@ -200,16 +216,27 @@ try {
         "data-nb-sb-role",
         "data-nb-sb-kind",
         "data-nb-sb-active",
+        "data-nb-sb-running",
         "data-nb-sb-open",
         "data-nb-sb-has-active",
+        "data-nb-sb-has-running",
         "data-nb-sb-current-project",
+        "data-nb-sb-first-project",
         "data-nb-sb-ico",
+        "data-nb-sb-local-suffix",
+        "data-nb-sb-title-leaf",
+        "data-nb-sb-has-actions",
+        "data-nb-sb-menu-open",
         "data-nb-sb-scrolling",
         "data-nb-sb-dragging-active",
         "data-nb-sb-drop-slot",
         "data-nb-sb-drop-slot-misaligned",
+        "data-nb-sb-shift",
         "data-nb-sb-dragging",
         "data-nb-sb-drag-ghost",
+        "data-nb-dialog",
+        "data-nb-dlg-label",
+        "data-nb-dlg-close",
         "data-nb-chat-role",
         "data-nb-reply-segmented",
         "data-nb-reply-seg",
@@ -227,6 +254,8 @@ try {
         rootEl.removeAttribute("data-nb-fx-chat");
         rootEl.removeAttribute("data-nb-fx-reply-cards");
         rootEl.removeAttribute("data-nb-fx-brand");
+        rootEl.removeAttribute("data-nb-fx-minimal");
+        rootEl.removeAttribute("data-nb-sb-hide-local");
         rootEl.removeAttribute("data-nb-fx-idle");
         rootEl.removeAttribute("data-nb-fx-perf-mode");
         rootEl.removeAttribute("data-nb-agent-running");
@@ -257,7 +286,11 @@ try {
       if (window.__ag_sidebar_drag_down_fn && window.__ag_sidebar_drag_target) {
         try { window.__ag_sidebar_drag_target.removeEventListener("pointerdown", window.__ag_sidebar_drag_down_fn, true); } catch {}
       }
+      if (window.__ag_sidebar_drag_scroll_fn && window.__ag_sidebar_drag_target) {
+        try { window.__ag_sidebar_drag_target.removeEventListener("scroll", window.__ag_sidebar_drag_scroll_fn, true); } catch {}
+      }
       window.__ag_sidebar_drag_down_fn = null;
+      window.__ag_sidebar_drag_scroll_fn = null;
       window.__ag_sidebar_drag_target = null;
       if (window.__ag_sidebar_drag_move_fn) {
         try { document.removeEventListener("pointermove", window.__ag_sidebar_drag_move_fn, true); } catch {}
@@ -277,11 +310,13 @@ try {
         window.__ag_chat_observer = null;
       }
       window.__ag_chat_obs_target = null;
+      window.__ag_chat_obs_ver = null;
       if (window.__ag_chat_host_observer) {
         try { window.__ag_chat_host_observer.disconnect(); } catch {}
         window.__ag_chat_host_observer = null;
       }
       window.__ag_chat_host_obs_targets = null;
+      window.__ag_chat_host_obs_ver = null;
       if (Array.isArray(window.__ag_chat_switch_timers)) {
         for (const tid of window.__ag_chat_switch_timers) clearTimeout(tid);
         window.__ag_chat_switch_timers = [];
@@ -1520,6 +1555,9 @@ try {
     const startedTurn = !wasAgentRunning && isRunning;
     wasAgentRunning = isRunning;
     if (startedTurn) window.__ag_fx_governor_sync?.();
+    if (startedTurn || finishedTurn) {
+      try { syncSidebarRunningRows(); } catch {}
+    }
     if (sig) lastMetricsSignature = sig;
 
     if (finishedTurn) {
@@ -1890,6 +1928,16 @@ try {
             ? `⚡ ${reasonText || `已自动切换账号至 ${toText}`}`
             : `⚡ ${reasonText ? `${reasonText}，` : ""}已自动切换账号至 ${toText}`;
           showMiniNotice(msg, false);
+          if (Number(autoSwitchNotice.autoResumePlannedCount || 0) > 0 || quotaState.autoSwitch?.config?.autoResumeStopped !== false) {
+            setTimeout(() => {
+              if (!isSuiteActive()) return;
+              syncNativeModelQuotas(true)
+                .catch(() => {})
+                .finally(() => {
+                  window.__NB_QUOTA_UI__?.checkAndRunAutoResume?.(true);
+                });
+            }, 2600);
+          }
         }
       } else if (
         autoSwitchNotice &&
@@ -2945,9 +2993,360 @@ try {
     await executeSlashCompact(m.cascadeId, ctxTok, thresholdK);
   }
 
+  // 4b-2. 低额度自动切号后自动续跑因额度中断的会话（跨重载持久化 + 逐一原子认领防重复发送）
+  const autoResumeState = (window.__NB_AUTO_RESUME__ = window.__NB_AUTO_RESUME__ || {
+    inFlight: false,
+    lastPollAt: 0,
+    lastWaitRefreshAt: 0,
+    winId: SUITE_INJECT_GEN
+  });
+  autoResumeState.winId = SUITE_INJECT_GEN;
+
+  function getActiveConversationIdsForResume() {
+    let selCid = "";
+    try {
+      const selRow = document.querySelector('[data-testid="conversation-row-sidebar"][data-selected="true"]');
+      selCid = String(selRow?.getAttribute("data-cascade-id") || "").trim().toLowerCase();
+    } catch {}
+    const pathMatch = String(location.pathname || "").match(/^\/c\/([0-9a-f-]{36})/i);
+    const pathCid = pathMatch ? pathMatch[1].toLowerCase() : "";
+    const metricsCid = String(window.__ag_last_metrics?.cascadeId || "").trim().toLowerCase();
+    return { selCid, pathCid, metricsCid };
+  }
+
+  function isComposerReadyForResume() {
+    const box = getLiveComposerBox();
+    if (!box) return { ready: false, box: null, ed: null };
+    const ed = box.querySelector('[contenteditable="true"]');
+    if (!ed || !ed.isConnected) return { ready: false, box, ed: null };
+    const visible = ed.offsetParent !== null || (ed.getBoundingClientRect?.().width || 0) > 0;
+    if (!visible) return { ready: false, box, ed: null };
+    return { ready: true, box, ed };
+  }
+
+  async function navigateToConversationForResume(cascadeId) {
+    const targetId = String(cascadeId || "").trim();
+    const targetLower = targetId.toLowerCase();
+    if (!targetLower) return { ok: false, reason: "invalid_cascade_id" };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    const before = getActiveConversationIdsForResume();
+    const alreadyOnTarget =
+      before.selCid === targetLower ||
+      before.pathCid === targetLower ||
+      before.metricsCid === targetLower;
+
+    let usedSidebarClick = false;
+    if (!alreadyOnTarget) {
+      let rowEl = null;
+      try {
+        rowEl =
+          document.querySelector(`[data-testid="conversation-row-sidebar"][data-cascade-id="${targetId}"]`) ||
+          document.querySelector(`a[href="/c/${targetId}"], a[href^="/c/${targetId}?"]`);
+      } catch {}
+      if (!rowEl) {
+        try {
+          const allRows = document.querySelectorAll('[data-testid="conversation-row-sidebar"][data-cascade-id]');
+          for (let i = 0; i < allRows.length; i++) {
+            if (String(allRows[i].getAttribute("data-cascade-id") || "").trim().toLowerCase() === targetLower) {
+              rowEl = allRows[i];
+              break;
+            }
+          }
+        } catch {}
+      }
+
+      if (rowEl) {
+        usedSidebarClick = true;
+        const clickTarget =
+          rowEl.querySelector?.('a[href^="/c/"]') ||
+          (rowEl.tagName === "A" || rowEl.tagName === "BUTTON" ? rowEl : rowEl.querySelector?.("button")) ||
+          rowEl;
+        try {
+          clickTarget.click();
+        } catch {
+          try { rowEl.click(); } catch {}
+        }
+      } else {
+        try {
+          history.pushState(history.state, "", `/c/${targetId}`);
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        } catch {
+          return { ok: false, reason: "pushstate_failed" };
+        }
+      }
+    }
+
+    const deadline = Date.now() + 6500;
+    let routeConfirmed = alreadyOnTarget;
+    while (Date.now() < deadline) {
+      if (!isSuiteActive()) return { ok: false, reason: "suite_inactive" };
+      const cur = getActiveConversationIdsForResume();
+      if (!routeConfirmed) {
+        if (cur.selCid === targetLower || cur.metricsCid === targetLower) {
+          routeConfirmed = true;
+        } else if (usedSidebarClick && cur.pathCid === targetLower) {
+          routeConfirmed = true;
+        } else if (!usedSidebarClick && cur.pathCid === targetLower && (!before.selCid || cur.selCid !== before.selCid)) {
+          routeConfirmed = true;
+        }
+      }
+      if (routeConfirmed) {
+        const comp = isComposerReadyForResume();
+        if (comp.ready) {
+          // 留出 520ms 缓冲让 Antigravity 完成该会话的运行/停止状态水合
+          await sleep(520);
+          return { ok: true, reason: alreadyOnTarget ? "already_open" : (usedSidebarClick ? "sidebar_click" : "history_push") };
+        }
+      }
+      await sleep(150);
+    }
+    return { ok: false, reason: routeConfirmed ? "composer_timeout" : "navigate_unconfirmed" };
+  }
+
+  async function sendResumePromptToActiveComposer(promptText) {
+    const text = String(promptText || "继续执行刚才因额度不足中断的任务").trim();
+    if (!text) return { status: "failed", resultNote: "empty_prompt" };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    const comp = isComposerReadyForResume();
+    if (!comp.ready || !comp.box || !comp.ed) {
+      return { status: "failed", resultNote: "composer_not_ready" };
+    }
+    const { box, ed } = comp;
+
+    const isBusyNow = () => {
+      const stopBtn =
+        box.querySelector('button[data-testid="input-cancel-button"], button[data-testid="stop-button"]') ||
+        document.querySelector('button[data-testid="stop-button"]') ||
+        box.querySelector('button[aria-label*="Stop" i], button[aria-label*="Cancel" i], button[aria-label*="停止"], button[aria-label*="取消"]');
+      return Boolean(stopBtn || getDisabledModelTrigger());
+    };
+
+    if (isBusyNow()) {
+      return { status: "skipped", resultNote: "already_running" };
+    }
+    if ((ed.innerText || "").trim().length > 0) {
+      return { status: "skipped", resultNote: "composer_has_draft" };
+    }
+
+    try {
+      ed.focus();
+      try {
+        const sel = window.getSelection();
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(ed);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      } catch {}
+
+      let inserted = false;
+      try {
+        inserted = document.execCommand("insertText", false, text);
+      } catch {}
+      await sleep(90);
+      if (!inserted && !(ed.innerText || "").trim()) {
+        try {
+          ed.dispatchEvent(
+            new InputEvent("beforeinput", {
+              inputType: "insertText",
+              data: text,
+              bubbles: true,
+              cancelable: true
+            })
+          );
+          await sleep(90);
+        } catch {}
+      }
+
+      await sleep(120);
+      if (!(ed.innerText || "").trim()) {
+        return { status: "failed", resultNote: "insert_failed" };
+      }
+
+      const triggerSubmit = (preferEnter = false) => {
+        if (!preferEnter) {
+          const sendBtn = findComposerSendButton(box);
+          if (sendBtn && !sendBtn.disabled) {
+            sendBtn.click();
+            return true;
+          }
+        }
+        ed.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+        return true;
+      };
+
+      triggerSubmit(false);
+
+      const confirmDeadline = Date.now() + 2800;
+      let enterRetried = false;
+      while (Date.now() < confirmDeadline) {
+        await sleep(160);
+        const remTxt = (ed.innerText || "").trim();
+        if (remTxt.length === 0 || isBusyNow()) {
+          return { status: "sent", resultNote: "submitted" };
+        }
+        if (!enterRetried && confirmDeadline - Date.now() < 1800) {
+          enterRetried = true;
+          triggerSubmit(true);
+        }
+      }
+      return { status: "failed", resultNote: "submit_unconfirmed" };
+    } catch {
+      return { status: "failed", resultNote: "send_exception" };
+    }
+  }
+
+  async function checkAndRunAutoResume(force = false) {
+    if (!isSuiteActive() || autoResumeState.inFlight) return;
+    if (/^\/(settings-standalone|artifact|terminal-standalone)\b/i.test(location.pathname)) return;
+    const now = Date.now();
+    if (!force && now - (autoResumeState.lastPollAt || 0) < 3500) return;
+    autoResumeState.lastPollAt = now;
+
+    const liveEmail = String(quotaState.payload?.email || "").trim();
+    const qs = liveEmail ? `?email=${encodeURIComponent(liveEmail)}` : "";
+    let statusRes = null;
+    try {
+      const r = await bridgeFetch(`/api/suite-auto-switch/resume${qs}`, { method: "GET" });
+      if (!r || !r.ok) return;
+      statusRes = await r.json();
+    } catch {
+      return;
+    }
+    if (!statusRes || !statusRes.ok) return;
+
+    // 切号刚完成、语言服务仍在切换账号期间，主动触发一次实时额度同步以加速确认新账号就绪
+    if (
+      statusRes.waiting &&
+      (statusRes.reason === "still_on_old_account" || statusRes.reason === "waiting_account_adoption") &&
+      now - (autoResumeState.lastWaitRefreshAt || 0) >= 5000
+    ) {
+      autoResumeState.lastWaitRefreshAt = now;
+      syncNativeModelQuotas(false).catch(() => {});
+      return;
+    }
+
+    if (!statusRes.ready || !statusRes.plan || !Array.isArray(statusRes.plan.items)) return;
+    const plan = statusRes.plan;
+    const pendingItems = plan.items.filter((it) => it && it.status === "pending" && it.cascadeId);
+    if (pendingItems.length === 0) return;
+
+    autoResumeState.inFlight = true;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const curIds = getActiveConversationIdsForResume();
+    const origCid =
+      curIds.selCid ||
+      curIds.pathCid ||
+      (String(plan.returnRoute || "").match(/^\/c\/([0-9a-f-]{36})/i)?.[1] || "").toLowerCase();
+
+    let sentCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+
+    try {
+      showMiniNotice(`⚡ 切号完成，正在自动续跑 ${pendingItems.length} 个因额度中断的会话...`, false);
+
+      for (let i = 0; i < pendingItems.length; i++) {
+        if (!isSuiteActive()) break;
+        const item = pendingItems[i];
+        const cid = String(item.cascadeId || "").trim();
+        if (!cid) continue;
+
+        let claimRes = null;
+        try {
+          const cr = await bridgeFetch("/api/suite-auto-switch/resume", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "claim",
+              planId: plan.planId,
+              cascadeId: cid,
+              windowId: autoResumeState.winId
+            })
+          });
+          claimRes = cr && cr.ok ? await cr.json() : null;
+        } catch {
+          claimRes = null;
+        }
+        if (!claimRes || !claimRes.claimed) {
+          if (claimRes && (claimRes.reason === "already_running" || claimRes.reason === "already_resumed")) {
+            skippedCount++;
+          }
+          continue;
+        }
+
+        const navRes = await navigateToConversationForResume(cid);
+        let outcome = null;
+        if (!navRes.ok) {
+          outcome = { status: "failed", resultNote: navRes.reason || "navigate_failed" };
+        } else {
+          outcome = await sendResumePromptToActiveComposer(claimRes.prompt || plan.prompt);
+        }
+
+        if (outcome.status === "sent") sentCount++;
+        else if (outcome.status === "skipped") skippedCount++;
+        else failedCount++;
+
+        await bridgeFetch("/api/suite-auto-switch/resume", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "complete",
+            planId: plan.planId,
+            cascadeId: cid,
+            windowId: autoResumeState.winId,
+            status: outcome.status,
+            resultNote: outcome.resultNote || ""
+          })
+        }).catch(() => {});
+
+        if (i < pendingItems.length - 1) {
+          await sleep(900);
+        }
+      }
+
+      // 队列执行完后，若当前不在原本停留的会话，轻柔切回原会话
+      if (origCid && isSuiteActive()) {
+        const afterIds = getActiveConversationIdsForResume();
+        if (afterIds.selCid !== origCid && afterIds.pathCid !== origCid) {
+          await navigateToConversationForResume(origCid).catch(() => {});
+        }
+      }
+
+      if (sentCount > 0 || failedCount > 0) {
+        const parts = [];
+        if (sentCount > 0) parts.push(`已自动续跑 ${sentCount} 个因额度中断的会话`);
+        if (skippedCount > 0) parts.push(`跳过 ${skippedCount} 个`);
+        if (failedCount > 0) parts.push(`${failedCount} 个需手动确认`);
+        showMiniNotice(
+          sentCount > 0 ? `✓ ${parts.join(" · ")}` : `⚠️ 自动续跑未完成（${parts.join(" · ")}）`,
+          sentCount === 0 && failedCount > 0
+        );
+      }
+    } catch {} finally {
+      setTimeout(() => {
+        autoResumeState.inFlight = false;
+      }, 1200);
+    }
+  }
+
   if (window.__NB_QUOTA_UI__) {
     window.__NB_QUOTA_UI__.checkAndTriggerAutoCompact = checkAndTriggerAutoCompact;
     window.__NB_QUOTA_UI__.refreshAutoCompactConfig = refreshAutoCompactConfig;
+    window.__NB_QUOTA_UI__.checkAndRunAutoResume = checkAndRunAutoResume;
   }
 
   // 4c. 三级 UI 特效开关同步、GPU 无遮罩微纹理流光环挂载 & 左侧导航系统重构标定（纯语义属性标记，不改文本/事件，暂停主题即刻还原）
@@ -2957,7 +3356,8 @@ try {
       const card = box ? box.querySelector(".surface-composer-card") : null;
       const compOff =
         !isSuiteActive() ||
-        document.documentElement?.getAttribute("data-nb-fx-composer") === "off";
+        document.documentElement?.getAttribute("data-nb-fx-composer") === "off" ||
+        document.documentElement?.getAttribute("data-nb-fx-minimal") === "on";
       if (compOff) {
         if (card) {
           card.removeAttribute("data-nb-gpu-ring");
@@ -3011,6 +3411,8 @@ try {
         root.removeAttribute("data-nb-fx-chat");
         root.removeAttribute("data-nb-fx-reply-cards");
         root.removeAttribute("data-nb-fx-brand");
+        root.removeAttribute("data-nb-fx-minimal");
+        root.removeAttribute("data-nb-sb-hide-local");
         root.removeAttribute("data-nb-fx-perf-mode");
         ensureComposerGlowRing();
         clearChatStreamDecorations();
@@ -3025,6 +3427,8 @@ try {
       const chatFx = st.getPropertyValue("--nb-fx-chat").trim() === "off" ? "off" : "on";
       const replyCardsFx = st.getPropertyValue("--nb-fx-reply-cards").trim() === "on" ? "on" : "off";
       const brandFx = st.getPropertyValue("--nb-fx-brand").trim() === "off" ? "off" : "on";
+      const minimalFx = st.getPropertyValue("--nb-fx-minimal-ide").trim() === "on" ? "on" : "off";
+      const hideLocalFx = st.getPropertyValue("--nb-sb-hide-local").trim() === "on" ? "on" : "off";
       const rawPerf = st.getPropertyValue("--nb-fx-perf-mode").trim();
       const perfMode = rawPerf === "flow" || rawPerf === "static" ? rawPerf : "smart";
 
@@ -3032,6 +3436,8 @@ try {
       if (root.getAttribute("data-nb-fx-composer") !== compFx) root.setAttribute("data-nb-fx-composer", compFx);
       if (root.getAttribute("data-nb-fx-popovers") !== popFx) root.setAttribute("data-nb-fx-popovers", popFx);
       if (root.getAttribute("data-nb-fx-chat") !== chatFx) root.setAttribute("data-nb-fx-chat", chatFx);
+      if (root.getAttribute("data-nb-fx-minimal") !== minimalFx) root.setAttribute("data-nb-fx-minimal", minimalFx);
+      if (root.getAttribute("data-nb-sb-hide-local") !== hideLocalFx) root.setAttribute("data-nb-sb-hide-local", hideLocalFx);
       const prevReplyCards = root.getAttribute("data-nb-fx-reply-cards");
       if (prevReplyCards !== replyCardsFx) {
         root.setAttribute("data-nb-fx-reply-cards", replyCardsFx);
@@ -3095,29 +3501,350 @@ try {
     return active;
   }
 
+  const SB_RUNNING_STATUS_RE = /^(?:running|working|in_progress|in-progress|streaming|generating|thinking|executing|busy|waiting|awaiting|pending_approval|needs_approval)$/i;
+  const SB_RUNNING_ARIA_RE = /\b(?:running|working|generating|streaming|in\s+progress|thinking|executing|loading|terminal|command|waiting|approval|permission)\b|运行中|执行中|生成中|思考中|处理中|终端|命令|等待确认|待批准|待确认/i;
+  const SB_RUNNING_CLS_RE = /\b(?:animate-spin|animate-bounce|animate-ping|animate-pulse|spinner|pulsing|running-dots|dot-pulse|dot-grid|loading-dots)\b/i;
+  const SB_ACTIVE_STATUS_SVG_RE = /\b(?:lucide-terminal|terminal|square-terminal|lucide-loader|loader-2|loader-circle|refresh-cw|hourglass|hand|shield-alert|circle-alert|triangle-alert|command|activity|cpu|sparkles|bot)\b/i;
+  const SB_NON_RUNNING_SVG_RE = /\b(?:ellipsis|more-horizontal|more-vertical|grip|drag|folder|file|git-branch|archive|trash|pin|check|chevron|caret|plus|settings|cog|gear|bookmark|star|globe|cloud|lock|x-circle|close)\b/i;
+  const SB_ACTION_BTN_ARIA_RE = /\b(?:archive|more|options|actions|delete|remove|rename|pin|unpin|menu|close|dismiss)\b|归档|更多|操作|删除|重命名|置顶|菜单|关闭/i;
+
+  function isElementVisiblyShown(el, cr, fastOnly = false) {
+    if (!el || el.nodeType !== 1) return false;
+    let cur = el;
+    while (cur && cur !== cr) {
+      const cls = String(cur.getAttribute?.("class") || "");
+      if (/\b(?:hidden|invisible)\b/.test(cls)) return false;
+      if (!fastOnly && typeof getComputedStyle === "function") {
+        try {
+          const cs = getComputedStyle(cur);
+          if (cs) {
+            if (cs.display === "none" || cs.visibility === "hidden") return false;
+            if (cs.opacity !== "" && Number(cs.opacity) === 0 && !hasRunningCssAnimation(cur)) return false;
+          }
+        } catch {}
+      }
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  function buttonHasActiveStatusCue(btn) {
+    if (!btn) return false;
+    const aria = String(btn.getAttribute?.("aria-label") || "").trim();
+    if (aria && SB_RUNNING_ARIA_RE.test(aria) && !SB_ACTION_BTN_ARIA_RE.test(aria)) return true;
+    const svgs = btn.querySelectorAll?.("svg") || [];
+    for (let i = 0; i < svgs.length; i++) {
+      const cls = String(svgs[i].getAttribute?.("class") || "");
+      if (SB_ACTIVE_STATUS_SVG_RE.test(cls) || SB_RUNNING_CLS_RE.test(cls)) return true;
+    }
+    return false;
+  }
+
+  function isActionIconButton(btn) {
+    if (!btn || String(btn.tagName || "").toUpperCase() !== "BUTTON") return false;
+    if (buttonHasActiveStatusCue(btn)) return false;
+    const aria = String(btn.getAttribute?.("aria-label") || btn.getAttribute?.("title") || "").trim();
+    if (aria && SB_ACTION_BTN_ARIA_RE.test(aria)) return true;
+    if (btn.closest?.('[data-nb-sb-role="conv-actions"]')) return true;
+    const txt = String(btn.textContent || "").trim();
+    if (txt) return false;
+    const svgs = btn.querySelectorAll?.("svg") || [];
+    for (let i = 0; i < svgs.length; i++) {
+      if (SB_NON_RUNNING_SVG_RE.test(String(svgs[i].getAttribute?.("class") || ""))) return true;
+    }
+    const r = typeof btn.getBoundingClientRect === "function" ? btn.getBoundingClientRect() : null;
+    if (r && r.width > 48) return false;
+    return true;
+  }
+
+  function isInsideConvRunningSkipZone(el, cr) {
+    if (!el || el === cr) return false;
+    let cur = el;
+    while (cur && cur !== cr) {
+      const role = cur.getAttribute?.("data-nb-sb-role");
+      if (role === "conv-time") return true;
+      if (role === "conv-actions") {
+        // 仅当该节点确实位于纯操作按钮栏内（内部不含标题/非按钮状态图标）时才跳过
+        if (!cur.querySelector?.('[data-nb-sb-role="conv-title"]') && String(cur.textContent || "").trim() === "") {
+          if (el.closest?.("button") && isActionIconButton(el.closest("button"))) return true;
+        }
+      }
+      if (cur.getAttribute?.("data-nb-injected") === "1") return true;
+      if (isActionIconButton(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
+  function hasRunningCssAnimation(el, checkPseudo = false) {
+    if (!el) return false;
+    const rawStyle = String(el.getAttribute?.("style") || "");
+    if (/animation(?:-name)?\s*:\s*(?!none\b)[^;]+/i.test(rawStyle)) return true;
+    if (typeof getComputedStyle === "function") {
+      try {
+        const anim = String(getComputedStyle(el)?.animationName || "");
+        if (anim && anim !== "none") return true;
+        if (checkPseudo) {
+          const bAnim = String(getComputedStyle(el, "::before")?.animationName || "");
+          if (bAnim && bAnim !== "none") return true;
+          const aAnim = String(getComputedStyle(el, "::after")?.animationName || "");
+          if (aAnim && aAnim !== "none") return true;
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  function detectConvRowRunning(cr, fastOnly = false) {
+    if (!cr || cr.nodeType !== 1) return false;
+    if (
+      cr.getAttribute("data-running") === "true" ||
+      cr.getAttribute("data-busy") === "true" ||
+      cr.getAttribute("data-streaming") === "true" ||
+      cr.getAttribute("aria-busy") === "true" ||
+      SB_RUNNING_STATUS_RE.test(String(cr.getAttribute("data-status") || "").trim())
+    ) {
+      return true;
+    }
+    const explicitNodes = cr.querySelectorAll?.(
+      '[role="progressbar"], [aria-busy="true"], [data-running="true"], [data-status], [data-testid*="spinner" i], [data-testid*="running" i], [data-testid*="working" i], [data-testid*="loading" i], [data-testid*="busy" i], [data-testid*="terminal" i], [data-testid*="waiting" i], [data-testid*="approval" i], [aria-label]'
+    ) || [];
+    for (let i = 0; i < explicitNodes.length; i++) {
+      const el = explicitNodes[i];
+      if (isInsideConvRunningSkipZone(el, cr)) continue;
+      if (
+        el.getAttribute("role") === "progressbar" ||
+        el.getAttribute("aria-busy") === "true" ||
+        el.getAttribute("data-running") === "true"
+      ) {
+        return true;
+      }
+      const ds = String(el.getAttribute("data-status") || "").trim();
+      if (ds && SB_RUNNING_STATUS_RE.test(ds)) return true;
+      const tid = String(el.getAttribute("data-testid") || "");
+      if (/spinner|running|working|loading|busy|terminal|waiting|approval/i.test(tid)) return true;
+      const tag = String(el.tagName || "").toUpperCase();
+      if (tag !== "A" && el.getAttribute?.("data-nb-sb-role") !== "conv-title") {
+        const txtLen = String(el.textContent || "").trim().length;
+        if (txtLen <= 18) {
+          const aria = String(el.getAttribute("aria-label") || "").trim();
+          if (aria && SB_RUNNING_ARIA_RE.test(aria) && !SB_ACTION_BTN_ARIA_RE.test(aria)) return true;
+        }
+      }
+    }
+    const hasConvTime = Boolean(cr.querySelector?.('[data-nb-sb-role="conv-time"]'));
+    // 静态空闲行快速退出：展示耗时时间戳（9m/4d/17d）的行不调用任何 getBoundingClientRect / getComputedStyle，杜绝滚动强制回流
+    if (hasConvTime) {
+      const animHit = cr.querySelector?.(".animate-spin, .animate-bounce, .animate-ping");
+      if (animHit && !isInsideConvRunningSkipZone(animHit, cr)) return true;
+      return false;
+    }
+    // 非操作按钮区域内的小型 <canvas>（如 Lottie/Canvas 绘制的四点运行动画）
+    const canvases = cr.querySelectorAll?.("canvas") || [];
+    for (let i = 0; i < canvases.length; i++) {
+      const cv = canvases[i];
+      if (isInsideConvRunningSkipZone(cv, cr)) continue;
+      if (!isElementVisiblyShown(cv, cr, fastOnly)) continue;
+      if (fastOnly) return true;
+      const r = typeof cv.getBoundingClientRect === "function" ? cv.getBoundingClientRect() : null;
+      if (!r || r.width === 0 || (r.width <= 36 && r.height <= 36)) return true;
+    }
+    const svgs = cr.querySelectorAll?.("svg") || [];
+    for (let i = 0; i < svgs.length; i++) {
+      const sv = svgs[i];
+      if (isInsideConvRunningSkipZone(sv, cr)) continue;
+      if (!isElementVisiblyShown(sv, cr, fastOnly)) continue;
+      const cls = String(sv.getAttribute?.("class") || "");
+      if (SB_NON_RUNNING_SVG_RE.test(cls)) continue;
+      if (SB_ACTIVE_STATUS_SVG_RE.test(cls)) return true;
+      if (SB_RUNNING_CLS_RE.test(cls) || (!fastOnly && hasRunningCssAnimation(sv))) return true;
+      if (sv.querySelector?.("animate, animateTransform")) return true;
+      const r = !fastOnly && typeof sv.getBoundingClientRect === "function" ? sv.getBoundingClientRect() : null;
+      const smallSvg = !r || r.width === 0 || (r.width <= 32 && r.height <= 32);
+      const dotShapes = sv.querySelectorAll?.("circle, rect, ellipse") || [];
+      if (smallSvg && dotShapes.length >= 3 && dotShapes.length <= 12) return true;
+      const allShapes = sv.querySelectorAll?.("circle, rect, ellipse, path, line, polyline, polygon") || [];
+      if (smallSvg && allShapes.length >= 4 && allShapes.length <= 16) return true;
+      // 终端执行 / 等待命令确认图标（>_：polyline + line 或 2 条路径，且当前行无时间戳）
+      const hasPolyline = Boolean(sv.querySelector?.("polyline"));
+      const hasLine = Boolean(sv.querySelector?.("line"));
+      if (smallSvg && hasPolyline && hasLine) return true;
+      // 无时间戳会话行右侧可见的非操作态状态 SVG（兼容 >_ / 2×2 四点 / 各类执行与待确认图标，排除单圆静态未读点）
+      if (
+        smallSvg &&
+        allShapes.length >= 1 &&
+        !(allShapes.length === 1 && String(allShapes[0].tagName || "").toUpperCase() === "CIRCLE")
+      ) {
+        return true;
+      }
+      for (let s = 0; s < allShapes.length; s++) {
+        const sh = allShapes[s];
+        const sCls = String(sh.getAttribute?.("class") || "");
+        if (SB_RUNNING_CLS_RE.test(sCls) || (!fastOnly && hasRunningCssAnimation(sh))) return true;
+        if (smallSvg && String(sh.tagName || "").toUpperCase() === "PATH") {
+          const dAttr = String(sh.getAttribute?.("d") || "");
+          const moves = dAttr.match(/[Mm]\s*[-.\d]/g);
+          if (moves && moves.length >= 4) return true;
+        }
+      }
+    }
+    const elems = cr.querySelectorAll?.("div, span") || [];
+    for (let i = 0; i < elems.length; i++) {
+      const el = elems[i];
+      if (isInsideConvRunningSkipZone(el, cr)) continue;
+      if (String(el.textContent || "").trim()) continue;
+      const cls = String(el.getAttribute?.("class") || "");
+      if (/\b(?:animate-spin|animate-bounce|animate-ping)\b/i.test(cls)) return true;
+      const r = !fastOnly && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      const smallBox = !r || r.width === 0 || (r.width <= 36 && r.height <= 36);
+      const ch = el.children || [];
+      if (smallBox && ch.length > 0) {
+        // 同时兼容扁平 4 子节点与 2x2 嵌套双行结构（统计所有空叶子圆点后代）
+        const leaves = el.querySelectorAll?.("span, div") || [];
+        let dotCount = 0;
+        for (let k = 0; k < leaves.length; k++) {
+          const c = leaves[k];
+          if (!c || (c.children && c.children.length > 0)) continue;
+          if (isInsideConvRunningSkipZone(c, cr)) continue;
+          if (String(c.textContent || "").trim()) continue;
+          const cCls = String(c.getAttribute?.("class") || "");
+          const cStyle = String(c.getAttribute?.("style") || "");
+          const hasDotCue =
+            /rounded-full|dot|circle|animate-|pulse|spin|bounce|bg-|opacity-/i.test(cCls) ||
+            /border-radius\s*:\s*(?:50%|999|100%)|animation|opacity/i.test(cStyle);
+          if (hasDotCue) {
+            dotCount++;
+          } else if (!fastOnly && typeof c.getBoundingClientRect === "function") {
+            const cr2 = c.getBoundingClientRect();
+            if (cr2 && cr2.width > 0 && cr2.width <= 10 && cr2.height > 0 && cr2.height <= 10) dotCount++;
+          }
+        }
+        if (dotCount >= 3 && dotCount <= 9) return true;
+      }
+      if (ch.length === 0) {
+        if (/\banimate-pulse\b/i.test(cls)) return true;
+        if (!fastOnly && smallBox && hasRunningCssAnimation(el, true)) return true;
+      }
+    }
+    if (
+      cr.getAttribute("data-nb-sb-active") === "1" &&
+      typeof document !== "undefined" &&
+      document.documentElement?.getAttribute("data-nb-agent-running") === "1"
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function setSbRunningFlag(cr, fastOnly = false) {
+    if (!cr) return false;
+    const running = detectConvRowRunning(cr, fastOnly);
+    if (running) {
+      if (cr.getAttribute("data-nb-sb-running") !== "1") cr.setAttribute("data-nb-sb-running", "1");
+    } else if (cr.hasAttribute("data-nb-sb-running")) {
+      cr.removeAttribute("data-nb-sb-running");
+    }
+    return running;
+  }
+
+  function syncSidebarRunningRows() {
+    if (!isSuiteActive() || !document.body) return;
+    try {
+      const sidebars = document.querySelectorAll('[data-nb-sidebar="1"]');
+      for (let i = 0; i < sidebars.length; i++) {
+        const sb = sidebars[i];
+        const rows = Array.from(sb.querySelectorAll('[data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]'));
+        let changed = false;
+        for (let r = 0; r < rows.length; r++) {
+          const cr = rows[r];
+          markConvRowTimes(cr);
+          markConvRowActions(cr);
+          const prev = cr.getAttribute("data-nb-sb-running") === "1";
+          const next = setSbRunningFlag(cr);
+          if (prev !== next) changed = true;
+        }
+        if (changed) {
+          const sectionHeaderEl = findSidebarSectionHeader(sb);
+          const accountFooter = findSidebarAccountFooter(sb, sectionHeaderEl);
+          syncSidebarWorkspaceActiveDiff(sb, rows, sectionHeaderEl, accountFooter);
+        }
+      }
+    } catch {}
+  }
+
   function markConvRowTimes(row) {
     if (!row) return;
     const leaves = row.querySelectorAll("span, div, time");
     for (let k = 0; k < leaves.length; k++) {
       const lf = leaves[k];
-      if (lf.children.length > 0) continue;
-      const lt = (lf.textContent || "").trim();
-      if (/^(?:now|just\s+now|yesterday|刚刚|昨天|\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|\d+\s*(?:秒|分|分钟|小时|天|周|月|个月|年)(?:前)?)$/i.test(lt)) {
+      const lt = lf.children.length === 0 ? (lf.textContent || "").trim() : "";
+      const isTime = Boolean(
+        lt &&
+        /^(?:now|just\s+now|yesterday|刚刚|昨天|\d+\s*(?:s|m|h|d|w|mo|y)(?:\s+ago)?|\d+\s*(?:秒|分|分钟|小时|天|周|月|个月|年)(?:前)?)$/i.test(lt)
+      );
+      if (isTime) {
         setSbRoleAttr(lf, "conv-time");
+      } else if (lf.getAttribute("data-nb-sb-role") === "conv-time") {
+        lf.removeAttribute("data-nb-sb-role");
       }
     }
   }
 
   function markConvRowActions(cr) {
     if (!cr) return;
-    const divs = cr.querySelectorAll("div");
+    const divs = Array.from(cr.querySelectorAll("div"));
+    // 仅标定最内层的纯图标操作按钮容器（不含标题文本、不含时间戳、不含同级非按钮状态图标）
+    const actionDivs = new Set();
     for (let d = 0; d < divs.length; d++) {
       const dv = divs[d];
-      if (dv.querySelector('a[href^="/c/"]')) continue;
+      if (dv.querySelector('a[href^="/c/"], [data-nb-sb-role="conv-title"], [data-nb-sb-role="conv-time"]')) continue;
+      if (String(dv.textContent || "").trim() !== "") continue;
       const btns = dv.querySelectorAll("button");
-      if (btns.length >= 2 && btns.length <= 5) {
-        setSbRoleAttr(dv, "conv-actions");
+      if (btns.length < 1 || btns.length > 5) continue;
+      let hasDirectBtn = false;
+      const children = dv.children || [];
+      let hasNonBtnStatusChild = false;
+      for (let c = 0; c < children.length; c++) {
+        const ch = children[c];
+        const tag = String(ch.tagName || "").toUpperCase();
+        if (tag === "BUTTON") {
+          hasDirectBtn = true;
+        } else if (!ch.querySelector?.("button")) {
+          hasNonBtnStatusChild = true;
+        }
       }
+      if (hasNonBtnStatusChild) continue;
+      if (!hasDirectBtn) {
+        // 允许仅 1 层包装且无其他子分支，但跳过已包含更内层同按钮集合的外层容器
+        const nestedSame = Array.from(dv.querySelectorAll("div")).some(
+          (inner) => inner !== dv && inner.querySelectorAll("button").length === btns.length
+        );
+        if (nestedSame) continue;
+      }
+      if (btns.length >= 2 || Array.from(btns).some((b) => isActionIconButton(b))) {
+        actionDivs.add(dv);
+      }
+    }
+    for (let d = 0; d < divs.length; d++) {
+      const dv = divs[d];
+      if (actionDivs.has(dv)) {
+        setSbRoleAttr(dv, "conv-actions");
+      } else if (dv.getAttribute("data-nb-sb-role") === "conv-actions") {
+        dv.removeAttribute("data-nb-sb-role");
+      }
+    }
+    const hasBtn = actionDivs.size > 0 || Boolean(cr.querySelector?.("button"));
+    if (hasBtn) {
+      if (cr.getAttribute("data-nb-sb-has-actions") !== "1") cr.setAttribute("data-nb-sb-has-actions", "1");
+      const menuOpen = Boolean(cr.querySelector?.('button[aria-expanded="true"], button[data-state="open"]'));
+      if (menuOpen) {
+        if (cr.getAttribute("data-nb-sb-menu-open") !== "1") cr.setAttribute("data-nb-sb-menu-open", "1");
+      } else if (cr.hasAttribute("data-nb-sb-menu-open")) {
+        cr.removeAttribute("data-nb-sb-menu-open");
+      }
+    } else {
+      if (cr.hasAttribute("data-nb-sb-has-actions")) cr.removeAttribute("data-nb-sb-has-actions");
+      if (cr.hasAttribute("data-nb-sb-menu-open")) cr.removeAttribute("data-nb-sb-menu-open");
     }
   }
 
@@ -3161,6 +3888,12 @@ try {
     const titleEl = findConvRowTitleEl(cr);
     if (titleEl) {
       setSbRoleAttr(titleEl, "conv-title");
+      const hasInnerTrunc = Boolean(titleEl.querySelector?.("span.truncate"));
+      if (!hasInnerTrunc) {
+        if (titleEl.getAttribute("data-nb-sb-title-leaf") !== "1") titleEl.setAttribute("data-nb-sb-title-leaf", "1");
+      } else if (titleEl.hasAttribute("data-nb-sb-title-leaf")) {
+        titleEl.removeAttribute("data-nb-sb-title-leaf");
+      }
       return titleEl;
     }
     return null;
@@ -3520,7 +4253,7 @@ try {
       sbCtx.navPluginsEl = navPluginsEl;
       return "nav-item";
     }
-    if (/^(收起|展开|显示更少|显示更多|查看全部|Show less|Show more|See all)$/i.test(txt)) {
+    if (/^(收起|展开|显示更少|显示更多|查看全部|再显示\s*\d+\s*项|展开其余\s*\d+\s*项|Show\s+(?:less|more|\d+\s+more)|See\s+all)$/i.test(txt)) {
       setSbRoleAttr(row, "toggle-more");
       return "toggle-more";
     }
@@ -3536,6 +4269,7 @@ try {
       markConvRowTimes(row);
       markConvRowActions(row);
       markConvRowTitle(row);
+      setSbRunningFlag(row, Boolean(sbCtx.fastOnly));
       sbCtx.convRows.push(row);
       return "conv-row";
     }
@@ -3548,6 +4282,19 @@ try {
     }
     setSbActiveFlag(row);
     tagFolderSvgInProjectRow(row);
+    const localSpans = row.querySelectorAll("span, div");
+    for (let k = 0; k < localSpans.length; k++) {
+      const sp = localSpans[k];
+      if (sp.children.length > 0) continue;
+      const stxt = (sp.textContent || "").trim();
+      if (/^[·•\s]*(这台电脑|此电脑|This\s+(?:PC|Mac|Computer)|Local)$/i.test(stxt)) {
+        if (sp.getAttribute("data-nb-sb-local-suffix") !== "1") sp.setAttribute("data-nb-sb-local-suffix", "1");
+        const prev = sp.previousElementSibling;
+        if (prev && prev.children.length === 0 && /^[·•]$/.test((prev.textContent || "").trim())) {
+          if (prev.getAttribute("data-nb-sb-local-suffix") !== "1") prev.setAttribute("data-nb-sb-local-suffix", "1");
+        }
+      }
+    }
     return "project-row";
   }
 
@@ -3586,9 +4333,15 @@ try {
   function syncSidebarWorkspaceActiveDiff(sb, convRows, sectionHeaderEl, accountFooter) {
     const desiredHasActive = new Set();
     const desiredCurrentProj = new Set();
+    const desiredHasRunningProj = new Set();
+    const activeConvRows = [];
+    const runningConvRows = [];
     for (let i = 0; i < convRows.length; i++) {
       const cr = convRows[i];
       const isAct = cr.getAttribute("data-nb-sb-active") === "1";
+      const isRun = cr.getAttribute("data-nb-sb-running") === "1";
+      if (isAct) activeConvRows.push(cr);
+      if (isRun) runningConvRows.push(cr);
       let wr = cr.parentElement;
       for (let step = 0; step < 4 && wr && wr !== sb; step++) {
         if ((sectionHeaderEl && wr.contains(sectionHeaderEl)) || (accountFooter && wr.contains(accountFooter))) {
@@ -3602,22 +4355,82 @@ try {
             desiredHasActive.add(wr);
             desiredCurrentProj.add(projBtns[0]);
           }
+          if (isRun) {
+            desiredHasRunningProj.add(projBtns[0]);
+          }
           break;
         }
         wr = wr.parentElement;
       }
     }
+
+    // 兼容新版扁平虚拟化侧栏（project-row 与 conv-row 为同级绝对定位兄弟，不存在外层 workspace-group）：
+    // 按垂直位置找出首位项目行（免顶部分隔线）、当前激活会话及所有运行中会话正上方的所属项目行
+    const allProjRows = Array.from(sb.querySelectorAll('[data-nb-sb-role="project-row"]'));
+    let firstProj = null;
+    let firstTop = Infinity;
+    const projPositions = [];
+    for (let i = 0; i < allProjRows.length; i++) {
+      const pr = allProjRows[i];
+      const r = pr.getBoundingClientRect?.();
+      const top = r && r.height > 0 ? r.top : i * 1000;
+      projPositions.push({ el: pr, top });
+      if (top < firstTop) {
+        firstTop = top;
+        firstProj = pr;
+      }
+    }
+    const resolveOwnerProj = (cr) => {
+      const crRect = cr.getBoundingClientRect?.();
+      if (!crRect || crRect.height <= 0) return null;
+      let owner = null;
+      let ownerTop = -Infinity;
+      for (let j = 0; j < projPositions.length; j++) {
+        const p = projPositions[j];
+        if (p.top <= crRect.top + 2 && p.top > ownerTop) {
+          ownerTop = p.top;
+          owner = p.el;
+        }
+      }
+      return owner;
+    };
+    if (desiredCurrentProj.size === 0 && activeConvRows.length > 0 && projPositions.length > 0) {
+      for (let i = 0; i < activeConvRows.length; i++) {
+        const owner = resolveOwnerProj(activeConvRows[i]);
+        if (owner) desiredCurrentProj.add(owner);
+      }
+    }
+    if (runningConvRows.length > 0 && projPositions.length > 0) {
+      for (let i = 0; i < runningConvRows.length; i++) {
+        const owner = resolveOwnerProj(runningConvRows[i]);
+        if (owner) desiredHasRunningProj.add(owner);
+      }
+    }
+
+    sb.querySelectorAll("[data-nb-sb-first-project]").forEach((n) => {
+      if (n !== firstProj) n.removeAttribute("data-nb-sb-first-project");
+    });
+    if (firstProj && firstProj.getAttribute("data-nb-sb-first-project") !== "1") {
+      firstProj.setAttribute("data-nb-sb-first-project", "1");
+    }
+
     sb.querySelectorAll("[data-nb-sb-has-active]").forEach((n) => {
       if (!desiredHasActive.has(n)) n.removeAttribute("data-nb-sb-has-active");
     });
     sb.querySelectorAll("[data-nb-sb-current-project]").forEach((n) => {
       if (!desiredCurrentProj.has(n)) n.removeAttribute("data-nb-sb-current-project");
     });
+    sb.querySelectorAll("[data-nb-sb-has-running]").forEach((n) => {
+      if (!desiredHasRunningProj.has(n)) n.removeAttribute("data-nb-sb-has-running");
+    });
     for (const wr of desiredHasActive) {
       if (wr.getAttribute("data-nb-sb-has-active") !== "1") wr.setAttribute("data-nb-sb-has-active", "1");
     }
     for (const pr of desiredCurrentProj) {
       if (pr.getAttribute("data-nb-sb-current-project") !== "1") pr.setAttribute("data-nb-sb-current-project", "1");
+    }
+    for (const pr of desiredHasRunningProj) {
+      if (pr.getAttribute("data-nb-sb-has-running") !== "1") pr.setAttribute("data-nb-sb-has-running", "1");
     }
   }
 
@@ -3642,6 +4455,13 @@ try {
 
   function syncSidebarDragVisuals(sb, dragCtx) {
     if (!sb || !(sb instanceof Element)) return;
+    // 非拖拽态 O(1) 零成本早退：避免滚动或普通 DOM 变动触发全侧栏 div/li 扫描与布局读取
+    const hasDragHint =
+      Boolean(dragCtx?.pointerActive) ||
+      Boolean(typeof window !== "undefined" && window.__ag_sidebar_drag_state && (window.__ag_sidebar_drag_state.dragging || window.__ag_sidebar_drag_state.armed)) ||
+      sb.hasAttribute("data-nb-sb-dragging-active") ||
+      Boolean(sb.querySelector?.('.border-dashed, [data-dragging="true"], [aria-grabbed="true"], [data-nb-sb-drop-slot], [data-nb-sb-dragging], [data-nb-sb-shift]'));
+    if (!hasDragHint) return;
     const hideDropGuide = () => {
       if (typeof document.getElementById !== "function") return;
       const g = document.getElementById("nb-sb-drop-guide");
@@ -3660,13 +4480,51 @@ try {
         document.body.appendChild(g);
       }
       if (!g.style) return;
-      g.style.left = `${Math.round(left)}px`;
-      g.style.top = `${Math.round(top)}px`;
-      g.style.width = `${Math.max(40, Math.round(width))}px`;
-      g.style.height = `${Math.max(22, Math.round(height))}px`;
+      const rx = Math.round(left);
+      const ry = Math.round(top);
+      const rw = Math.max(40, Math.round(width));
+      const rh = Math.max(22, Math.round(height));
+      g.style.left = "0px";
+      g.style.top = "0px";
+      g.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+      g.style.width = `${rw}px`;
+      g.style.height = `${rh}px`;
       g.style.display = "block";
       g.style.opacity = "1";
+      if (typeof g.setAttribute === "function") {
+        g.setAttribute("data-nb-guide-left", String(rx));
+        g.setAttribute("data-nb-guide-top", String(ry));
+      }
     };
+    const clearAllShifts = () => {
+      sb.querySelectorAll("[data-nb-sb-shift]").forEach((n) => n.removeAttribute("data-nb-sb-shift"));
+    };
+    const parseComputedTranslateY = (el) => {
+      if (!el || typeof getComputedStyle !== "function") return 0;
+      try {
+        const tr = String(getComputedStyle(el)?.translate || "").trim();
+        if (!tr || tr === "none") return 0;
+        const parts = tr.split(/\s+/);
+        if (parts.length < 2) return 0;
+        const y = parseFloat(parts[1]);
+        return Number.isFinite(y) ? y : 0;
+      } catch {
+        return 0;
+      }
+    };
+
+    // 统一合并实时指针状态：确保 MutationObserver / scroll 回调不会丢失正在拖拽中的 pointerY 与 startRow
+    let effCtx = dragCtx || null;
+    if (!effCtx && typeof window !== "undefined" && window.__ag_sidebar_drag_state) {
+      const dst = window.__ag_sidebar_drag_state;
+      if (dst && (dst.dragging || dst.armed)) {
+        effCtx = {
+          pointerActive: Boolean(dst.dragging || dst.armed),
+          pointerY: Number.isFinite(dst.lastY) ? dst.lastY : null,
+          startRow: dst.startRow || null
+        };
+      }
+    }
 
     const rawSlots = [];
     const candSlots = sb.querySelectorAll("div, li");
@@ -3718,8 +4576,8 @@ try {
     };
 
     const activeSlot = desiredDropSlots.size > 0;
-    const pointerActive = Boolean(dragCtx && dragCtx.pointerActive);
-    const pointerY = dragCtx && Number.isFinite(dragCtx.pointerY) ? dragCtx.pointerY : null;
+    const pointerActive = Boolean(effCtx && effCtx.pointerActive);
+    const pointerY = effCtx && Number.isFinite(effCtx.pointerY) ? effCtx.pointerY : null;
     let pickedDragging = [];
 
     // Tier 1: 显式拖拽属性
@@ -3784,26 +4642,48 @@ try {
       pickedDragging = pickSingleOuter(shadowed);
     }
 
-    // Tier 2d: 拖拽槽存在且有按下起拖行时，匹配 pointerY ± 42px 内的 startRow
-    if (!pickedDragging.length && activeSlot && dragCtx && dragCtx.startRow) {
-      const sr = dragCtx.startRow;
+    // Tier 2d: 拖拽槽存在且有按下起拖行时，匹配 pointerY ± 48px 内的 startRow
+    if (!pickedDragging.length && activeSlot && effCtx && effCtx.startRow) {
+      const sr = effCtx.startRow;
       if (sr.isConnected !== false && sb.contains(sr) && !isExcludedDragEl(sr)) {
         const rect = sr.getBoundingClientRect?.();
         const top = rect && Number.isFinite(rect.top) ? rect.top : null;
         const bottom = rect && Number.isFinite(rect.bottom) ? rect.bottom : (rect && top !== null ? top + rect.height : null);
-        if (pointerY === null || (top !== null && bottom !== null && pointerY >= top - 42 && pointerY <= bottom + 42)) {
+        if (pointerY === null || (top !== null && bottom !== null && pointerY >= top - 48 && pointerY <= bottom + 48)) {
           pickedDragging = [sr];
         }
       }
     }
 
     const desiredDragging = new Set(pickedDragging);
-    const activeDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0;
 
-    // 错位原生虚线框检测 + 真实空位引导框定位
+    // 检测 body 层悬浮拖拽幽灵卡（如 dnd-kit DragOverlay）
+    const preliminaryDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0;
+    const ghostCandidates = [];
+    if ((preliminaryDrag || pointerActive) && document.body?.children) {
+      const children = document.body.children;
+      for (let i = 0; i < children.length; i++) {
+        const ch = children[i];
+        if (!ch || !(ch instanceof Element)) continue;
+        if (isSidebarDragGhostCandidate(ch)) {
+          if (!ghostCandidates.includes(ch)) ghostCandidates.push(ch);
+        } else if (ch.querySelector) {
+          const inner = ch.querySelector('[data-dragging="true"], [aria-grabbed="true"], div[style*="translate"], div[style*="position: fixed"]');
+          if (inner && isSidebarDragGhostCandidate(inner) && !ghostCandidates.includes(inner)) {
+            ghostCandidates.push(inner);
+          }
+        }
+      }
+    }
+    const desiredGhosts = new Set(ghostCandidates.length === 1 ? ghostCandidates : []);
+    const activeDrag = desiredDropSlots.size > 0 || desiredDragging.size > 0 || desiredGhosts.size > 0;
+
+    // 1:1 跟手虚位与平滑让位计算（彻底抛弃旧版“只找最大静止空隙”的错位逻辑）
     const desiredMisaligned = new Set();
+    const desiredShifts = new Map();
     let guideRect = null;
-    if (desiredDropSlots.size > 0) {
+
+    if (activeDrag) {
       const sbRect = sb.getBoundingClientRect?.() || null;
       const hdrRect = sectionHeaderEl?.getBoundingClientRect?.() || null;
       const footRect = accountFooter?.getBoundingClientRect?.() || null;
@@ -3814,77 +4694,209 @@ try {
         ? footRect.top
         : (sbRect && Number.isFinite(sbRect.bottom) ? sbRect.bottom : 1e6);
 
-      const visibleProjectRows = [];
-      const allProjectRows = sb.querySelectorAll('[data-nb-sb-role="project-row"]');
-      for (let i = 0; i < allProjectRows.length; i++) {
-        const pr = allProjectRows[i];
-        let skip = false;
+      const isSameOrRelatedToDragged = (node) => {
         for (const dr of desiredDragging) {
-          if (pr === dr || dr.contains(pr) || pr.contains(dr)) { skip = true; break; }
+          if (node === dr || dr.contains(node) || node.contains(dr)) return true;
         }
-        if (skip) continue;
         for (const sl of desiredDropSlots) {
-          if (pr === sl || sl.contains(pr) || pr.contains(sl)) { skip = true; break; }
+          if (node === sl || sl.contains(node) || node.contains(sl)) return true;
         }
-        if (skip) continue;
+        return false;
+      };
+
+      // 收集可视区域内全部非拖拽态兄弟项目行（包含刚滚入视口、尚未补标 project-row 的同级虚拟化行）
+      const taggedProjRows = Array.from(sb.querySelectorAll('[data-nb-sb-role="project-row"]'));
+      const candidateSet = new Set(taggedProjRows);
+      const listParents = new Set();
+      for (let i = 0; i < taggedProjRows.length; i++) {
+        const p = taggedProjRows[i].parentElement;
+        if (p && p !== sb) listParents.add(p);
+        if (p && p.parentElement && p.parentElement !== sb) listParents.add(p.parentElement);
+      }
+      for (const lp of listParents) {
+        const kids = lp.children || [];
+        for (let k = 0; k < kids.length; k++) {
+          const ch = kids[k];
+          if (!ch || ch.nodeType !== 1 || candidateSet.has(ch)) continue;
+          const role = ch.getAttribute?.("data-nb-sb-role") || "";
+          if (role === "conv-row" || role === "toggle-more" || role === "section-header" || role === "account-footer" || role === "nav-group") continue;
+          if (ch.querySelector?.('[data-nb-sb-role="project-row"], [data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"], [data-nb-sb-role="section-header"], [data-nb-sb-role="account-footer"]')) continue;
+          if (isSameOrRelatedToDragged(ch)) continue;
+          const cr = ch.getBoundingClientRect?.();
+          if (!cr || cr.width < 80 || cr.height < 20 || cr.height > 64) continue;
+          if (String(ch.textContent || "").trim().length === 0) continue;
+          candidateSet.add(ch);
+        }
+      }
+
+      const rawCandidates = Array.from(candidateSet).filter(
+        (el) => !Array.from(candidateSet).some((other) => other !== el && other.contains(el))
+      );
+
+      const visibleProjectRows = [];
+      for (let i = 0; i < rawCandidates.length; i++) {
+        const pr = rawCandidates[i];
+        if (isSameOrRelatedToDragged(pr)) continue;
+        if (sectionHeaderEl && (pr === sectionHeaderEl || sectionHeaderEl.contains(pr))) continue;
+        if (accountFooter && (pr === accountFooter || accountFooter.contains(pr))) continue;
+        if (pr.closest?.('[data-nb-sb-role="nav-group"], [data-nb-sb-role="new-chat"], [data-nb-sb-role="nav-item"]')) continue;
+
+        const prStyle = typeof getComputedStyle === "function" ? (getComputedStyle(pr) || {}) : {};
+        if (prStyle.display === "none" || prStyle.visibility === "hidden" || (prStyle.opacity !== "" && Number(prStyle.opacity) === 0)) continue;
+        let shiftTarget = pr;
+        const wg = pr.closest?.('[data-nb-sb-role="workspace-group"]');
+        if (wg && wg !== sb && !isSameOrRelatedToDragged(wg) && wg.querySelectorAll('[data-nb-sb-role="project-row"]').length === 1) {
+          shiftTarget = wg;
+        }
         const r = pr.getBoundingClientRect?.();
         if (!r || !Number.isFinite(r.top) || r.height < 16 || r.width < 60) continue;
         const rBottom = Number.isFinite(r.bottom) ? r.bottom : r.top + r.height;
-        if (rBottom < listTop - 2 || r.top > listBottom + 2) continue;
+        const curShiftY = parseComputedTranslateY(shiftTarget);
+        const baseTop = r.top - curShiftY;
+        const baseBottom = rBottom - curShiftY;
+        if (baseBottom < listTop - 4 || baseTop > listBottom + 4) continue;
         visibleProjectRows.push({
-          top: r.top,
-          bottom: rBottom,
+          el: pr,
+          shiftTarget,
+          baseTop,
+          baseBottom,
+          baseMid: (baseTop + baseBottom) / 2,
           left: Number.isFinite(r.left) ? r.left : 0,
           width: r.width,
-          height: r.height
+          height: baseBottom - baseTop
         });
       }
-      visibleProjectRows.sort((a, b) => a.top - b.top);
+      visibleProjectRows.sort((a, b) => a.baseTop - b.baseTop);
 
-      for (const slot of desiredDropSlots) {
-        const sr = slot.getBoundingClientRect?.();
-        if (!sr || !Number.isFinite(sr.top)) continue;
-        const sBottom = Number.isFinite(sr.bottom) ? sr.bottom : sr.top + sr.height;
-        let misaligned = Boolean(sectionHeaderEl) && sr.top < listTop - 3;
-        if (!misaligned) {
-          for (let i = 0; i < visibleProjectRows.length; i++) {
-            const rr = visibleProjectRows[i];
-            const overlap = Math.min(sBottom, rr.bottom) - Math.max(sr.top, rr.top);
-            if (overlap >= Math.min(sr.height, rr.height) * 0.35) {
-              misaligned = true;
-              break;
+      // 确定单一真实追踪 Y：优先实时鼠标指针 pointerY，次选悬浮拖卡中心 Y
+      let trackY = pointerActive && pointerY !== null ? pointerY : null;
+      if (trackY === null) {
+        const dragVisual = desiredGhosts.values().next().value || desiredDragging.values().next().value || null;
+        if (dragVisual) {
+          const dr = dragVisual.getBoundingClientRect?.();
+          if (dr && Number.isFinite(dr.top) && dr.height > 0) {
+            const dBottom = Number.isFinite(dr.bottom) ? dr.bottom : dr.top + dr.height;
+            const dMid = (dr.top + dBottom) / 2;
+            if (dMid >= listTop - 48 && dMid <= listBottom + 48) {
+              trackY = dMid;
             }
           }
         }
-        if (misaligned) desiredMisaligned.add(slot);
       }
 
-      if (desiredMisaligned.size > 0 && visibleProjectRows.length > 0) {
+      if (trackY !== null && visibleProjectRows.length > 0) {
+        // 指针/拖卡实时跟手模式：始终隐藏宿主可能错位的原生 .border-dashed，只保留唯一跟手虚位
+        for (const slot of desiredDropSlots) desiredMisaligned.add(slot);
+
         const heights = visibleProjectRows.map((r) => r.height).sort((a, b) => a - b);
-        const medianH = heights[Math.floor(heights.length / 2)] || 36;
+        const medianH = heights[Math.floor(heights.length / 2)] || 32;
+        const slotH = Math.min(34, Math.max(24, Math.round(medianH - 2)));
+        const openGapThreshold = Math.max(22, medianH * 0.64);
         const refLeft = visibleProjectRows[0].left;
         const refWidth = visibleProjectRows[0].width;
-        const minGap = Math.max(22, medianH * 0.62);
-        let bestGap = null;
 
-        const considerGap = (gTop, gBottom) => {
-          const clampedTop = Math.max(listTop, gTop);
-          const clampedBottom = Math.min(listBottom, gBottom);
-          const gH = clampedBottom - clampedTop;
-          if (gH >= minGap && (!bestGap || gH > bestGap.height)) {
-            bestGap = { top: clampedTop, bottom: clampedBottom, height: gH };
+        // 计算鼠标所在的目标插入槽位索引（0..n）
+        let insertIdx = visibleProjectRows.length;
+        for (let i = 0; i < visibleProjectRows.length; i++) {
+          if (trackY < visibleProjectRows[i].baseMid) {
+            insertIdx = i;
+            break;
           }
-        };
-
-        considerGap(listTop + 2, visibleProjectRows[0].top);
-        for (let i = 0; i < visibleProjectRows.length - 1; i++) {
-          considerGap(visibleProjectRows[i].bottom, visibleProjectRows[i + 1].top);
         }
 
-        if (bestGap) {
-          const guideH = Math.min(Math.max(28, medianH), Math.max(22, bestGap.height - 6));
-          const guideTop = bestGap.top + (bestGap.height - guideH) / 2;
-          guideRect = { left: refLeft, top: guideTop, width: refWidth, height: guideH };
+        let slotTop = listTop + 2;
+        if (insertIdx === 0) {
+          const first = visibleProjectRows[0];
+          const topGap = Math.max(0, first.baseTop - listTop);
+          if (topGap >= openGapThreshold) {
+            slotTop = listTop + (topGap - slotH) / 2;
+          } else {
+            for (let i = 0; i < visibleProjectRows.length; i++) {
+              desiredShifts.set(visibleProjectRows[i].shiftTarget, "down-full");
+            }
+            slotTop = Math.max(listTop + 1, first.baseTop + (28 - slotH) / 2);
+          }
+        } else if (insertIdx === visibleProjectRows.length) {
+          const last = visibleProjectRows[visibleProjectRows.length - 1];
+          const bottomAvail = Math.max(0, listBottom - last.baseBottom);
+          if (bottomAvail >= slotH + 4) {
+            slotTop = last.baseBottom + 2;
+          } else {
+            for (let i = 0; i < visibleProjectRows.length; i++) {
+              desiredShifts.set(visibleProjectRows[i].shiftTarget, "up-full");
+            }
+            slotTop = Math.min(listBottom - slotH - 1, last.baseBottom - 28 + 2);
+          }
+        } else {
+          const above = visibleProjectRows[insertIdx - 1];
+          const below = visibleProjectRows[insertIdx];
+          const existingGap = Math.max(0, below.baseTop - above.baseBottom);
+          if (existingGap >= openGapThreshold) {
+            slotTop = above.baseBottom + (existingGap - slotH) / 2;
+          } else if (visibleProjectRows[0].baseTop - 14 >= listTop - 4) {
+            // 对称让位（上行 -14px / 下行 +14px）：在鼠标正下方撕开 28px 真实空位，同时每行偏移 < 半行高，绝不引起落点差一行
+            for (let i = 0; i < insertIdx; i++) {
+              desiredShifts.set(visibleProjectRows[i].shiftTarget, "up");
+            }
+            for (let i = insertIdx; i < visibleProjectRows.length; i++) {
+              desiredShifts.set(visibleProjectRows[i].shiftTarget, "down");
+            }
+            slotTop = (above.baseBottom + below.baseTop - slotH) / 2;
+          } else {
+            // 靠近顶部粘性标题时避免上行被标题遮挡：上行原地不动，下行顺移 +28px
+            for (let i = insertIdx; i < visibleProjectRows.length; i++) {
+              desiredShifts.set(visibleProjectRows[i].shiftTarget, "down-full");
+            }
+            slotTop = above.baseBottom + (28 + existingGap - slotH) / 2;
+          }
+        }
+
+        const maxTop = Math.max(listTop + 1, listBottom - slotH - 1);
+        slotTop = Math.max(listTop + 1, Math.min(maxTop, slotTop));
+        guideRect = { left: refLeft, top: slotTop, width: refWidth, height: slotH };
+      } else if (desiredDropSlots.size > 0 && visibleProjectRows.length > 0) {
+        // 无指针坐标兜底（如键盘重排或纯 DOM 状态）：检测原生虚线框是否越界/重叠，仅错位时回退真实空位
+        for (const slot of desiredDropSlots) {
+          const sr = slot.getBoundingClientRect?.();
+          if (!sr || !Number.isFinite(sr.top)) continue;
+          const sBottom = Number.isFinite(sr.bottom) ? sr.bottom : sr.top + sr.height;
+          let misaligned = Boolean(sectionHeaderEl) && sr.top < listTop - 3;
+          if (!misaligned) {
+            for (let i = 0; i < visibleProjectRows.length; i++) {
+              const rr = visibleProjectRows[i];
+              const overlap = Math.min(sBottom, rr.baseBottom) - Math.max(sr.top, rr.baseTop);
+              if (overlap >= Math.min(sr.height, rr.height) * 0.35) {
+                misaligned = true;
+                break;
+              }
+            }
+          }
+          if (misaligned) desiredMisaligned.add(slot);
+        }
+        if (desiredMisaligned.size > 0) {
+          const heights = visibleProjectRows.map((r) => r.height).sort((a, b) => a - b);
+          const medianH = heights[Math.floor(heights.length / 2)] || 36;
+          const refLeft = visibleProjectRows[0].left;
+          const refWidth = visibleProjectRows[0].width;
+          const minGap = Math.max(22, medianH * 0.62);
+          let bestGap = null;
+          const considerGap = (gTop, gBottom) => {
+            const clampedTop = Math.max(listTop, gTop);
+            const clampedBottom = Math.min(listBottom, gBottom);
+            const gH = clampedBottom - clampedTop;
+            if (gH >= minGap && (!bestGap || gH > bestGap.height)) {
+              bestGap = { top: clampedTop, bottom: clampedBottom, height: gH };
+            }
+          };
+          considerGap(listTop + 2, visibleProjectRows[0].baseTop);
+          for (let i = 0; i < visibleProjectRows.length - 1; i++) {
+            considerGap(visibleProjectRows[i].baseBottom, visibleProjectRows[i + 1].baseTop);
+          }
+          if (bestGap) {
+            const guideH = Math.min(Math.max(28, medianH), Math.max(22, bestGap.height - 6));
+            const guideTop = bestGap.top + (bestGap.height - guideH) / 2;
+            guideRect = { left: refLeft, top: guideTop, width: refWidth, height: guideH };
+          }
         }
       }
     }
@@ -3903,6 +4915,17 @@ try {
       if (el.getAttribute("data-nb-sb-drop-slot-misaligned") !== "1") el.setAttribute("data-nb-sb-drop-slot-misaligned", "1");
     }
 
+    if (activeDrag && desiredShifts.size > 0) {
+      sb.querySelectorAll("[data-nb-sb-shift]").forEach((n) => {
+        if (!desiredShifts.has(n)) n.removeAttribute("data-nb-sb-shift");
+      });
+      for (const [el, dir] of desiredShifts.entries()) {
+        if (el.getAttribute("data-nb-sb-shift") !== dir) el.setAttribute("data-nb-sb-shift", dir);
+      }
+    } else {
+      clearAllShifts();
+    }
+
     if (guideRect) {
       showDropGuide(guideRect.left, guideRect.top, guideRect.width, guideRect.height);
     } else {
@@ -3916,23 +4939,6 @@ try {
       if (el.getAttribute("data-nb-sb-dragging") !== "1") el.setAttribute("data-nb-sb-dragging", "1");
     }
 
-    const ghostCandidates = [];
-    if (activeDrag && document.body?.children) {
-      const children = document.body.children;
-      for (let i = 0; i < children.length; i++) {
-        const ch = children[i];
-        if (!ch || !(ch instanceof Element)) continue;
-        if (isSidebarDragGhostCandidate(ch)) {
-          if (!ghostCandidates.includes(ch)) ghostCandidates.push(ch);
-        } else if (ch.querySelector) {
-          const inner = ch.querySelector('[data-dragging="true"], [aria-grabbed="true"], div[style*="translate"], div[style*="position: fixed"]');
-          if (inner && isSidebarDragGhostCandidate(inner) && !ghostCandidates.includes(inner)) {
-            ghostCandidates.push(inner);
-          }
-        }
-      }
-    }
-    const desiredGhosts = new Set(ghostCandidates.length === 1 ? ghostCandidates : []);
     document.querySelectorAll("[data-nb-sb-drag-ghost]").forEach((n) => {
       if (!desiredGhosts.has(n)) n.removeAttribute("data-nb-sb-drag-ghost");
     });
@@ -3941,7 +4947,7 @@ try {
       if (gh.hasAttribute("data-nb-popover")) gh.removeAttribute("data-nb-popover");
     }
 
-    if (activeDrag || desiredGhosts.size > 0) {
+    if (activeDrag) {
       if (sb.getAttribute("data-nb-sb-dragging-active") !== "1") sb.setAttribute("data-nb-sb-dragging-active", "1");
     } else if (sb.hasAttribute("data-nb-sb-dragging-active")) {
       sb.removeAttribute("data-nb-sb-dragging-active");
@@ -3978,7 +4984,7 @@ try {
         const sectionHeaderEl = findSidebarSectionHeader(sb);
         if (sectionHeaderEl) {
           setSbRoleAttr(sectionHeaderEl, "section-header");
-          sectionHeaderEl.querySelectorAll("button").forEach((b) => {
+          sectionHeaderEl.querySelectorAll('button, [role="button"]').forEach((b) => {
             const bTxt = (b.textContent || "").replace(/\s+/g, " ").trim();
             const isTrigger = bTxt.length > 0 && (/^(?:项目|项目管理|工作区|工作空间|Workspaces?|Projects?)$/i.test(bTxt) || !/^[\u00b7\u2022\u2026\u22ef+\-×✕✓]$/.test(bTxt));
             setSbRoleAttr(b, isTrigger ? "section-trigger" : "section-action");
@@ -4075,12 +5081,19 @@ try {
         if (hostRow && sb.contains(hostRow) && !seenRows.has(hostRow)) {
           seenRows.add(hostRow);
           const wasAct = hostRow.getAttribute("data-nb-sb-active") === "1";
+          const wasRun = hostRow.getAttribute("data-nb-sb-running") === "1";
           const kind = decorateSidebarRowNode(hostRow, sbCtx);
           if (kind === "new-chat" || kind === "nav-item") {
             decorateLeftSidebarDom();
             return;
           }
-          if (wasAct || hostRow.getAttribute("data-nb-sb-active") === "1") needGlobalActiveSync = true;
+          if (
+            wasAct ||
+            hostRow.getAttribute("data-nb-sb-active") === "1" ||
+            wasRun !== (hostRow.getAttribute("data-nb-sb-running") === "1")
+          ) {
+            needGlobalActiveSync = true;
+          }
         }
         const nestedRows = node.querySelectorAll(rowSel);
         for (let i = 0; i < nestedRows.length; i++) {
@@ -4088,12 +5101,19 @@ try {
           if (seenRows.has(r)) continue;
           seenRows.add(r);
           const wasAct = r.getAttribute("data-nb-sb-active") === "1";
+          const wasRun = r.getAttribute("data-nb-sb-running") === "1";
           const kind = decorateSidebarRowNode(r, sbCtx);
           if (kind === "new-chat" || kind === "nav-item") {
             decorateLeftSidebarDom();
             return;
           }
-          if (wasAct || r.getAttribute("data-nb-sb-active") === "1") needGlobalActiveSync = true;
+          if (
+            wasAct ||
+            r.getAttribute("data-nb-sb-active") === "1" ||
+            wasRun !== (r.getAttribute("data-nb-sb-running") === "1")
+          ) {
+            needGlobalActiveSync = true;
+          }
         }
         decorateSidebarFolderSvgs(node, sbCtx);
       }
@@ -4102,8 +5122,62 @@ try {
         const allConvRows = Array.from(sb.querySelectorAll('[data-nb-sb-role="conv-row"]'));
         syncSidebarWorkspaceActiveDiff(sb, allConvRows, sectionHeaderEl, accountFooter);
       }
-      syncSidebarDragVisuals(sb);
+      if (
+        sb.hasAttribute("data-nb-sb-dragging-active") ||
+        window.__ag_sidebar_drag_state?.dragging ||
+        window.__ag_sidebar_drag_state?.armed ||
+        sb.querySelector?.('.border-dashed, [data-dragging="true"], [aria-grabbed="true"]')
+      ) {
+        syncSidebarDragVisuals(sb);
+      }
     } catch {}
+  }
+
+  // 滚动期零回流极速通道：单帧最多处理 48 节点，严禁调用 getBoundingClientRect / getComputedStyle / 全侧栏重扫，确保虚拟列表高频上下滚动零白屏
+  function decorateSidebarScrollFast(sb, dirtyNodes) {
+    if (!isSuiteActive() || !sb || !dirtyNodes || dirtyNodes.size === 0) return false;
+    try {
+      const sectionHeaderEl = sb.querySelector('[data-nb-sb-role="section-header"]') || null;
+      const accountFooter = sb.querySelector('[data-nb-sb-role="account-footer"]') || null;
+      const sbCtx = {
+        sectionHeaderEl,
+        accountFooter,
+        newChatEl: null,
+        navAutoEl: null,
+        navSkillsEl: null,
+        navPluginsEl: null,
+        convRows: [],
+        fastOnly: true
+      };
+      const rowSel = '[data-testid="conversation-row-sidebar"], a[href^="/c/"], a, button, [role="button"], [role="treeitem"]';
+      const seenRows = new Set();
+      let budget = 48;
+      for (const node of Array.from(dirtyNodes)) {
+        dirtyNodes.delete(node);
+        if (!(node instanceof Element) || !node.isConnected || !sb.contains(node)) continue;
+        if (sectionHeaderEl && sectionHeaderEl.contains(node)) continue;
+        if (accountFooter && accountFooter.contains(node)) continue;
+        const hostRow = node.closest(rowSel);
+        if (hostRow && sb.contains(hostRow) && !seenRows.has(hostRow)) {
+          seenRows.add(hostRow);
+          decorateSidebarRowNode(hostRow, sbCtx);
+          if (--budget <= 0) break;
+        }
+        const nestedRows = node.querySelectorAll(rowSel);
+        for (let i = 0; i < nestedRows.length; i++) {
+          const r = nestedRows[i];
+          if (seenRows.has(r)) continue;
+          seenRows.add(r);
+          decorateSidebarRowNode(r, sbCtx);
+          if (--budget <= 0) break;
+        }
+        decorateSidebarFolderSvgs(node, sbCtx);
+        if (budget <= 0) break;
+      }
+      return dirtyNodes.size > 0;
+    } catch {
+      return false;
+    }
   }
 
   function isChatImmersiveActive() {
@@ -4635,6 +5709,7 @@ try {
     }
     const prevTargets = window.__ag_chat_host_obs_targets;
     if (
+      window.__ag_chat_host_obs_ver === SUITE_INJECT_GEN &&
       window.__ag_chat_host_observer &&
       Array.isArray(prevTargets) &&
       prevTargets.length === targets.length &&
@@ -4656,6 +5731,7 @@ try {
     }
     window.__ag_chat_host_observer = hostObs;
     window.__ag_chat_host_obs_targets = targets;
+    window.__ag_chat_host_obs_ver = SUITE_INJECT_GEN;
   }
 
   function ensureChatStreamObserver(opts) {
@@ -4667,7 +5743,7 @@ try {
       || document.querySelector('[data-testid="autoscroll-viewport"]');
     syncChatHostObserver(vp);
     if (!vp) return;
-    if (window.__ag_chat_observer && window.__ag_chat_obs_target === vp) {
+    if (window.__ag_chat_obs_ver === SUITE_INJECT_GEN && window.__ag_chat_observer && window.__ag_chat_obs_target === vp) {
       if (opts && opts.immediate) runChatDecorateImmediate();
       return;
     }
@@ -4699,6 +5775,7 @@ try {
     vp.addEventListener("click", onVpClick, { capture: true, passive: true });
     window.__ag_chat_observer = chatObs;
     window.__ag_chat_obs_target = vp;
+    window.__ag_chat_obs_ver = SUITE_INJECT_GEN;
     window.__ag_chat_click_target = vp;
     window.__ag_chat_click_fn = onVpClick;
     runChatDecorateImmediate();
@@ -4997,6 +6074,50 @@ try {
         }
 
       }
+      decorateHostDialogs();
+    } catch {}
+  }
+
+  function decorateHostDialogs() {
+    if (!isSuiteActive() || !document.body) return;
+    try {
+      const dialogs = document.querySelectorAll('[role="dialog"]');
+      for (let i = 0; i < dialogs.length; i++) {
+        const dlg = dialogs[i];
+        if (!dlg || dlg.closest?.('[data-nb-injected="1"]')) continue;
+        const txt = (dlg.textContent || "").trim();
+        const isCreateProj = /(创建项目|Create\s+Project|New\s+Project|添加文件夹|选择文件夹)/i.test(txt);
+        if (isCreateProj && dlg.getAttribute("data-nb-dialog") !== "create-project") {
+          dlg.setAttribute("data-nb-dialog", "create-project");
+        }
+        const leaves = dlg.querySelectorAll("label, span, div, p");
+        for (let k = 0; k < leaves.length; k++) {
+          const el = leaves[k];
+          if (el.children.length > 0) continue;
+          const t = (el.textContent || "").trim();
+          if (/^(位置|Location|选择文件夹|Select\s+folder|名称|Name|工作区|Workspace)$/i.test(t)) {
+            if (el.getAttribute("data-nb-dlg-label") !== "1") el.setAttribute("data-nb-dlg-label", "1");
+          }
+        }
+        const dlgRect = dlg.getBoundingClientRect?.();
+        const btns = dlg.querySelectorAll("button");
+        for (let b = 0; b < btns.length; b++) {
+          const btn = btns[b];
+          const bTxt = (btn.textContent || "").trim();
+          const aria = `${btn.getAttribute("aria-label") || ""} ${btn.getAttribute("title") || ""}`;
+          const isExplicitClose = /close|关闭/i.test(aria) || bTxt === "×" || bTxt === "✕";
+          let isTopRightIcon = false;
+          if (!bTxt && btn.querySelector("svg") && dlgRect && dlgRect.width > 120) {
+            const br = btn.getBoundingClientRect?.();
+            if (br && br.width <= 44 && br.height <= 44 && br.right >= dlgRect.right - 44 && br.top <= dlgRect.top + 56) {
+              isTopRightIcon = true;
+            }
+          }
+          if ((isExplicitClose || isTopRightIcon) && btn.getAttribute("data-nb-dlg-close") !== "1") {
+            btn.setAttribute("data-nb-dlg-close", "1");
+          }
+        }
+      }
     } catch {}
   }
 
@@ -5095,7 +6216,8 @@ try {
       window.__nb_model_menu_obs_v2 = null;
     }
     if (typeof MutationObserver !== "function" || !document.body) return;
-    const SB_OBS_VER = "2.2.42-no-i18n-v1";
+    // 每次热重载生成唯一代际令牌，确保旧闭包 MutationObserver 与事件监听被 100% 断开替换，杜绝新旧版本交替改写 DOM 导致的抖动
+    const SB_OBS_VER = SUITE_INJECT_GEN;
     const sidebarTarget = document.querySelector('[data-nb-sidebar="1"], aside') || document.body;
     const isIsolatedSidebar = sidebarTarget !== document.body;
     if (
@@ -5118,6 +6240,57 @@ try {
         try { window.__ag_sidebar_observer.disconnect(); } catch {}
         window.__ag_sidebar_observer = null;
       }
+      if (window.__ag_sidebar_scroll_timer) {
+        clearTimeout(window.__ag_sidebar_scroll_timer);
+        window.__ag_sidebar_scroll_timer = null;
+      }
+      if (window.__ag_sidebar_scroll_state) {
+        const oldSst = window.__ag_sidebar_scroll_state;
+        if (oldSst.settleTimer) { try { clearTimeout(oldSst.settleTimer); } catch {} oldSst.settleTimer = 0; }
+        if (oldSst.flushRaf) { try { cancelAnimationFrame(oldSst.flushRaf); } catch {} oldSst.flushRaf = 0; }
+        if (oldSst.pendingNodes && typeof oldSst.pendingNodes.clear === "function") oldSst.pendingNodes.clear();
+      }
+      if (window.__ag_sidebar_scroll_fn && window.__ag_sidebar_scroll_target) {
+        try { window.__ag_sidebar_scroll_target.removeEventListener("scroll", window.__ag_sidebar_scroll_fn, true); } catch {}
+      }
+      window.__ag_sidebar_scroll_fn = null;
+      window.__ag_sidebar_scroll_target = null;
+
+      // 移除旧版残留的根级滚动属性（滚动状态仅维护在纯 JS 内存，严禁在 <aside> 上反复增删属性导致 1500+ 节点全量样式重算）
+      if (sidebarTarget.hasAttribute("data-nb-sb-scrolling")) {
+        sidebarTarget.removeAttribute("data-nb-sb-scrolling");
+      }
+
+      const scrollState = {
+        scrolling: false,
+        lastScrollAt: 0,
+        settleTimer: 0,
+        flushRaf: 0,
+        pendingNodes: new Set(),
+        needsSettle: false
+      };
+      window.__ag_sidebar_scroll_state = scrollState;
+
+      const scheduleSidebarDirtyFlush = () => {
+        if (scrollState.flushRaf || !isSuiteActive()) return;
+        scrollState.flushRaf = requestAnimationFrame(() => {
+          scrollState.flushRaf = 0;
+          if (!isSuiteActive() || !sidebarTarget.isConnected) {
+            scrollState.pendingNodes.clear();
+            return;
+          }
+          if (scrollState.pendingNodes.size === 0) return;
+          if (scrollState.scrolling) {
+            const hasMore = decorateSidebarScrollFast(sidebarTarget, scrollState.pendingNodes);
+            if (hasMore) scheduleSidebarDirtyFlush();
+            return;
+          }
+          const batch = new Set(scrollState.pendingNodes);
+          scrollState.pendingNodes.clear();
+          decorateSidebarIncremental(sidebarTarget, batch);
+        });
+      };
+
       const sbObs = new MutationObserver((mutations) => {
         if (!isSuiteActive() || document.hidden) return;
         const areas = classifyHostMutations(mutations);
@@ -5126,7 +6299,9 @@ try {
           window.__NB_QUOTA_UI__?.enhanceOpenModelMenu?.();
         }
         if (isIsolatedSidebar && areas.sidebar && areas.sidebarDirtyNodes.size > 0) {
-          decorateSidebarIncremental(sidebarTarget, areas.sidebarDirtyNodes);
+          // 统一合批至下一帧 rAF，严禁在 MutationObserver 微任务中同步阻塞 React 虚拟列表渲染
+          for (const dn of areas.sidebarDirtyNodes) scrollState.pendingNodes.add(dn);
+          scheduleSidebarDirtyFlush();
           if (areas.popover) scheduleDecorateSidebar({ sidebar: false, popover: true, menu: false });
           return;
         }
@@ -5139,45 +6314,38 @@ try {
         subtree: true,
         characterData: isIsolatedSidebar,
         attributes: true,
-        attributeFilter: ["aria-current", "aria-expanded", "data-active", "data-selected", "data-state"]
+        attributeFilter: ["aria-current", "aria-expanded", "aria-busy", "data-active", "data-selected", "data-state", "data-status", "data-running"]
       });
       window.__ag_sidebar_observer = sbObs;
       window.__ag_sidebar_obs_target = sidebarTarget;
 
-      if (window.__ag_sidebar_scroll_timer) {
-        clearTimeout(window.__ag_sidebar_scroll_timer);
-        window.__ag_sidebar_scroll_timer = null;
-      }
-      if (window.__ag_sidebar_scroll_fn && window.__ag_sidebar_scroll_target) {
-        try { window.__ag_sidebar_scroll_target.removeEventListener("scroll", window.__ag_sidebar_scroll_fn, true); } catch {}
-      }
-      window.__ag_sidebar_scroll_fn = null;
-      window.__ag_sidebar_scroll_target = null;
-
       if (isIsolatedSidebar) {
-        let scrollCheckRaf = 0;
         const onSidebarScroll = () => {
           if (!isSuiteActive() || document.hidden) return;
-          if (sidebarTarget.getAttribute("data-nb-sb-scrolling") !== "1") {
-            sidebarTarget.setAttribute("data-nb-sb-scrolling", "1");
-          }
-          if (window.__ag_sidebar_scroll_timer) clearTimeout(window.__ag_sidebar_scroll_timer);
-          window.__ag_sidebar_scroll_timer = setTimeout(() => {
-            window.__ag_sidebar_scroll_timer = null;
-            if (sidebarTarget.isConnected && sidebarTarget.hasAttribute("data-nb-sb-scrolling")) {
-              sidebarTarget.removeAttribute("data-nb-sb-scrolling");
+          scrollState.scrolling = true;
+          scrollState.lastScrollAt = Date.now();
+          scrollState.needsSettle = true;
+          if (scrollState.settleTimer) clearTimeout(scrollState.settleTimer);
+          scrollState.settleTimer = setTimeout(() => {
+            scrollState.settleTimer = 0;
+            scrollState.scrolling = false;
+            if (!isSuiteActive() || !sidebarTarget.isConnected) return;
+            const pendingUntagged = sidebarTarget.querySelectorAll('[data-testid="conversation-row-sidebar"]:not([data-nb-sb-role])');
+            for (let i = 0; i < pendingUntagged.length; i++) {
+              scrollState.pendingNodes.add(pendingUntagged[i]);
             }
-          }, 140);
-          if (!scrollCheckRaf) {
-            scrollCheckRaf = requestAnimationFrame(() => {
-              scrollCheckRaf = 0;
-              if (!isSuiteActive() || !sidebarTarget.isConnected) return;
-              const pending = sidebarTarget.querySelectorAll('[data-testid="conversation-row-sidebar"]:not([data-nb-sb-role])');
-              if (pending.length > 0) {
-                decorateSidebarIncremental(sidebarTarget, new Set(pending));
-              }
-            });
-          }
+            if (scrollState.pendingNodes.size > 0) {
+              scheduleSidebarDirtyFlush();
+            }
+            if (scrollState.needsSettle) {
+              scrollState.needsSettle = false;
+              requestAnimationFrame(() => {
+                if (!isSuiteActive() || !sidebarTarget.isConnected || scrollState.scrolling) return;
+                syncSidebarRunningRows();
+              });
+            }
+          }, 130);
+          window.__ag_sidebar_scroll_timer = scrollState.settleTimer;
         };
         sidebarTarget.addEventListener("scroll", onSidebarScroll, { capture: true, passive: true });
         window.__ag_sidebar_scroll_fn = onSidebarScroll;
@@ -5251,6 +6419,8 @@ try {
       let lastHoverConvWidth = 0;
       const onPointerOver = (e) => {
         if (!isSuiteActive() || document.hidden) return;
+        // 侧栏滚动期间直接早退，防止静止鼠标下方高速掠过的列表行反复触发 getBoundingClientRect / getComputedStyle
+        if (window.__ag_sidebar_scroll_state?.scrolling) return;
         const target = e.target instanceof Element ? e.target : null;
         if (!target || target.closest?.('#antigravity\\.agentSidePanelInputBox, [data-mention-menu], .prose, .markdown, [class*="chat-message"]')) return;
         const convRow = target.closest?.('[data-nb-sb-role="conv-row"], [data-testid="conversation-row-sidebar"]');
@@ -5294,13 +6464,20 @@ try {
         const now = Date.now();
         if (now - lastHoverTs < 180) return;
         lastHoverTs = now;
-        const nearSidebar = Boolean(target.closest?.('[data-nb-sidebar="1"], aside, nav'));
-        const wantSidebar = nearSidebar && now - lastHoverSidebarTs >= 600;
+        const sbHost = target.closest?.('[data-nb-sidebar="1"], aside, nav');
+        const nearSidebar = Boolean(sbHost);
+        const hasUntaggedRow = nearSidebar && !target.closest?.('[data-nb-sb-role]');
+        const wantSidebar = hasUntaggedRow && now - lastHoverSidebarTs >= 600;
         if (wantSidebar) lastHoverSidebarTs = now;
         const hasPopoverPortal =
           document.body.children.length > 3 ||
           Boolean(document.querySelector('[role="tooltip"], [data-radix-popper-content-wrapper], [data-floating-ui-portal]'));
         if (!wantSidebar && !hasPopoverPortal) return;
+        if (wantSidebar && sbHost && sbHost.getAttribute("data-nb-sidebar") === "1") {
+          decorateSidebarIncremental(sbHost, new Set([target]));
+          if (hasPopoverPortal) scheduleDecorateSidebar({ sidebar: false, popover: true, menu: false });
+          return;
+        }
         scheduleDecorateSidebar({ sidebar: wantSidebar, popover: hasPopoverPortal, menu: false });
       };
       document.body.addEventListener("pointerover", onPointerOver, { passive: true });
@@ -5319,6 +6496,10 @@ try {
       }
       if (window.__ag_sidebar_drag_down_fn && window.__ag_sidebar_drag_target) {
         try { window.__ag_sidebar_drag_target.removeEventListener("pointerdown", window.__ag_sidebar_drag_down_fn, true); } catch {}
+      }
+      if (window.__ag_sidebar_drag_scroll_fn && window.__ag_sidebar_drag_target) {
+        try { window.__ag_sidebar_drag_target.removeEventListener("scroll", window.__ag_sidebar_drag_scroll_fn, true); } catch {}
+        window.__ag_sidebar_drag_scroll_fn = null;
       }
       if (window.__ag_sidebar_drag_move_fn) {
         try { document.removeEventListener("pointermove", window.__ag_sidebar_drag_move_fn, true); } catch {}
@@ -5346,24 +6527,34 @@ try {
       };
       window.__ag_sidebar_drag_state = dragState;
 
+      const scheduleDragSync = () => {
+        if (dragState.rafId) return;
+        dragState.rafId = requestAnimationFrame(() => {
+          dragState.rafId = 0;
+          if (!isSuiteActive() || !sidebarTarget.isConnected) return;
+          syncSidebarDragVisuals(sidebarTarget, {
+            pointerActive: Boolean(dragState.dragging || dragState.armed),
+            pointerY: dragState.lastY,
+            startRow: dragState.startRow
+          });
+        });
+      };
+
       const onDragMoveSync = (e) => {
         if (!dragState.armed || !isSuiteActive()) return;
         const dx = Math.abs((e.clientX || 0) - dragState.startX);
         const dy = Math.abs((e.clientY || 0) - dragState.startY);
         dragState.lastY = e.clientY || 0;
-        if (!dragState.dragging && (dx >= 5 || dy >= 5)) {
+        if (!dragState.dragging && (dx >= 4 || dy >= 4)) {
           dragState.dragging = true;
         }
-        if (!dragState.dragging || dragState.rafId) return;
-        dragState.rafId = requestAnimationFrame(() => {
-          dragState.rafId = 0;
-          if (!isSuiteActive() || !sidebarTarget.isConnected) return;
-          syncSidebarDragVisuals(sidebarTarget, {
-            pointerActive: dragState.dragging,
-            pointerY: dragState.lastY,
-            startRow: dragState.startRow
-          });
-        });
+        if (!dragState.dragging) return;
+        scheduleDragSync();
+      };
+
+      const onDragScrollSync = () => {
+        if (!dragState.dragging || !isSuiteActive()) return;
+        scheduleDragSync();
       };
 
       const onDragDownSync = (e) => {
@@ -5398,7 +6589,10 @@ try {
         }
         document.removeEventListener("pointermove", onDragMoveSync, true);
         document.addEventListener("pointermove", onDragMoveSync, { capture: true, passive: true });
+        sidebarTarget.removeEventListener("scroll", onDragScrollSync, true);
+        sidebarTarget.addEventListener("scroll", onDragScrollSync, { capture: true, passive: true });
         window.__ag_sidebar_drag_move_fn = onDragMoveSync;
+        window.__ag_sidebar_drag_scroll_fn = onDragScrollSync;
       };
 
       const onDragEndSync = () => {
@@ -5413,11 +6607,16 @@ try {
           try { document.removeEventListener("pointermove", window.__ag_sidebar_drag_move_fn, true); } catch {}
           window.__ag_sidebar_drag_move_fn = null;
         }
+        if (window.__ag_sidebar_drag_scroll_fn) {
+          try { sidebarTarget.removeEventListener("scroll", window.__ag_sidebar_drag_scroll_fn, true); } catch {}
+          window.__ag_sidebar_drag_scroll_fn = null;
+        }
         if (!isSuiteActive()) return;
         const flushClean = () => {
           if (!isSuiteActive()) return;
           document.querySelectorAll('[data-nb-sidebar="1"]').forEach((sb) => syncSidebarDragVisuals(sb));
         };
+        flushClean();
         requestAnimationFrame(flushClean);
         if (dragState.settleTimer) clearTimeout(dragState.settleTimer);
         dragState.settleTimer = setTimeout(() => {
@@ -5596,6 +6795,7 @@ try {
     syncUiEffectsFromThemeVars();
     if (!isSuiteActive()) return;
     ensureCliButton();
+    window.__NB_QUOTA_UI__?.checkAndRunAutoResume?.();
     if (document.hidden) return;
     ensureComposerResponsiveObserver();
     ensureSidebarObserver();
@@ -5603,13 +6803,18 @@ try {
     ensureChatRouteHooks();
     if (!document.querySelector("[data-mention-menu]")) {
       const now = Date.now();
-      const needsSidebar =
-        now - lastSidebarTickAt >= 8000 ||
-        Boolean(document.querySelector("aside:not([data-nb-sidebar=\"1\"])"));
-      if (needsSidebar) {
-        lastSidebarTickAt = now;
-        decorateLeftSidebarDom();
-        decorateChatStreamDom();
+      const sbScrolling = Boolean(window.__ag_sidebar_scroll_state?.scrolling);
+      if (!sbScrolling) {
+        const needsSidebar =
+          now - lastSidebarTickAt >= 8000 ||
+          Boolean(document.querySelector("aside:not([data-nb-sidebar=\"1\"])"));
+        if (needsSidebar) {
+          lastSidebarTickAt = now;
+          decorateLeftSidebarDom();
+          decorateChatStreamDom();
+        } else {
+          syncSidebarRunningRows();
+        }
       }
       const hasFloatingUi = Boolean(
         document.querySelector('[role="menu"], [role="listbox"], [role="tooltip"], [data-radix-menu-content], [data-radix-popper-content-wrapper], [data-floating-ui-portal], [data-nb-menu-surface]') ||
@@ -5649,6 +6854,10 @@ try {
     initLastRoutePersistence();
     setTimeout(() => { if (isSuiteActive()) syncNativeModelQuotas(false); }, 50);
     setTimeout(() => { if (isSuiteActive()) syncNativeModelQuotas(true); }, 1200);
+    if (window.__ag_auto_resume_boot_timer) clearTimeout(window.__ag_auto_resume_boot_timer);
+    window.__ag_auto_resume_boot_timer = setTimeout(() => {
+      if (isSuiteActive()) window.__NB_QUOTA_UI__?.checkAndRunAutoResume?.(true);
+    }, 2200);
     setTimeout(() => { if (isSuiteActive()) syncNativeModelQuotas(false); }, 6000);
     if (window.__ag_suite_quota_interval_id) clearInterval(window.__ag_suite_quota_interval_id);
     window.__ag_suite_quota_interval_id = setInterval(() => {
@@ -5668,6 +6877,10 @@ try {
     initLastRoutePersistence();
     refreshAutoCompactConfig(true);
     syncNativeModelQuotas(true);
+    if (window.__ag_auto_resume_boot_timer) clearTimeout(window.__ag_auto_resume_boot_timer);
+    window.__ag_auto_resume_boot_timer = setTimeout(() => {
+      if (isSuiteActive()) window.__NB_QUOTA_UI__?.checkAndRunAutoResume?.(true);
+    }, 1800);
   }
   // 4b. 全局外观联动：将引力中枢的「跟随系统 / 深空暗夜 / 极光浅色」实时同步至 Antigravity 原生 themeModeProvider
   const APPEARANCE_SEQ_STORAGE_KEY = "nb_last_applied_appearance_seq";
@@ -6145,7 +7358,7 @@ try {
     const SPLASH_PENDING_SS_KEY = "__ag_splash_pending_switch_v1";
     const SPLASH_ACKED_SS_KEY = "__ag_splash_acked_event_id_v1";
     const SPLASH_CARD_TRANS_LS_KEY = "__ag_splash_card_transparency_v1";
-    const NB_DASH_ASSET_REV = "20261225-glass3";
+    const NB_DASH_ASSET_REV = "20261229-v2246";
     const DEFAULT_SPLASH_CFG = {
       enabled: false,
       style: "starlight",

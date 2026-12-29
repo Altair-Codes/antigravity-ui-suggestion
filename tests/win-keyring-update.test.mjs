@@ -2957,10 +2957,16 @@ test("14-inch narrow dashboard layout and zero-reflow seamless left-sidebar scro
   assert.ok(!cJs.includes("sr.bottom > footerTop"), "custom.js must not skip offscreen folder SVGs by viewport bottom");
   assert.ok(cJs.includes("compareDocumentPosition"), "custom.js must order sidebar sections via compareDocumentPosition");
   assert.ok(cJs.includes("function decorateSidebarIncremental("), "custom.js must expose O(k) incremental sidebar decorator");
-  assert.ok(cJs.includes('"data-nb-sb-scrolling"') && cJs.includes("data-nb-sb-scrolling"), "custom.js must toggle and strip data-nb-sb-scrolling");
+  assert.ok(cJs.includes("function decorateSidebarScrollFast("), "custom.js must expose zero-reflow fast scroll decorator");
+  assert.ok(cJs.includes("window.__ag_sidebar_scroll_state"), "custom.js must track scroll state in memory without mutating root aside attributes");
+  assert.ok(!cJs.includes('setAttribute("data-nb-sb-scrolling", "1")'), "custom.js must NOT toggle data-nb-sb-scrolling on <aside> during scroll");
+  assert.ok(cJs.includes('"data-nb-sb-scrolling"'), "teardown must still strip any legacy data-nb-sb-scrolling");
   assert.ok(cJs.includes("characterData: isIsolatedSidebar"), "custom.js must watch characterData only on isolated sidebar aside");
-  assert.ok(cCss.includes("contain: layout style;"), "custom.css must isolate sidebar row layout & style");
-  assert.ok(cCss.includes('[data-nb-sidebar="1"][data-nb-sb-scrolling="1"]'), "custom.css must freeze transitions during fast sidebar scroll");
+  assert.ok(cCss.includes("overflow-anchor: none !important;"), "custom.css must disable scroll anchoring on virtualized sidebar scrollers");
+  const convRowRule = cCss.match(/\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="conv-row"\],\s*\n\[data-nb-sidebar="1"\]\s+\[data-testid="conversation-row-sidebar"\]\s*\{([^}]*)\}/);
+  assert.ok(convRowRule, "custom.css must define conv-row rule");
+  assert.ok(!convRowRule[1].includes("contain: layout"), "conv-row must NOT use contain: layout (causes blank upper viewport on fast upward virtualized scroll)");
+  assert.ok(!cCss.includes('[data-nb-sb-role="conv-row"] div:has(> button)'), "sidebar CSS must avoid :has(> button) selector storms during scroll");
 });
 
 test("v2.2.42 startup white-screen fix, suite-last-route migration, official language migration, and installer sandbox verification", async () => {
@@ -3848,7 +3854,7 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
     "section-header must keep opaque background and z-index: 30"
   );
   assert.ok(cCss.includes('#nb-sb-drop-guide'), "CSS must style #nb-sb-drop-guide");
-  assert.ok(cJs.includes('const SB_OBS_VER = "2.2.42-no-i18n-v1";'), "ensureSidebarObserver must guard hot-reload with version stamp");
+  assert.ok(cJs.includes('const SB_OBS_VER = SUITE_INJECT_GEN;'), "ensureSidebarObserver must guard hot-reload with per-injection generation stamp");
   assert.ok(cJs.includes('"nb-sb-drop-guide"'), "teardown removeIds must include nb-sb-drop-guide");
 
   const startIdx = cJs.indexOf("function isSidebarDragGhostCandidate(");
@@ -3995,8 +4001,9 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.ok(guideF, "#nb-sb-drop-guide must be created in document.body");
   assert.equal(guideF.style.display, "block");
   assert.equal(guideF.style.opacity, "1");
-  const gTop = parseFloat(guideF.style.top);
+  const gTop = parseFloat(guideF.getAttribute("data-nb-guide-top"));
   const gHeight = parseFloat(guideF.style.height);
+  assert.ok(guideF.style.transform.includes(`translate3d(`), "guide must use GPU translate3d positioning");
   assert.ok(gTop >= rowPlayVerse._rect.bottom && gTop + gHeight <= rowApp._rect.top, `guide (${gTop}..${gTop + gHeight}) must sit inside PlayVerse..app gap (${rowPlayVerse._rect.bottom}..${rowApp._rect.top})`);
 
   // 拖拽结束清场：移除错位标记并隐藏 #nb-sb-drop-guide
@@ -4005,6 +4012,57 @@ test("Sidebar drag visuals never tag virtualized z-index:0 rows and enforce sing
   assert.equal(sbF.querySelectorAll("[data-nb-sb-drop-slot-misaligned]").length, 0);
   assert.equal(guideF.style.display, "none");
   assert.equal(guideF.style.opacity, "0");
+
+  // 场景 G（录屏 16.03.11 核心复现）：原生 .border-dashed 卡死在上方第 3 行空隙，但鼠标已把拖卡拖到第 8~9 行之间
+  // 必须无条件隐藏错位原生虚线框，在鼠标实时位置 1:1 撕开虚位并对上下兄弟行执行对称让位（up / down），且过渡中读 computed translate 零漂移
+  const hdrG = new MockEl("div", { "data-nb-sb-role": "section-header" }, [], { left: 8, top: 60, width: 240, height: 28, bottom: 88 });
+  const footG = new MockEl("div", { "data-nb-sb-role": "account-footer" }, [], { left: 8, top: 720, width: 240, height: 56, bottom: 776 });
+  const rowsG = Array.from({ length: 12 }, (_, i) => {
+    const top = 110 + i * 32 + (i >= 3 ? 32 : 0); // 原生在第 2~3 行之间留了 32px 静止假空隙
+    return new MockEl("div", { "data-nb-sb-role": "project-row", style: "z-index: 0;" }, [], { left: 8, top, width: 240, height: 32, bottom: top + 32 });
+  });
+  const staleNativeSlotG = new MockEl("div", { class: "border-dashed" }, [], { left: 8, top: 206, width: 240, height: 32, bottom: 238 });
+  const draggedG = new MockEl("div", { "data-nb-sb-role": "project-row", style: "z-index: 50;" }, [], { left: 8, top: 386, width: 240, height: 32, bottom: 418 });
+  const sbG = new MockEl("aside", { "data-nb-sidebar": "1" }, [hdrG, ...rowsG, staleNativeSlotG, draggedG, footG], { left: 0, top: 0, width: 256, height: 800, bottom: 800 });
+
+  // 鼠标位于第 7 行（rowsG[7]: 366..398）和第 8 行（rowsG[8]: 398..430）边界（pointerY = 399）
+  const { doc: docG, body: bodyG } = runSync(sbG, null, { pointerActive: true, pointerY: 399, startRow: draggedG });
+  assert.equal(staleNativeSlotG.getAttribute("data-nb-sb-drop-slot-misaligned"), "1", "stale native slot far above cursor must be hidden");
+  const guideG = docG.getElementById("nb-sb-drop-guide");
+  assert.ok(guideG && guideG.style.display === "block");
+  const gTopG = parseFloat(guideG.getAttribute("data-nb-guide-top"));
+  assert.ok(Math.abs(gTopG + 15 - 398) <= 4, `pointer-locked guide center (${gTopG + 15}) must track boundary at 398, NOT stale gap at 206`);
+  for (let i = 0; i <= 7; i++) {
+    assert.equal(rowsG[i].getAttribute("data-nb-sb-shift"), "up", `row ${i} above cursor must shift up`);
+  }
+  for (let i = 8; i < rowsG.length; i++) {
+    assert.equal(rowsG[i].getAttribute("data-nb-sb-shift"), "down", `row ${i} below cursor must shift down`);
+  }
+
+  // 模拟 CSS translate 过渡进行到一半（上行 -7px、下行 +7px）时再次触发 pointermove：减去实时 computed translate 后虚位坐标必须纹丝不动
+  for (let i = 0; i <= 7; i++) { rowsG[i]._rect = { ...rowsG[i]._rect, top: rowsG[i]._rect.top - 7, bottom: rowsG[i]._rect.bottom - 7 }; }
+  for (let i = 8; i < rowsG.length; i++) { rowsG[i]._rect = { ...rowsG[i]._rect, top: rowsG[i]._rect.top + 7, bottom: rowsG[i]._rect.bottom + 7 }; }
+  runSync(
+    sbG,
+    (el) => {
+      const idx = rowsG.indexOf(el);
+      if (idx >= 0 && idx <= 7) return { translate: "0px -7px" };
+      if (idx >= 8) return { translate: "0px 7px" };
+      return {};
+    },
+    { pointerActive: true, pointerY: 399, startRow: draggedG },
+    bodyG
+  );
+  const gTopGMid = parseFloat(guideG.getAttribute("data-nb-guide-top"));
+  assert.equal(gTopGMid, gTopG, "mid-transition computed translate subtraction must keep drop guide 100% drift-free");
+
+  // 鼠标松手清场：移除所有兄弟行 data-nb-sb-shift 并隐藏引导虚位
+  sbG.children = [hdrG, ...rowsG, footG];
+  runSync(sbG, null, undefined, bodyG);
+  assert.equal(sbG.querySelectorAll("[data-nb-sb-shift]").length, 0, "all sibling shifts must clear immediately on drag end");
+  assert.equal(guideG.style.display, "none");
+  assert.ok(cCss.includes('[data-nb-sb-shift="up"]'), "CSS must define sibling parting shift states");
+  assert.ok(cJs.includes('"data-nb-sb-shift"'), "teardown must clean up data-nb-sb-shift");
 });
 
 test("Hot-update stall-safe timeouts, streaming fetch, real-time progress API, worker file progress, and dual-UI progress bar stay wired", async () => {
@@ -4317,6 +4375,307 @@ test("Sidebar conversation row hover actions fade title cleanly without overlapp
   assert.equal(rowD.style.getPropertyValue("--nb-conv-fade-cut"), "0px");
   assert.equal(rowD.style.getPropertyValue("--nb-conv-fade-span"), "0px");
 });
+
+test("Anti-Slop UI polish, waiting states, Create Project modal fix, and Cloud DB UI contracts stay intact", () => {
+  const customCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+  const customCssMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.css"), "utf8");
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const customJsMirror = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8");
+  assert.equal(customCss, customCssMirror, "custom.css and user/custom.css must be byte-identical");
+  assert.equal(customJs, customJsMirror, "custom.js and user/custom.js must be byte-identical");
+
+  // 宿主弹窗修复（创建项目「位置」不换行 + × 按钮默认不挂蓝圈）、本机后缀隐藏与极简 IDE 模式
+  assert.ok(customJs.includes("decorateHostDialogs") && customJs.includes("data-nb-dlg-label") && customJs.includes("data-nb-dlg-close"));
+  assert.ok(customJs.includes("data-nb-sb-local-suffix") && customJs.includes("--nb-sb-hide-local") && customJs.includes("--nb-fx-minimal-ide"));
+  assert.ok(customCss.includes('data-nb-dialog="create-project"') && customCss.includes("white-space: nowrap") && customCss.includes(":focus:not(:focus-visible)"));
+  assert.ok(customCss.includes('html[data-nb-sb-hide-local="on"]') && customCss.includes('html[data-nb-fx-minimal="on"]'));
+
+  // 引力中枢：IDE 下划线标签、更多下拉菜单、折叠策略条、点阵图、等待态与云同步 UI
+  const hubHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+  const hubCss = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  const hubJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  assert.ok(hubHtml.includes("nb-as-strategy-strip"), "index.html missing nb-as-strategy-strip");
+  assert.ok(hubHtml.includes("nb-cloud-db-card"), "index.html missing nb-cloud-db-card");
+  for (const id of [
+    "nb-btn-vault-more",
+    "nb-vault-more-menu",
+    "nb-btn-sweep-all-quota",
+    "nb-btn-refresh-vault-quota",
+    "nb-btn-save-current-acct",
+    "nb-btn-reset-offline-quota",
+    "nb-as-strategy-brief",
+    "nb-btn-as-toggle-edit",
+    "nb-as-strategy-panel",
+    "nb-fx-minimal-ide-enabled",
+    "nb-sb-hide-local-enabled",
+    "nb-cloud-scope-seg",
+    "nb-cloud-machine-select",
+    "nb-btn-cloud-quick-sync",
+    "nb-cloud-machines-strip",
+    "nb-cdb-url",
+    "nb-btn-cdb-save",
+    "nb-btn-cdb-test",
+    "nb-btn-cdb-sync",
+    "nb-btn-cdb-copy-ddl"
+  ]) {
+    assert.ok(hubHtml.includes(id), `index.html missing ${id}`);
+    assert.ok(hubJs.includes(id), `app.js missing ${id}`);
+  }
+  assert.ok(hubJs.includes("withButtonSpinner") && hubJs.includes("scheduleDelayedSkeleton"), "app.js must wire Spinner + delayed Skeleton waiting states");
+  assert.ok(hubJs.includes("<circle cx="), "renderActivityChart must render dot-matrix SVG circles");
+  assert.ok(hubCss.includes("font-variant-numeric: tabular-nums") && hubCss.includes("prefers-reduced-motion: reduce") && hubCss.includes(".nb-skel-quota-card"));
+
+  // 引力文库 & 引力目录：单色 SVG、等宽数字、骨架屏/转圈、乐观更新回滚
+  const vaultHtml = fs.readFileSync(path.resolve("plugins/gravity-vault/sidecars/dock/index.html"), "utf8");
+  const vaultCss = fs.readFileSync(path.resolve("plugins/gravity-vault/sidecars/dock/styles.css"), "utf8");
+  const vaultJs = fs.readFileSync(path.resolve("plugins/gravity-vault/sidecars/dock/app.js"), "utf8");
+  assert.ok(!vaultHtml.includes("📦") && vaultHtml.includes('class="gvv-ico"'), "gravity-vault index.html must use monochrome inline SVGs");
+  assert.ok(vaultCss.includes("font-variant-numeric: tabular-nums") && vaultCss.includes(".gvv-skel-row"));
+  assert.ok(vaultJs.includes("optimisticTogglePin") && vaultJs.includes("optimisticArchiveItem") && vaultJs.includes("scheduleDelayedSkeleton"));
+
+  const expHtml = fs.readFileSync(path.resolve("plugins/gravity-explorer/sidecars/panel/index.html"), "utf8");
+  const expCss = fs.readFileSync(path.resolve("plugins/gravity-explorer/sidecars/panel/styles.css"), "utf8");
+  const expJs = fs.readFileSync(path.resolve("plugins/gravity-explorer/sidecars/panel/app.js"), "utf8");
+  assert.ok(!expHtml.includes("📁") && !expHtml.includes("👁") && expHtml.includes('class="gv-ico"'), "gravity-explorer index.html must use monochrome inline SVGs");
+  assert.ok(expCss.includes("font-variant-numeric: tabular-nums") && expCss.includes(".gv-skel-row"));
+  assert.ok(expJs.includes("scheduleTreeSkeleton") && expJs.includes("withIconSpinner"));
+});
+
+test("Sidebar zero-jitter observer generation guard, Space-Before-Lines geometry invariants, and multi-concurrent running task highlight", () => {
+  const customJs = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+  const customCss = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.css"), "utf8");
+
+  // 1) 热重载防旧闭包抖动：禁止硬编码静态 SB_OBS_VER，必须使用每次注入唯一生成的 SUITE_INJECT_GEN
+  assert.ok(customJs.includes("const SUITE_INJECT_GEN ="), "custom.js must generate per-injection SUITE_INJECT_GEN");
+  assert.ok(customJs.includes("const SB_OBS_VER = SUITE_INJECT_GEN;"), "ensureSidebarObserver must key on SUITE_INJECT_GEN to replace stale closures on hot reload");
+  assert.ok(customJs.includes("window.__ag_chat_obs_ver === SUITE_INJECT_GEN"), "ensureChatStreamObserver must key on SUITE_INJECT_GEN");
+  assert.ok(customJs.includes("window.__ag_chat_host_obs_ver === SUITE_INJECT_GEN"), "syncChatHostObserver must key on SUITE_INJECT_GEN");
+  assert.ok(customJs.includes('"data-nb-sb-running"') && customJs.includes('"data-nb-sb-has-running"'), "stripAttrs must clean running highlight attributes");
+
+  // 2) 零几何跳动 & 留白优先于画线 CSS 契约
+  const wgRule = customCss.match(/\[data-nb-sidebar="1"\] \[data-nb-sb-role="workspace-group"\][^{]+\{([^}]+)\}/);
+  assert.ok(wgRule && !wgRule[1].includes("margin-bottom"), "workspace-group must not inject margin-bottom that shifts virtualized rows");
+  assert.ok(!customCss.includes('project-row"]:not([data-nb-sb-first-project="1"])::before'), "project-row must not paint horizontal zebra divider lines (Space Before Lines)");
+  const convBeforeRule = customCss.match(/\[data-nb-sidebar="1"\] \[data-nb-sb-role="conv-row"\]::before,[^{]+\{([^}]+)\}/);
+  assert.ok(convBeforeRule && !convBeforeRule[1].includes("transition:"), "conv-row::before must not animate layout properties width/top/bottom");
+  const toggleMatches = Array.from(customCss.matchAll(/\[data-nb-sidebar="1"\] \[data-nb-sb-role="toggle-more"\]\s*\{([^}]+)\}/g));
+  assert.ok(toggleMatches.some((m) => m[1].includes("border: 0 !important")), "toggle-more must stay borderless to prevent height jump");
+  assert.ok(customCss.includes('[data-nb-sb-role="conv-row"][data-nb-sb-running="1"]'), "custom.css must highlight running conversation rows");
+  assert.ok(customCss.includes('[data-nb-sb-role="conv-row"][data-nb-sb-running="1"][data-nb-sb-active="1"]'), "custom.css must compose running + active state cleanly");
+
+  // 3) 沙箱实测多会话并发运行态检测（5 个并发活动任务 + 3 个静默/悬停/未读蓝点对照行，零基数限制且任务结束后精准撤标）
+  const startIdx = customJs.indexOf("const SB_RUNNING_STATUS_RE =");
+  const endIdx = customJs.indexOf("const SB_CONV_TIME_ONLY_RE =");
+  assert.ok(startIdx > 0 && endIdx > startIdx, "failed to slice running-row detector block");
+  const detectorSrc = `function setSbRoleAttr(node, role) { if (node) node.setAttribute("data-nb-sb-role", role); }\n` + customJs.slice(startIdx, endIdx);
+
+  class MockEl {
+    constructor(tag, attrs = {}, children = [], text = "") {
+      this.nodeType = 1;
+      this.tagName = tag.toUpperCase();
+      this.attrs = { ...attrs };
+      this.children = children;
+      this.parentElement = null;
+      this._text = text;
+      for (const c of children) c.parentElement = this;
+    }
+    get textContent() {
+      return this._text || this.children.map((c) => c.textContent).join("");
+    }
+    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+    setAttribute(k, v) { this.attrs[k] = String(v); }
+    removeAttribute(k) { delete this.attrs[k]; }
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+    getBoundingClientRect() { return { width: 16, height: 16, left: 0, top: 0 }; }
+    _matches(sel) {
+      return sel.split(",").map((s) => s.trim()).some((part) => {
+        if (/^(?:svg|div|span|button|time|circle|rect|ellipse|path|line|polyline|polygon|animate|animateTransform|canvas|a)$/i.test(part)) {
+          return this.tagName === part.toUpperCase();
+        }
+        if (part === 'a[href^="/c/"]') {
+          return this.tagName === "A" && String(this.getAttribute("href") || "").startsWith("/c/");
+        }
+        const mEq = part.match(/^\[([a-z0-9-]+)="([^"]+)"\]$/i);
+        if (mEq) return this.getAttribute(mEq[1]) === mEq[2];
+        const mHas = part.match(/^\[([a-z0-9-]+)\]$/i);
+        if (mHas) return this.hasAttribute(mHas[1]);
+        const mSub = part.match(/^\[([a-z0-9-]+)\*="([^"]+)"\s*i?\]$/i);
+        if (mSub) return String(this.getAttribute(mSub[1]) || "").toLowerCase().includes(mSub[2].toLowerCase());
+        return false;
+      });
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      const walk = (n) => {
+        for (const ch of n.children) {
+          if (ch._matches(sel)) out.push(ch);
+          walk(ch);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+    closest(sel) {
+      let cur = this;
+      while (cur) {
+        if (cur._matches(sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+  }
+
+  const sandbox = {
+    document: { documentElement: new MockEl("html") },
+    getComputedStyle: () => ({ animationName: "none" })
+  };
+  vm.runInNewContext(detectorSrc, sandbox);
+
+  // 7 个并发运行中的会话（涵盖：被 conv-title/<a> 或整行 <button> 包裹的 2x2 四点图标、单 path 4 子路径 SVG、嵌套 2x2 HTML 网格、canvas、animate-spin、progressbar、data-status=running）
+  const run1InsideConvTitleAnchor = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("a", { href: "/c/1", "data-nb-sb-role": "conv-title" }, [
+      new MockEl("span", { class: "truncate" }, [], "保洁品质大屏"),
+      new MockEl("svg", { viewBox: "0 0 16 16" }, [
+        new MockEl("circle"), new MockEl("circle"), new MockEl("circle"), new MockEl("circle")
+      ])
+    ])
+  ]);
+  const run2InsideFullRowBtnNested2x2 = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("button", { class: "w-full flex items-center" }, [
+      new MockEl("span", { class: "truncate" }, [], "秩序安防大屏"),
+      new MockEl("div", { class: "flex flex-col gap-0.5" }, [
+        new MockEl("div", { class: "flex gap-0.5" }, [
+          new MockEl("span", { class: "w-1 h-1 rounded-full opacity-90" }),
+          new MockEl("span", { class: "w-1 h-1 rounded-full opacity-40" })
+        ]),
+        new MockEl("div", { class: "flex gap-0.5" }, [
+          new MockEl("span", { class: "w-1 h-1 rounded-full opacity-90" }),
+          new MockEl("span", { class: "w-1 h-1 rounded-full opacity-40" })
+        ])
+      ])
+    ])
+  ]);
+  const run3SinglePath4Dots = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "Single Path 4-Dot Spinner"),
+    new MockEl("svg", { viewBox: "0 0 16 16" }, [
+      new MockEl("path", { d: "M4 4a1 1 0 1 0 0 2 M10 4a1 1 0 1 0 0 2 M4 10a1 1 0 1 0 0 2 M10 10a1 1 0 1 0 0 2" })
+    ])
+  ]);
+  const run4SpinSvg = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "Deploy Staging Pipeline"),
+    new MockEl("svg", { class: "animate-spin w-3.5 h-3.5" }, [new MockEl("path")])
+  ]);
+  const run5Progress = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "SQL Schema Audit"),
+    new MockEl("div", { role: "progressbar" })
+  ]);
+  const run6StatusAttr = new MockEl("div", { "data-nb-sb-role": "conv-row", "data-status": "running" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "UI Polish Pass")
+  ]);
+  const run7Canvas = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "Canvas Loader Task"),
+    new MockEl("canvas", { width: "16", height: "16" })
+  ]);
+  // 真实复现：未选中会话行内共享外层 wrapper <div> 同时包含标题、>_ 终端执行图标与悬停操作按钮（Archive + More）
+  const run8TerminalSharedWrapper = new MockEl("div", { "data-nb-sb-role": "conv-row", "data-testid": "conversation-row-sidebar" }, [
+    new MockEl("div", { class: "flex items-center justify-between w-full" }, [
+      new MockEl("span", { "data-nb-sb-role": "conv-title", class: "truncate" }, [], "Server Services Inspection And Formatting"),
+      new MockEl("div", { class: "relative flex items-center" }, [
+        new MockEl("div", { class: "status-slot" }, [
+          new MockEl("svg", { class: "lucide lucide-terminal w-3.5 h-3.5", viewBox: "0 0 24 24" }, [
+            new MockEl("polyline", { points: "4 17 10 11 4 5" }),
+            new MockEl("line", { x1: "12", x2: "20", y1: "19", y2: "19" })
+          ])
+        ]),
+        new MockEl("div", { class: "hidden group-hover:flex" }, [
+          new MockEl("button", { "aria-label": "Archive" }, [new MockEl("svg", { class: "lucide-archive" }, [new MockEl("rect")])]),
+          new MockEl("button", { "aria-label": "More" }, [new MockEl("svg", { class: "lucide-ellipsis" }, [new MockEl("circle"), new MockEl("circle"), new MockEl("circle")])])
+        ])
+      ])
+    ])
+  ]);
+  // 真实复现：React 复用原本带 data-nb-sb-role="conv-time" 的右侧槽位，从 "9m" 切换为 2x2 四点 SVG
+  const recycledSlot = new MockEl("span", { "data-nb-sb-role": "conv-time" }, [
+    new MockEl("svg", { viewBox: "0 0 16 16" }, [
+      new MockEl("circle"), new MockEl("circle"), new MockEl("circle"), new MockEl("circle")
+    ])
+  ]);
+  const run9RecycledTimeSlot = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "Recycled Virtual Row"),
+    recycledSlot
+  ]);
+
+  // 3 个非运行对照会话：静默带耗时、悬停展示归档/更多按钮（按钮内有 3 圆点 ellipsis SVG）、单静态未读蓝点
+  const idleWithTime = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "Fix running docker container"),
+    new MockEl("span", { "data-nb-sb-role": "conv-time" }, [], "17d")
+  ]);
+  const hoveredWithEllipsisBtn = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "调整Word文档格式并归档"),
+    new MockEl("div", { "data-nb-sb-role": "conv-actions" }, [
+      new MockEl("button", { "aria-label": "Archive" }, [new MockEl("svg", {}, [new MockEl("rect"), new MockEl("path")])]),
+      new MockEl("button", { "aria-label": "More" }, [new MockEl("svg", { class: "lucide-ellipsis" }, [new MockEl("circle"), new MockEl("circle"), new MockEl("circle")])])
+    ])
+  ]);
+  const unreadStaticBlueDot = new MockEl("div", { "data-nb-sb-role": "conv-row" }, [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "保洁BI大屏方案设计"),
+    new MockEl("span", { class: "w-2 h-2 rounded-full bg-blue-500" })
+  ]);
+
+  const runningList = [
+    run1InsideConvTitleAnchor,
+    run2InsideFullRowBtnNested2x2,
+    run3SinglePath4Dots,
+    run4SpinSvg,
+    run5Progress,
+    run6StatusAttr,
+    run7Canvas,
+    run8TerminalSharedWrapper,
+    run9RecycledTimeSlot
+  ];
+  const idleList = [idleWithTime, hoveredWithEllipsisBtn, unreadStaticBlueDot];
+
+  for (const row of [...runningList, ...idleList]) {
+    sandbox.markConvRowTimes(row);
+    sandbox.markConvRowActions(row);
+    sandbox.setSbRunningFlag(row);
+  }
+  assert.equal(run8TerminalSharedWrapper.children[0].getAttribute("data-nb-sb-role"), null, "outer row wrapper must NOT be tagged as conv-actions");
+  assert.equal(recycledSlot.getAttribute("data-nb-sb-role"), null, "stale conv-time must be cleared when React swaps timestamp to spinner");
+  assert.equal(runningList.filter((r) => r.getAttribute("data-nb-sb-running") === "1").length, 9, "all 9 concurrent running conversations (including >_ terminal & recycled slot) must be highlighted simultaneously");
+  assert.equal(idleList.filter((r) => r.hasAttribute("data-nb-sb-running")).length, 0, "idle, hovered-button, and static unread-dot conversations must NOT be marked running");
+
+  // 模拟其中 1 个任务执行完毕（四点图标卸载、换回静态时间戳 now），仅该行取消高亮，其余 8 行保持高亮
+  run1InsideConvTitleAnchor.children = [
+    new MockEl("span", { "data-nb-sb-role": "conv-title" }, [], "保洁品质大屏"),
+    new MockEl("span", { "data-nb-sb-role": "conv-time" }, [], "now")
+  ];
+  for (const c of run1InsideConvTitleAnchor.children) c.parentElement = run1InsideConvTitleAnchor;
+  sandbox.markConvRowTimes(run1InsideConvTitleAnchor);
+  sandbox.setSbRunningFlag(run1InsideConvTitleAnchor);
+  assert.equal(run1InsideConvTitleAnchor.hasAttribute("data-nb-sb-running"), false, "finished conversation must clear data-nb-sb-running immediately");
+  assert.equal(runningList.filter((r) => r.getAttribute("data-nb-sb-running") === "1").length, 8, "remaining 8 running conversations must stay highlighted");
+
+  // 校验选中态（蓝色）、后台运行态（翡翠绿）、选中且运行态（蓝绿双色渐变）在 CSS 中严格区分
+  assert.match(customCss, /--nb-sb-running-accent:\s*#34d399;/);
+  assert.match(customCss, /--nb-sb-running-active-grad:\s*linear-gradient\(90deg,/);
+  assert.match(customCss, /html:not\(\[data-ag-color-scheme="dark"\]\)\[data-nb-host-bg="wallpaper"\]\[data-nb-host-bg\]\s+\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="conv-row"\]\[data-nb-sb-running="1"\]\[data-nb-sb-active="1"\]/);
+
+  // 校验多账号金库 5h 重置时间展示与前三名金银铜徽章样式
+  const dashAppJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  const dashStylesCss = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  assert.match(dashAppJs, /const fmtShortFiveHourReset = \(iso\) =>/);
+  assert.match(dashAppJs, /fiveHourResetTime\s*\?\s*fmtShortFiveHourReset\(p\.fiveHourResetTime\)/);
+  assert.match(dashAppJs, /is-rank-1.*is-rank-2.*is-rank-3/);
+  assert.match(dashStylesCss, /\.nb-order-idx\.is-rank-1[\s\S]*?#fcd34d/);
+  assert.match(dashStylesCss, /\.nb-order-idx\.is-rank-2[\s\S]*?#e2e8f0/);
+  assert.match(dashStylesCss, /\.nb-order-idx\.is-rank-3[\s\S]*?#f0ab75/);
+  assert.match(dashStylesCss, /html\[data-theme="light"\]\s+\.nb-order-idx\.is-rank-1/);
+  assert.match(dashStylesCss, /html\[data-theme="light"\]\s+\.nb-order-idx\.is-rank-2/);
+  assert.match(dashStylesCss, /html\[data-theme="light"\]\s+\.nb-order-idx\.is-rank-3/);
+});
+
 
 
 

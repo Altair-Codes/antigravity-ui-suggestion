@@ -784,3 +784,70 @@ html[data-theme="light"][data-preset] {
   --gv-zebra: rgba(15, 23, 42, 0.03);
 }
 /* === /Gravity Suite 48 Presets Auto-Synced === */
+
+/* 精修：等宽数字、单色 SVG 图标与等待态（Spinner + 31px 等高骨架屏） */
+.gv-ico {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.gv-col-date,
+.gv-col-size,
+.gv-status-count,
+.gv-drawer-meta,
+.gv-outline-ref {
+  font-variant-numeric: tabular-nums;
+}
+.gv-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.gv-row-act-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.gv-icon-btn:focus:not(:focus-visible),
+.gv-mini-btn:focus:not(:focus-visible),
+.gv-row-act-btn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+@keyframes gvSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes gvSkelShimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+.gv-icon-btn.is-spinning .gv-ico {
+  animation: gvSpin 680ms linear infinite;
+}
+.gv-skel-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 92px 58px 72px;
+  align-items: center;
+  gap: 8px;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 7px;
+}
+.gv-skel-bar {
+  display: block;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.10) 50%, rgba(255, 255, 255, 0.04) 75%);
+  background-size: 220% 100%;
+  animation: gvSkelShimmer 1.35s ease-in-out infinite;
+}
+html[data-theme="light"] .gv-skel-bar {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.11) 50%, rgba(15, 23, 42, 0.05) 75%);
+  background-size: 220% 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-icon-btn.is-spinning .gv-ico,
+  .gv-skel-bar {
+    animation: none !important;
+  }
+}

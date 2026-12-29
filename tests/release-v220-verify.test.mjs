@@ -550,7 +550,7 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
     assert.ok(cCss.includes("--nb-sb-selected-solid"), "custom.css missing --nb-sb-selected-solid");
     assert.ok(cCss.includes("--color-sidebar"), "custom.css must override Tailwind v4 --color-sidebar");
     assert.ok(cCss.includes("--tw-gradient-from"), "custom.css must override --tw-gradient-from on hover actions");
-    assert.ok(cCss.includes("div:has(> button)"), "custom.css must style conv-row action containers");
+    assert.ok(cCss.includes('[data-nb-sb-role="conv-row"] [data-nb-sb-role="conv-actions"]'), "custom.css must style conv-row action containers via zero-cost attribute selector");
     assert.ok(cCss.includes('[data-nb-popover="hover-card"] svg[data-nb-sb-ico="folder"]'), "custom.css must style hover-card folder micro-logo");
     assert.ok(cCss.includes("*:not(svg):not(svg *):not(kbd)"), "custom.css must clear nested hover-card inner backgrounds");
     assert.ok(!cCss.includes("#nb-chat-day-nav"), "custom.css must restore native chat tick rail without #nb-chat-day-nav");

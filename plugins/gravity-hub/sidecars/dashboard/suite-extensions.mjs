@@ -7,6 +7,295 @@ import { fileURLToPath } from "node:url";
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { createHistoryIndex } from "./history-index.mjs";
 import { createAccountOAuthManager } from "./account-oauth.mjs";
+import { createCloudDbSyncManager } from "./db-cloud-sync.mjs";
+
+let _nodeSqliteDatabaseSync = null;
+try {
+  const _sqliteMod = await import("node:sqlite").catch(() => null);
+  if (_sqliteMod && typeof _sqliteMod.DatabaseSync === "function") {
+    _nodeSqliteDatabaseSync = _sqliteMod.DatabaseSync;
+  }
+} catch {
+  _nodeSqliteDatabaseSync = null;
+}
+
+const DEFAULT_AUTO_RESUME_PROMPT = "继续执行刚才因额度不足中断的任务";
+const AUTO_RESUME_LOOKBACK_MS = 20 * 60 * 1000;
+const AUTO_RESUME_TTL_MS = 5 * 60 * 1000;
+const AUTO_RESUME_CLAIM_TIMEOUT_MS = 30 * 1000;
+const AUTO_RESUME_MAX_ITEMS = 10;
+const QUOTA_STOP_ERROR_RE =
+  /(?:individual\s+quota\s+reached|quota\s+(?:reached|exceeded|exhausted|limit)|usage\s+limit\s+reached|5-hour\s+[^\n.]{0,40}limit\s+reached|weekly\s+[^\n.]{0,40}limit\s+reached|resource_exhausted|rate[\s_-]*limit(?:ed|\s+exceeded|\s+reached)?|too\s+many\s+requests|\b429\b|exceeded\s+your\s+(?:current\s+)?quota|quota\s+will\s+reset|model\s+quota\s+exhausted|额度已达上限|额度不足|额度已用尽|达到[^\n，。]{0,12}限额|超出[^\n，。]{0,12}配额)/i;
+
+function readPbVarint(buf, offset) {
+  let result = 0n;
+  let shift = 0n;
+  let pos = offset;
+  while (pos < buf.length && shift <= 63n) {
+    const b = buf[pos++];
+    result |= BigInt(b & 0x7f) << shift;
+    if ((b & 0x80) === 0) return { val: result, next: pos };
+    shift += 7n;
+  }
+  return null;
+}
+
+export function decodeStepCreatedAtMs(metaBuf) {
+  if (!metaBuf || metaBuf.length < 4) return 0;
+  try {
+    const buf = Buffer.isBuffer(metaBuf) ? metaBuf : Buffer.from(metaBuf);
+    let pos = 0;
+    while (pos < buf.length) {
+      const tag = readPbVarint(buf, pos);
+      if (!tag) break;
+      pos = tag.next;
+      const fieldNum = Number(tag.val >> 3n);
+      const wireType = Number(tag.val & 7n);
+      if (wireType === 2) {
+        const len = readPbVarint(buf, pos);
+        if (!len) break;
+        pos = len.next;
+        const end = pos + Number(len.val);
+        if (fieldNum === 1 && end <= buf.length) {
+          let p = pos;
+          let sec = 0n;
+          let nanos = 0n;
+          while (p < end) {
+            const st = readPbVarint(buf, p);
+            if (!st) break;
+            p = st.next;
+            const sf = Number(st.val >> 3n);
+            const sw = Number(st.val & 7n);
+            if (sw === 0) {
+              const sv = readPbVarint(buf, p);
+              if (!sv) break;
+              p = sv.next;
+              if (sf === 1) sec = sv.val;
+              else if (sf === 2) nanos = sv.val;
+            } else {
+              break;
+            }
+          }
+          const secNum = Number(sec);
+          if (secNum >= 1600000000 && secNum <= 2500000000) {
+            return secNum * 1000 + Math.floor(Number(nanos) / 1e6);
+          }
+        }
+        pos = end;
+      } else if (wireType === 0) {
+        const v = readPbVarint(buf, pos);
+        if (!v) break;
+        pos = v.next;
+      } else if (wireType === 1) {
+        pos += 8;
+      } else if (wireType === 5) {
+        pos += 4;
+      } else {
+        break;
+      }
+    }
+  } catch {}
+  return 0;
+}
+
+function extractReadableBlobText(blob) {
+  if (!blob) return "";
+  try {
+    const buf = Buffer.isBuffer(blob) ? blob : Buffer.from(blob);
+    if (!buf.length) return "";
+    return buf.toString("utf8").replace(/[^\x20-\x7e\u4e00-\u9fff]+/g, " ").replace(/\s+/g, " ").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function inspectConversationDbState(dbPath, { DatabaseSync = _nodeSqliteDatabaseSync } = {}) {
+  if (!dbPath || typeof DatabaseSync !== "function" || !fs.existsSync(dbPath)) return null;
+  let db = null;
+  try {
+    db = new DatabaseSync(dbPath, { open: true, readOnly: true });
+    const rows = db
+      .prepare("SELECT idx, step_type, status, metadata, error_details, step_payload FROM steps ORDER BY idx DESC LIMIT 4")
+      .all();
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const latest = rows[0];
+    const latestIdx = Number(latest.idx) || 0;
+    const latestType = Number(latest.step_type) || 0;
+    const latestStatus = Number(latest.status) || 0;
+    const latestCreatedAtMs = decodeStepCreatedAtMs(latest.metadata);
+    const isRunning = latestStatus === 1 || latestStatus === 2 || latestStatus === 8;
+
+    let stoppedByQuota = false;
+    let quotaErrorStepIdx = -1;
+    let quotaErrorAtMs = 0;
+    let quotaErrorExcerpt = "";
+
+    if (!isRunning) {
+      // 仅检查尚未被后续用户消息(14)/模型规划(15)/工具调用(132)推进的尾部错误步骤
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const stType = Number(r.step_type) || 0;
+        const stStatus = Number(r.status) || 0;
+        if (i > 0 && (stType === 14 || stType === 15 || stType === 132)) break;
+        if (stType === 17 || stStatus === 7) {
+          const errText = `${extractReadableBlobText(r.error_details)} ${extractReadableBlobText(r.step_payload)}`.trim();
+          const hit = errText.match(QUOTA_STOP_ERROR_RE);
+          if (hit) {
+            stoppedByQuota = true;
+            quotaErrorStepIdx = Number(r.idx) || 0;
+            quotaErrorAtMs = decodeStepCreatedAtMs(r.metadata) || latestCreatedAtMs;
+            const start = Math.max(0, (hit.index || 0) - 12);
+            quotaErrorExcerpt = errText.slice(start, start + 140).trim();
+          }
+          break;
+        }
+        // 非 101 系统元数据步时终止向前回溯，避免误命中更早的已恢复错误
+        if (stType !== 101) break;
+      }
+    }
+
+    const stoppedByErrorOrCancel =
+      !isRunning && (latestType === 17 || latestStatus === 6 || latestStatus === 7);
+    // 正常完成并处于空闲等待的会话，末尾恒为 step_type=15 & status=3；
+    // 若末尾停在工具调用(132)/系统唤醒(101)而无后续 Planner 终态(15,3)，或 Planner 非终态/错误终态，说明执行链被切号或额度拦腰截断
+    const isUnclosedTurn =
+      latestType === 132 ||
+      latestType === 101 ||
+      latestType === 17 ||
+      (latestType === 15 && latestStatus !== 3);
+
+    return {
+      latestIdx,
+      latestType,
+      latestStatus,
+      latestCreatedAtMs,
+      isRunning,
+      isUnclosedTurn,
+      stoppedByQuota,
+      quotaErrorStepIdx,
+      quotaErrorAtMs,
+      quotaErrorExcerpt,
+      stoppedByErrorOrCancel
+    };
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
+export function scanConversationsForAutoResume({
+  conversationsDir,
+  switchAt = Date.now(),
+  lookbackMs = AUTO_RESUME_LOOKBACK_MS,
+  activeLookbackMs = 5 * 60 * 1000,
+  isPostReload = false,
+  preSwitchRunningMap = null,
+  maxItems = AUTO_RESUME_MAX_ITEMS,
+  DatabaseSync = _nodeSqliteDatabaseSync
+} = {}) {
+  const result = { stoppedItems: [], runningItems: [] };
+  if (!conversationsDir || typeof DatabaseSync !== "function" || !fs.existsSync(conversationsDir)) {
+    return result;
+  }
+  const minMtime = Math.max(0, Number(switchAt) - Math.max(60000, Number(lookbackMs) || AUTO_RESUME_LOOKBACK_MS));
+  const minActiveAt = Math.max(0, Number(switchAt) - Math.max(30000, Number(activeLookbackMs) || 5 * 60 * 1000));
+  const maxStepAt = Number(switchAt) + 3 * 60 * 1000;
+  let files = [];
+  try {
+    files = fs
+      .readdirSync(conversationsDir)
+      .filter((f) => /^[0-9a-f-]{36}\.db$/i.test(f))
+      .map((f) => {
+        const full = path.join(conversationsDir, f);
+        try {
+          const st = fs.statSync(full);
+          return { cascadeId: f.slice(0, -3), path: full, mtimeMs: st.mtimeMs || 0 };
+        } catch {
+          return null;
+        }
+      })
+      .filter((x) => x && (x.mtimeMs >= minMtime || Boolean(preSwitchRunningMap && preSwitchRunningMap.has(x.cascadeId))))
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, 35);
+  } catch {
+    return result;
+  }
+
+  for (const item of files) {
+    const info = inspectConversationDbState(item.path, { DatabaseSync });
+    if (!info) continue;
+    const stepAt = info.latestCreatedAtMs || item.mtimeMs;
+    const recentlyActive = stepAt >= minActiveAt && stepAt <= maxStepAt;
+
+    if (info.isRunning && item.mtimeMs >= minActiveAt) {
+      result.runningItems.push({
+        cascadeId: item.cascadeId,
+        lastStepIdx: info.latestIdx,
+        mtimeMs: item.mtimeMs
+      });
+      continue;
+    }
+    if (info.stoppedByQuota) {
+      const eventAt = info.quotaErrorAtMs || item.mtimeMs;
+      if (eventAt >= minMtime && eventAt <= maxStepAt) {
+        result.stoppedItems.push({
+          cascadeId: item.cascadeId,
+          errorStepIdx: info.quotaErrorStepIdx >= 0 ? info.quotaErrorStepIdx : info.latestIdx,
+          errorAtMs: eventAt,
+          reason: "quota_exhausted",
+          excerpt: info.quotaErrorExcerpt || "Individual quota reached"
+        });
+      }
+      continue;
+    }
+    if (preSwitchRunningMap && preSwitchRunningMap.has(item.cascadeId)) {
+      const pre = preSwitchRunningMap.get(item.cascadeId);
+      const preIdx = Number(pre?.lastStepIdx) || 0;
+      const completedCleanly = info.latestType === 15 && info.latestStatus === 3 && info.latestIdx > preIdx;
+      const progressedByUser = info.latestType === 14 && info.latestIdx > preIdx;
+      if (!completedCleanly && !progressedByUser && (info.stoppedByErrorOrCancel || info.isUnclosedTurn)) {
+        result.stoppedItems.push({
+          cascadeId: item.cascadeId,
+          errorStepIdx: info.latestIdx,
+          errorAtMs: stepAt,
+          reason: "switch_interrupted",
+          excerpt: info.stoppedByErrorOrCancel ? "切号重载期间任务中断" : "工具/思考间隙被切号中断，尚未生成答复"
+        });
+      }
+      continue;
+    }
+    // 切号前：工具刚跑完(132)/系统唤醒(101)尚未产出终态回复(15,3)的近期活跃会话正处于模型思考间隙，登记进 runningItems
+    if (!isPostReload && !preSwitchRunningMap && info.isUnclosedTurn && recentlyActive) {
+      result.runningItems.push({
+        cascadeId: item.cascadeId,
+        lastStepIdx: info.latestIdx,
+        mtimeMs: item.mtimeMs
+      });
+      continue;
+    }
+    // 切号重载后：近期活跃会话仍停在未闭合工具/规划轮次，或切号前 90 秒内提交的用户指令(14)至今无任何回复（且时间戳早于切号，排除用户重载后刚手发的新消息）
+    const stalledPreSwitchUserPrompt =
+      info.latestType === 14 &&
+      stepAt >= Number(switchAt) - 90 * 1000 &&
+      stepAt <= Number(switchAt);
+    if (isPostReload && ((info.isUnclosedTurn && recentlyActive) || stalledPreSwitchUserPrompt)) {
+      result.stoppedItems.push({
+        cascadeId: item.cascadeId,
+        errorStepIdx: info.latestIdx,
+        errorAtMs: stepAt,
+        reason: "switch_interrupted",
+        excerpt: stalledPreSwitchUserPrompt ? "切号前提交的指令因切号中断，尚未得到回复" : "切号期间任务未完成即中止"
+      });
+    }
+  }
+
+  result.stoppedItems.sort((a, b) => (b.errorAtMs || 0) - (a.errorAtMs || 0));
+  if (result.stoppedItems.length > maxItems) {
+    result.stoppedItems = result.stoppedItems.slice(0, maxItems);
+  }
+  return result;
+}
 
 const REPO_URL = "https://github.com/Altair-Codes/antigravity-ui-suggestion";
 const REPO_GIT_URL = `${REPO_URL}.git`;
@@ -59,6 +348,8 @@ const DEFAULT_AUTO_SWITCH_CFG = {
   fiveHourThresholdPct: 0,
   cooldownMinutes: 10,
   reloadWindow: true,
+  autoResumeStopped: true,
+  autoResumePrompt: DEFAULT_AUTO_RESUME_PROMPT,
   lastQuotaSweepAt: 0,
   accountOrder: [],
   lastSwitchAt: 0,
@@ -66,9 +357,16 @@ const DEFAULT_AUTO_SWITCH_CFG = {
   lastSwitchTo: "",
   lastSwitchKind: "",
   lastTriggerReason: "",
+  lastAutoResume: null,
   switchHistory: [],
   accountQuotaSnapshots: {}
 };
+
+function normalizeAutoResumePrompt(val, fallback = DEFAULT_AUTO_RESUME_PROMPT) {
+  if (typeof val !== "string") return fallback;
+  const clean = val.replace(/[\r\n]+/g, " ").trim().slice(0, 300);
+  return clean || fallback;
+}
 
 function normalizePct(val, fallback) {
   const n = Number(val);
@@ -1040,6 +1338,8 @@ export function initSuiteExtensions({
   isCdpConnected = null,
   syncHostSplashConfig = null,
   pushHostSplashEvent = null,
+  getLocalAnalyticsOverview = null,
+  conversationsDir: conversationsDirOverride = "",
   quotaSweepCooldownMs = 5 * 60 * 1000,
   quotaSweepPollDelaysMs = [250, 650, 1000, 1200],
   quotaSweepRestoreDelaysMs = [250, 600, 900, 1200],
@@ -1108,6 +1408,8 @@ export function initSuiteExtensions({
   const syncStatusFile = path.join(dataDir, "suite-sync-status.json");
   const updateStateFile = path.join(dataDir, "suite-update-state.json");
   const autoSwitchFile = path.join(dataDir, "suite-auto-switch.json");
+  const autoResumeFile = path.join(dataDir, "suite-auto-resume.json");
+  const conversationsDir = String(conversationsDirOverride || path.join(appDataDir, "conversations")).trim();
   const lastRouteFile = path.join(dataDir, "suite-last-route.json");
   const accountPrefsFile = path.join(dataDir, "suite-account-prefs.json");
   const autoCompactFile = path.join(dataDir, "suite-auto-compact.json");
@@ -1346,6 +1648,16 @@ export function initSuiteExtensions({
   }
   migrateLastRouteDisabledOnBoot();
   const historyIndex = createHistoryIndex({ dataDir, appDataDir });
+  const cloudDbSync = createCloudDbSyncManager({
+    dataDir,
+    appVersion: String(
+      readJsonSafe(path.join(dataDir, "suite-version.json"), null)?.version ||
+      readJsonSafe(path.join(pluginRoot, "plugin.json"), null)?.version ||
+      ""
+    ),
+    getLocalOverview: getLocalAnalyticsOverview,
+    disableAutoTimer: isBridgeTestEnv
+  });
   let pendingHistoryNav = null;
   let historyNavSeq = 0;
 
@@ -2641,6 +2953,9 @@ export function initSuiteExtensions({
       fiveHourEnabled,
       fiveHourThresholdPct: normalizePct(raw?.fiveHourThresholdPct, DEFAULT_AUTO_SWITCH_CFG.fiveHourThresholdPct),
       cooldownMinutes: normalizeCooldown(raw?.cooldownMinutes, DEFAULT_AUTO_SWITCH_CFG.cooldownMinutes),
+      autoResumeStopped: raw?.autoResumeStopped !== false,
+      autoResumePrompt: normalizeAutoResumePrompt(raw?.autoResumePrompt, DEFAULT_AUTO_RESUME_PROMPT),
+      lastAutoResume: raw?.lastAutoResume && typeof raw.lastAutoResume === "object" ? raw.lastAutoResume : null,
       switchHistory: Array.isArray(raw?.switchHistory) ? raw.switchHistory.slice(0, 10) : []
     };
     if ((isDeprecatedPoolKey(rawPoolKey) || sanitized.changed) && fs.existsSync(autoSwitchFile)) {
@@ -2715,6 +3030,10 @@ export function initSuiteExtensions({
         ? { cooldownMinutes: normalizeCooldown(patch.cooldownMinutes, cur.cooldownMinutes) }
         : {}),
       ...(typeof patch?.reloadWindow === "boolean" ? { reloadWindow: patch.reloadWindow } : {}),
+      ...(typeof patch?.autoResumeStopped === "boolean" ? { autoResumeStopped: patch.autoResumeStopped } : {}),
+      ...(typeof patch?.autoResumePrompt === "string"
+        ? { autoResumePrompt: normalizeAutoResumePrompt(patch.autoResumePrompt, cur.autoResumePrompt) }
+        : {}),
       ...(Array.isArray(patch?.accountOrder)
         ? { accountOrder: [...new Set(patch.accountOrder.map((x) => String(x || "").trim()).filter(Boolean))] }
         : {}),
@@ -3349,6 +3668,7 @@ export function initSuiteExtensions({
       }
 
       try {
+        if (adopted) markAutoResumeAccountAdopted(toEmail);
         reloaded = Boolean(await reloadHostWindow());
       } catch {}
     } finally {
@@ -3397,7 +3717,13 @@ export function initSuiteExtensions({
     }
     const clean = String(email || "").trim();
     const fromClean = String(fromEmail || "").trim();
-    if (clean) failedSwitchCandidates.delete(clean.toLowerCase());
+    if (clean) {
+      failedSwitchCandidates.delete(clean.toLowerCase());
+      const curPlan = loadAutoResumePlan();
+      if (curPlan && String(curPlan.toEmail || "").toLowerCase() !== clean.toLowerCase()) {
+        abortAutoResumePlan("manual_switch_override");
+      }
+    }
     if (clean.includes("@")) {
       notifyHistoryAccount(clean);
     }
@@ -3475,6 +3801,7 @@ export function initSuiteExtensions({
       pendingSwitchGuard = null;
       switchBounceWarning = null;
       clearGuardVerifyTimers();
+      markAutoResumeAccountAdopted(liveEmailRaw);
       return null;
     }
     if (liveLower === fromLower) {
@@ -3561,9 +3888,368 @@ export function initSuiteExtensions({
         };
         pendingSwitchGuard = null;
         clearGuardVerifyTimers();
+        abortAutoResumePlan("account_bounced");
       }
     }
     return null;
+  }
+
+  function loadAutoResumePlan() {
+    const raw = readJsonSafe(autoResumeFile, null);
+    if (!raw || typeof raw !== "object" || !raw.planId) return null;
+    return raw;
+  }
+
+  function saveAutoResumePlan(plan) {
+    try {
+      writeJsonSafe(autoResumeFile, plan);
+    } catch {}
+    return plan;
+  }
+
+  function summarizeAutoResumePlan(plan) {
+    if (!plan || typeof plan !== "object") return null;
+    const items = Array.isArray(plan.items) ? plan.items : [];
+    const sent = items.filter((it) => it && it.status === "sent").length;
+    const skipped = items.filter((it) => it && it.status === "skipped").length;
+    const failed = items.filter((it) => it && it.status === "failed").length;
+    const pending = items.filter((it) => it && (it.status === "pending" || it.status === "claimed")).length;
+    return {
+      planId: plan.planId,
+      at: Date.now(),
+      switchAt: Number(plan.switchAt) || 0,
+      fromEmail: String(plan.fromEmail || ""),
+      toEmail: String(plan.toEmail || ""),
+      status: String(plan.status || "completed"),
+      total: items.length,
+      sent,
+      skipped,
+      failed,
+      pending,
+      cascadeIds: items.filter((it) => it && it.status === "sent").map((it) => it.cascadeId)
+    };
+  }
+
+  function persistAutoResumeSummaryToConfig(plan) {
+    try {
+      const summary = summarizeAutoResumePlan(plan);
+      if (!summary || (summary.total === 0 && summary.status === "completed")) return summary;
+      const curCfg = loadAutoSwitchConfig();
+      writeJsonSafe(autoSwitchFile, {
+        ...curCfg,
+        lastAutoResume: summary
+      });
+      return summary;
+    } catch {
+      return null;
+    }
+  }
+
+  function createAutoResumePlan({ fromEmail, toEmail, switchAt = Date.now(), cfg }) {
+    if (cfg?.autoResumeStopped === false) return null;
+    const scanned = scanConversationsForAutoResume({
+      conversationsDir,
+      switchAt,
+      lookbackMs: AUTO_RESUME_LOOKBACK_MS,
+      maxItems: AUTO_RESUME_MAX_ITEMS
+    });
+    const lastRoute = getLastRouteState();
+    const returnRoute = String(lastRoute?.route || "").startsWith("/c/") ? String(lastRoute.route) : "";
+    const prompt = normalizeAutoResumePrompt(cfg?.autoResumePrompt, DEFAULT_AUTO_RESUME_PROMPT);
+    const items = scanned.stoppedItems.map((it) => ({
+      cascadeId: it.cascadeId,
+      errorStepIdx: Number(it.errorStepIdx) || 0,
+      errorAtMs: Number(it.errorAtMs) || switchAt,
+      reason: it.reason || "quota_exhausted",
+      excerpt: String(it.excerpt || "").slice(0, 140),
+      status: "pending",
+      claimedBy: "",
+      claimedAt: 0,
+      finishedAt: 0,
+      resultNote: ""
+    }));
+    const plan = {
+      planId: `ar_${switchAt}_${crypto.randomBytes(3).toString("hex")}`,
+      createdAt: switchAt,
+      expiresAt: switchAt + AUTO_RESUME_TTL_MS,
+      switchAt,
+      fromEmail: String(fromEmail || ""),
+      toEmail: String(toEmail || ""),
+      prompt,
+      returnRoute,
+      reloadWindow: cfg?.reloadWindow !== false,
+      accountAdopted: false,
+      postReloadScanned: false,
+      status: "waiting_account",
+      abortReason: "",
+      preSwitchRunning: scanned.runningItems.map((r) => ({
+        cascadeId: r.cascadeId,
+        lastStepIdx: Number(r.lastStepIdx) || 0
+      })),
+      items
+    };
+    return saveAutoResumePlan(plan);
+  }
+
+  function markAutoResumeAccountAdopted(emailRaw) {
+    const plan = loadAutoResumePlan();
+    if (!plan || plan.status === "completed" || plan.status === "aborted" || plan.status === "expired") return null;
+    const emLower = String(emailRaw || "").trim().toLowerCase();
+    const toLower = String(plan.toEmail || "").trim().toLowerCase();
+    if (!emLower || !toLower || emLower !== toLower) return plan;
+    if (!plan.accountAdopted) {
+      plan.accountAdopted = true;
+      plan.adoptedAt = Date.now();
+      saveAutoResumePlan(plan);
+    }
+    return plan;
+  }
+
+  function abortAutoResumePlan(reason = "aborted") {
+    const plan = loadAutoResumePlan();
+    if (!plan || plan.status === "completed" || plan.status === "aborted" || plan.status === "expired") return null;
+    plan.status = "aborted";
+    plan.abortReason = String(reason || "aborted");
+    plan.finishedAt = Date.now();
+    saveAutoResumePlan(plan);
+    return plan;
+  }
+
+  function refreshAutoResumePlanFromDbs(plan, now = Date.now()) {
+    if (!plan || !Array.isArray(plan.items)) return plan;
+    const preMap = new Map();
+    for (const r of Array.isArray(plan.preSwitchRunning) ? plan.preSwitchRunning : []) {
+      if (r && r.cascadeId) preMap.set(r.cascadeId, r);
+    }
+    const rescanned = scanConversationsForAutoResume({
+      conversationsDir,
+      switchAt: Number(plan.switchAt) || now,
+      lookbackMs: AUTO_RESUME_LOOKBACK_MS,
+      isPostReload: true,
+      preSwitchRunningMap: preMap.size > 0 ? preMap : null,
+      maxItems: AUTO_RESUME_MAX_ITEMS
+    });
+
+    const existingIds = new Set(plan.items.map((it) => it.cascadeId));
+    for (const hit of rescanned.stoppedItems) {
+      if (!hit || !hit.cascadeId || existingIds.has(hit.cascadeId)) continue;
+      if (plan.items.length >= AUTO_RESUME_MAX_ITEMS) break;
+      existingIds.add(hit.cascadeId);
+      plan.items.push({
+        cascadeId: hit.cascadeId,
+        errorStepIdx: Number(hit.errorStepIdx) || 0,
+        errorAtMs: Number(hit.errorAtMs) || now,
+        reason: hit.reason || "quota_exhausted",
+        excerpt: String(hit.excerpt || "").slice(0, 140),
+        status: "pending",
+        claimedBy: "",
+        claimedAt: 0,
+        finishedAt: 0,
+        resultNote: ""
+      });
+    }
+
+    // 复核每条待续跑会话的本地 DB：若用户已手动发送消息、任务已在运行或已正常收尾，自动跳过防重复发送
+    for (const it of plan.items) {
+      if (!it || it.status !== "pending") continue;
+      const dbPath = path.join(conversationsDir, `${it.cascadeId}.db`);
+      const st = inspectConversationDbState(dbPath);
+      if (!st) continue;
+      if (st.isRunning) {
+        it.status = "skipped";
+        it.resultNote = "already_running";
+        it.finishedAt = now;
+      } else if (st.latestIdx > (Number(it.errorStepIdx) || 0) && !st.stoppedByQuota && !st.isUnclosedTurn) {
+        it.status = "skipped";
+        it.resultNote = "already_resumed";
+        it.finishedAt = now;
+      } else if (st.latestType === 14 && st.latestIdx > (Number(it.errorStepIdx) || 0)) {
+        it.status = "skipped";
+        it.resultNote = "already_resumed";
+        it.finishedAt = now;
+      }
+    }
+
+    // 将用户原本停留的会话排在队列末尾，续跑完毕后自然停留在原对话
+    const retMatch = String(plan.returnRoute || "").match(/^\/c\/([0-9a-f-]{36})/i);
+    const returnCid = retMatch ? retMatch[1].toLowerCase() : "";
+    if (returnCid && plan.items.length > 1) {
+      plan.items.sort((a, b) => {
+        const aIsRet = String(a?.cascadeId || "").toLowerCase() === returnCid ? 1 : 0;
+        const bIsRet = String(b?.cascadeId || "").toLowerCase() === returnCid ? 1 : 0;
+        if (aIsRet !== bIsRet) return aIsRet - bIsRet;
+        return (Number(b?.errorAtMs) || 0) - (Number(a?.errorAtMs) || 0);
+      });
+    }
+
+    const hasPending = plan.items.some((it) => it && (it.status === "pending" || it.status === "claimed"));
+    const stillWatchingPreRunning =
+      !hasPending &&
+      preMap.size > 0 &&
+      rescanned.runningItems.some((r) => r && preMap.has(r.cascadeId)) &&
+      now - (Number(plan.adoptedAt) || Number(plan.switchAt) || now) < 10000;
+    if (stillWatchingPreRunning) {
+      plan.postReloadScanned = false;
+      plan.status = "waiting_settle";
+      return saveAutoResumePlan(plan);
+    }
+
+    plan.postReloadScanned = true;
+    plan.status = hasPending ? "ready" : "completed";
+    if (!hasPending) {
+      plan.finishedAt = now;
+      persistAutoResumeSummaryToConfig(plan);
+    }
+    return saveAutoResumePlan(plan);
+  }
+
+  function getAutoResumeStatus({ liveEmail = "", now = Date.now() } = {}) {
+    const plan = loadAutoResumePlan();
+    if (!plan) return { ok: true, ready: false, waiting: false, plan: null };
+    if (plan.status === "completed" || plan.status === "aborted" || plan.status === "expired") {
+      return { ok: true, ready: false, waiting: false, plan: null, lastPlan: summarizeAutoResumePlan(plan) };
+    }
+    if (now > (Number(plan.expiresAt) || 0)) {
+      plan.status = "expired";
+      plan.finishedAt = now;
+      saveAutoResumePlan(plan);
+      return { ok: true, ready: false, waiting: false, reason: "expired", plan: null };
+    }
+    if (adoptionWaitActive) {
+      return { ok: true, ready: false, waiting: true, reason: "adoption_in_progress", plan };
+    }
+    const toLower = String(plan.toEmail || "").trim().toLowerCase();
+    const liveLower = String(liveEmail || cachedQuota?.email || "").trim().toLowerCase();
+    const fromLower = String(plan.fromEmail || "").trim().toLowerCase();
+    if (switchBounceWarning && String(switchBounceWarning.toEmail || "").toLowerCase() === toLower) {
+      abortAutoResumePlan("account_bounced");
+      return { ok: true, ready: false, waiting: false, reason: "account_bounced", plan: null };
+    }
+    if (!plan.accountAdopted) {
+      if (liveLower && toLower && liveLower === toLower) {
+        plan.accountAdopted = true;
+        plan.adoptedAt = now;
+        saveAutoResumePlan(plan);
+      } else {
+        const reason = liveLower && fromLower && liveLower === fromLower ? "still_on_old_account" : "waiting_account_adoption";
+        return { ok: true, ready: false, waiting: true, reason, plan };
+      }
+    }
+    if (!plan.postReloadScanned) {
+      refreshAutoResumePlanFromDbs(plan, now);
+      if (plan.status === "waiting_settle") {
+        return { ok: true, ready: false, waiting: true, reason: "waiting_settle", plan };
+      }
+    }
+    // 回收超时未回执的 claimed 项（防止窗口意外关闭导致卡死）
+    let reclaimed = false;
+    for (const it of Array.isArray(plan.items) ? plan.items : []) {
+      if (it && it.status === "claimed" && now - (Number(it.claimedAt) || 0) > AUTO_RESUME_CLAIM_TIMEOUT_MS) {
+        it.status = "pending";
+        it.claimedBy = "";
+        it.claimedAt = 0;
+        reclaimed = true;
+      }
+    }
+    if (reclaimed) saveAutoResumePlan(plan);
+
+    const hasPending = (plan.items || []).some((it) => it && it.status === "pending");
+    const hasClaimed = (plan.items || []).some((it) => it && it.status === "claimed");
+    if (!hasPending && !hasClaimed) {
+      plan.status = "completed";
+      plan.finishedAt = now;
+      saveAutoResumePlan(plan);
+      const summary = persistAutoResumeSummaryToConfig(plan);
+      return { ok: true, ready: false, waiting: false, plan: null, lastPlan: summary };
+    }
+    return { ok: true, ready: plan.status === "ready" && hasPending, waiting: false, plan };
+  }
+
+  function handleAutoResumeAction(bodyObj, now = Date.now()) {
+    const action = String(bodyObj?.action || "").trim().toLowerCase();
+    const planId = String(bodyObj?.planId || "").trim();
+    const cascadeId = String(bodyObj?.cascadeId || "").trim();
+    const windowId = String(bodyObj?.windowId || "host").trim().slice(0, 64);
+    const plan = loadAutoResumePlan();
+    if (!plan || (planId && plan.planId !== planId)) {
+      return { ok: false, error: "auto_resume_plan_not_found" };
+    }
+    if (action === "abort") {
+      abortAutoResumePlan(String(bodyObj?.reason || "user_aborted"));
+      return { ok: true, aborted: true };
+    }
+    if (action === "claim") {
+      if (plan.status !== "ready" || now > (Number(plan.expiresAt) || 0)) {
+        return { ok: true, claimed: false, reason: "plan_not_ready" };
+      }
+      const item = (plan.items || []).find((it) => it && it.cascadeId === cascadeId);
+      if (!item) return { ok: true, claimed: false, reason: "item_not_found" };
+      if (item.status === "claimed" && now - (Number(item.claimedAt) || 0) > AUTO_RESUME_CLAIM_TIMEOUT_MS) {
+        item.status = "pending";
+        item.claimedBy = "";
+        item.claimedAt = 0;
+      }
+      if (item.status !== "pending") {
+        return { ok: true, claimed: false, reason: `item_${item.status}` };
+      }
+      // 最终发送前二次读取本地 DB，彻底避免重复发送
+      const dbPath = path.join(conversationsDir, `${item.cascadeId}.db`);
+      const st = inspectConversationDbState(dbPath);
+      if (st) {
+        if (st.isRunning) {
+          item.status = "skipped";
+          item.resultNote = "already_running";
+          item.finishedAt = now;
+          saveAutoResumePlan(plan);
+          return { ok: true, claimed: false, reason: "already_running" };
+        }
+        if (
+          (st.latestIdx > (Number(item.errorStepIdx) || 0) && !st.stoppedByQuota && !st.isUnclosedTurn) ||
+          (st.latestType === 14 && st.latestIdx > (Number(item.errorStepIdx) || 0))
+        ) {
+          item.status = "skipped";
+          item.resultNote = "already_resumed";
+          item.finishedAt = now;
+          saveAutoResumePlan(plan);
+          return { ok: true, claimed: false, reason: "already_resumed" };
+        }
+      }
+      item.status = "claimed";
+      item.claimedBy = windowId;
+      item.claimedAt = now;
+      saveAutoResumePlan(plan);
+      return {
+        ok: true,
+        claimed: true,
+        planId: plan.planId,
+        prompt: plan.prompt || DEFAULT_AUTO_RESUME_PROMPT,
+        item
+      };
+    }
+    if (action === "complete") {
+      const item = (plan.items || []).find((it) => it && it.cascadeId === cascadeId);
+      if (!item) return { ok: false, error: "item_not_found" };
+      const stVal = ["sent", "skipped", "failed"].includes(String(bodyObj?.status || ""))
+        ? String(bodyObj.status)
+        : "sent";
+      item.status = stVal;
+      item.resultNote = String(bodyObj?.resultNote || "").slice(0, 120);
+      item.finishedAt = now;
+      const allDone = (plan.items || []).every(
+        (it) => it && (it.status === "sent" || it.status === "skipped" || it.status === "failed")
+      );
+      let summary = null;
+      if (allDone) {
+        plan.status = "completed";
+        plan.finishedAt = now;
+        saveAutoResumePlan(plan);
+        summary = persistAutoResumeSummaryToConfig(plan);
+      } else {
+        saveAutoResumePlan(plan);
+      }
+      return { ok: true, allDone, summary, plan };
+    }
+    return { ok: false, error: "unknown_action" };
   }
 
   function commitAutoSwitchTarget({
@@ -3639,6 +4325,13 @@ export function initSuiteExtensions({
       source: "auto"
     });
 
+    const autoResumePlan = createAutoResumePlan({
+      fromEmail,
+      toEmail,
+      switchAt: now,
+      cfg
+    });
+
     if (cfg.reloadWindow && typeof reloadHostWindow === "function") {
       waitForLsAccountAdoptionAndReload(toEmail, fromEmail, { reloadWindow: true }).catch(() => {});
     } else if (
@@ -3655,7 +4348,8 @@ export function initSuiteExtensions({
       toEmail,
       reason,
       monitored,
-      metrics
+      metrics,
+      autoResumePlannedCount: autoResumePlan ? autoResumePlan.items.length : 0
     };
   }
 
@@ -4053,7 +4747,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.45", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.46", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -4967,6 +5661,7 @@ export function initSuiteExtensions({
         } catch {}
       }
       bounceRecovery = verifyPostSwitchState(cleanedPayload.email, now);
+      markAutoResumeAccountAdopted(cleanedPayload.email);
     }
     cachedQuota = {
       ...cleanedPayload,
@@ -5554,6 +6249,13 @@ export function initSuiteExtensions({
       deferredBusy,
       switchBounceWarning: getActiveBounceWarning(now),
       autoSwitchWarning,
+      lastAutoResume: cfg.lastAutoResume || null,
+      activeAutoResume: (() => {
+        const p = loadAutoResumePlan();
+        if (!p || p.status === "completed" || p.status === "aborted" || p.status === "expired") return null;
+        if (now > (Number(p.expiresAt) || 0)) return null;
+        return summarizeAutoResumePlan(p);
+      })(),
       switchHistory: Array.isArray(cfg.switchHistory) ? cfg.switchHistory : [],
       lastEvaluation: lastAutoSwitchResult,
       vaultCount: ordered.length,
@@ -6491,6 +7193,12 @@ ${relaunchLine}
       } else if (urlObj.pathname === "/api/suite-auto-switch" && req.method === "POST") {
         saveAutoSwitchConfig(bodyObj);
         result = getAutoSwitchState();
+      } else if (urlObj.pathname === "/api/suite-auto-switch/resume" && req.method === "GET") {
+        result = getAutoResumeStatus({
+          liveEmail: urlObj.searchParams.get("email") || ""
+        });
+      } else if (urlObj.pathname === "/api/suite-auto-switch/resume" && req.method === "POST") {
+        result = handleAutoResumeAction(bodyObj);
       } else if (urlObj.pathname === "/api/suite-last-route" && req.method === "GET") {
         result = getLastRouteState();
       } else if (urlObj.pathname === "/api/suite-last-route" && req.method === "POST") {
@@ -6696,6 +7404,12 @@ ${relaunchLine}
       saveAutoSwitchConfig(parseBody(e));
       return getAutoSwitchState();
     }, "POST");
+    Oe.api("/api/suite-auto-switch/resume", (e, req) => {
+      const u = new URL(String(req?.url || "/api/suite-auto-switch/resume"), "http://127.0.0.1");
+      const liveEmail = String(e?.email || u.searchParams.get("email") || "").trim();
+      return getAutoResumeStatus({ liveEmail });
+    }, "GET");
+    Oe.api("/api/suite-auto-switch/resume", (e) => handleAutoResumeAction(parseBody(e)), "POST");
 
     Oe.api("/api/accounts/oauth/start", async (e) => {
       const b = parseBody(e);
@@ -6831,6 +7545,33 @@ ${relaunchLine}
     Oe.api("/api/suite-history/day-sync", () => getHistoryDaySyncState(), "GET");
     Oe.api("/api/suite-history/day-sync", (e) => updateHistoryDaySyncState(parseBody(e)), "POST");
 
+    Oe.api("/api/suite-cloud-db", () => cloudDbSync.getState(), "GET");
+    Oe.api("/api/suite-cloud-db", (e) => {
+      try {
+        return cloudDbSync.saveConfig(parseBody(e));
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    }, "POST");
+    Oe.api("/api/suite-cloud-db/test", async (e) => await cloudDbSync.testConnection(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/sync", async (e) => await cloudDbSync.syncNow(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/overview", async (e, req) => {
+      const u = new URL(String(req?.url || "/api/suite-cloud-db/overview"), "http://127.0.0.1");
+      const scope = String(e?.scope || u.searchParams.get("scope") || "merged");
+      const refreshMode = String(e?.refresh || u.searchParams.get("refresh") || "");
+      if (refreshMode === "1" || refreshMode === "force") {
+        await cloudDbSync.syncIfStale({ force: true });
+      } else if (refreshMode === "auto") {
+        await cloudDbSync.syncIfStale({ maxAgeMs: 45000, force: false });
+      }
+      return cloudDbSync.getMergedOverview({ scope });
+    }, "GET");
+    Oe.api("/api/suite-cloud-db/ddl", (e, req) => {
+      const u = new URL(String(req?.url || "/api/suite-cloud-db/ddl"), "http://127.0.0.1");
+      const dialect = String(e?.dialect || u.searchParams.get("dialect") || "mysql");
+      return cloudDbSync.getDdl(dialect);
+    }, "GET");
+
     Oe.api("/suite-panel-addon.js", () => {
       const src = panelAddonPath && fs.existsSync(panelAddonPath)
         ? fs.readFileSync(panelAddonPath, "utf8")
@@ -6865,6 +7606,8 @@ ${relaunchLine}
     getQuotaSweepStatus,
     isQuotaSweepActive,
     waitQuotaSweepDone,
+    getAutoResumeStatus,
+    handleAutoResumeAction,
     checkSuiteUpdate,
     registerOnOe,
     closeBridge: () => {
@@ -6882,6 +7625,7 @@ ${relaunchLine}
         deferredBusyTimer = null;
       }
       try { accountOAuth.dispose(); } catch {}
+      try { cloudDbSync.close(); } catch {}
       try { historyIndex.close(); } catch {}
       try { bridgeServer.close(); } catch {}
     }
