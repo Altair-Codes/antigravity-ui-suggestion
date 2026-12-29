@@ -10,6 +10,11 @@ import {
   parseDatabaseUrl,
   maskDatabaseUrl,
   getSchemaDdl,
+  getSchemaStatements,
+  formatSqlDateTime,
+  parseDbTimestampMs,
+  sealAndLockCloudDb,
+  getDbPrivilegeIsolationSql,
   openCloudDbClient,
   testCloudDbConnection,
   createCloudDbSyncManager
@@ -214,7 +219,7 @@ test("parseDatabaseUrl and maskDatabaseUrl handle MySQL, PostgreSQL, SQLite, lib
 });
 
 // Helper: Mock MySQL v10 Server supporting mysql_native_password and caching_sha2_password (fast & RSA-OAEP)
-async function startMockMysqlServer({ authMode = "native", expectedPassword = "secret" } = {}) {
+async function startMockMysqlServer({ authMode = "native", expectedPassword = "secret", infoSchemaRows = null } = {}) {
   const scramble = Buffer.from("12345678901234567890", "ascii");
   const rsaPair = authMode === "sha2_rsa"
     ? crypto.generateKeyPairSync("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } })
@@ -336,6 +341,22 @@ async function startMockMysqlServer({ authMode = "native", expectedPassword = "s
               writePkt(sock, colDef, seq + 2);
               writePkt(sock, lenEncStr("1"), seq + 3);
               writePkt(sock, Buffer.from([0xfe, 0, 0, 2, 0, 0, 0]), seq + 4);
+            } else if (infoSchemaRows && /information_schema\.TABLES/i.test(sql)) {
+              const cols = ["table_name", "table_comment", "column_name", "data_type", "column_comment"];
+              let s = seq + 1;
+              writePkt(sock, Buffer.from([cols.length]), s++);
+              for (const col of cols) {
+                const colDef = Buffer.concat([
+                  lenEncStr("def"), lenEncStr(""), lenEncStr(""), lenEncStr(""),
+                  lenEncStr(col), lenEncStr(col), Buffer.from([0x0c, 33, 0, 64, 0, 0, 0, 0xfd, 0, 0, 0, 0, 0])
+                ]);
+                writePkt(sock, colDef, s++);
+              }
+              for (const r of infoSchemaRows) {
+                const cells = cols.map((c) => lenEncStr(r[c] ?? ""));
+                writePkt(sock, Buffer.concat(cells), s++);
+              }
+              writePkt(sock, Buffer.from([0xfe, 0, 0, 2, 0, 0, 0]), s++);
             } else {
               writePkt(sock, Buffer.from([0x00, 0, 0, 2, 0, 0, 0]), seq + 1);
             }
@@ -374,7 +395,7 @@ test("Pure MySQL v10 driver handles mysql_native_password, caching_sha2_password
 });
 
 // Helper: Mock PostgreSQL v3.0 Server supporting MD5 and SCRAM-SHA-256
-async function startMockPgServer({ authMode = "scram", expectedPassword = "pg#secret" } = {}) {
+async function startMockPgServer({ authMode = "scram", expectedPassword = "pg#secret", pgInfoRows = null } = {}) {
   const queries = [];
   let authVerified = false;
 
@@ -506,6 +527,27 @@ async function startMockPgServer({ authMode = "scram", expectedPassword = "pg#se
               dBody[6] = "1".charCodeAt(0);
               sock.write(pgMsg("D", dBody));
               sock.write(pgMsg("C", Buffer.from("SELECT 1\0", "utf8")));
+              sock.write(pgMsg("Z", Buffer.from("I", "ascii")));
+            } else if (pgInfoRows && /information_schema\.columns/i.test(sql)) {
+              const cols = ["table_name", "column_name", "data_type"];
+              const tParts = [Buffer.alloc(2)];
+              tParts[0].writeInt16BE(cols.length, 0);
+              for (const col of cols) {
+                tParts.push(Buffer.from(`${col}\0`, "utf8"), Buffer.alloc(18));
+              }
+              sock.write(pgMsg("T", Buffer.concat(tParts)));
+              for (const r of pgInfoRows) {
+                const dParts = [Buffer.alloc(2)];
+                dParts[0].writeInt16BE(cols.length, 0);
+                for (const col of cols) {
+                  const vBuf = Buffer.from(String(r[col] ?? ""), "utf8");
+                  const lBuf = Buffer.alloc(4);
+                  lBuf.writeInt32BE(vBuf.length, 0);
+                  dParts.push(lBuf, vBuf);
+                }
+                sock.write(pgMsg("D", Buffer.concat(dParts)));
+              }
+              sock.write(pgMsg("C", Buffer.from(`SELECT ${pgInfoRows.length}\0`, "utf8")));
               sock.write(pgMsg("Z", Buffer.from("I", "ascii")));
             } else {
               sock.write(pgMsg("C", Buffer.from("OK\0", "utf8")));
@@ -771,5 +813,378 @@ test("Sidecar /api/suite-cloud-db routes wire cleanly and never leak raw credent
   } finally {
     ext.closeBridge();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Schema DDL emits full Chinese table & column comments and YYYY-MM-DD HH:mm:ss datetime columns across all dialects", () => {
+  // 时间格式化与双格式解析往返测试
+  const sampleMs = new Date(2026, 11, 29, 9, 13, 16).getTime();
+  assert.equal(formatSqlDateTime(sampleMs), "2026-12-29 09:13:16");
+  assert.equal(parseDbTimestampMs("2026-12-29 09:13:16"), sampleMs);
+  assert.equal(parseDbTimestampMs(1798506000000), 1798506000000);
+  assert.equal(parseDbTimestampMs("1798506000000"), 1798506000000);
+  assert.equal(parseDbTimestampMs(""), 0);
+
+  // MySQL DDL：4 张表均含表注释、列注释与 DATETIME
+  const mysqlDdl = getSchemaDdl("mysql");
+  for (const needle of [
+    "COMMENT='引力中枢-多设备同步节点表'",
+    "COMMENT='引力中枢-按日聚合算力与Token消耗表'",
+    "COMMENT='引力中枢-按小时聚合算力与Token消耗表'",
+    "COMMENT='引力中枢-按日多维度（模型/项目/账号/工具）消耗明细表'",
+    "last_sync_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最近同步时间（YYYY-MM-DD HH:mm:ss）'",
+    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '记录最后更新时间（YYYY-MM-DD HH:mm:ss）'",
+    "payload_json MEDIUMTEXT NOT NULL COMMENT '该维度当日聚合明细数据（JSON）'"
+  ]) {
+    assert.ok(mysqlDdl.includes(needle), `MySQL DDL missing: ${needle}`);
+  }
+  assert.ok(!mysqlDdl.includes("NOT NULL PRIMARY KEY"), "MySQL column defs must place PRIMARY KEY at table level for safe MODIFY COLUMN");
+
+  // PostgreSQL DDL：4 张表含 TIMESTAMP 与全部 COMMENT ON TABLE / COLUMN
+  const pgDdl = getSchemaDdl("postgres");
+  for (const needle of [
+    "last_sync_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP",
+    "updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP",
+    "COMMENT ON TABLE gh_machines IS '引力中枢-多设备同步节点表';",
+    "COMMENT ON TABLE gh_daily_totals IS '引力中枢-按日聚合算力与Token消耗表';",
+    "COMMENT ON TABLE gh_hourly_totals IS '引力中枢-按小时聚合算力与Token消耗表';",
+    "COMMENT ON TABLE gh_daily_breakdowns IS '引力中枢-按日多维度（模型/项目/账号/工具）消耗明细表';",
+    "COMMENT ON COLUMN gh_machines.last_sync_at IS '最近同步时间（YYYY-MM-DD HH:mm:ss）';",
+    "COMMENT ON COLUMN gh_daily_breakdowns.dim_type IS '统计维度类型（model/project/account/tool）';"
+  ]) {
+    assert.ok(pgDdl.includes(needle), `PostgreSQL DDL missing: ${needle}`);
+  }
+  assert.ok(getSchemaStatements("postgres").length > 50, "PostgreSQL schema statements should include CREATE TABLE + all COMMENT ON statements");
+
+  // SQLite DDL：含中文表/字段注释且使用 TEXT 存可读时间
+  const sqliteDdl = getSchemaDdl("sqlite");
+  for (const needle of [
+    "-- 引力中枢-多设备同步节点表",
+    "-- 引力中枢-按日聚合算力与Token消耗表",
+    "-- 引力中枢-按小时聚合算力与Token消耗表",
+    "-- 引力中枢-按日多维度（模型/项目/账号/工具）消耗明细表",
+    "last_sync_at TEXT NOT NULL DEFAULT '', -- 最近同步时间（YYYY-MM-DD HH:mm:ss）",
+    "updated_at TEXT NOT NULL DEFAULT '', -- 记录最后更新时间（YYYY-MM-DD HH:mm:ss）"
+  ]) {
+    assert.ok(sqliteDdl.includes(needle), `SQLite DDL missing: ${needle}`);
+  }
+});
+
+test("Legacy SQLite, MySQL, and PostgreSQL schemas automatically migrate BIGINT timestamps to YYYY-MM-DD HH:mm:ss and backfill comments", async () => {
+  // 1. 真实 SQLite 旧表（INTEGER 毫秒戳）自动升级 + 新写入格式验证
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-cloud-migrate-"));
+  const dbPath = path.join(tmpRoot, "legacy.db");
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+  const legacyMs = new Date(2026, 11, 28, 15, 30, 45).getTime();
+  const expectedLegacyStr = formatSqlDateTime(legacyMs);
+
+  const seedDb = new DatabaseSync(dbPath);
+  seedDb.exec(`
+    CREATE TABLE gh_machines (machine_id TEXT PRIMARY KEY, machine_name TEXT NOT NULL, platform TEXT NOT NULL DEFAULT '', app_version TEXT NOT NULL DEFAULT '', last_sync_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE gh_daily_totals (machine_id TEXT NOT NULL, stat_date TEXT NOT NULL, input_tok INTEGER NOT NULL DEFAULT 0, out_tok INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, think_tok INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, user_turns INTEGER NOT NULL DEFAULT 0, eff_out_tok INTEGER NOT NULL DEFAULT 0, eff_sec REAL NOT NULL DEFAULT 0, ttft_sum REAL NOT NULL DEFAULT 0, ttft_count INTEGER NOT NULL DEFAULT 0, turn_dur_sum REAL NOT NULL DEFAULT 0, valid_turn_count INTEGER NOT NULL DEFAULT 0, tps_hist_json TEXT NOT NULL DEFAULT '{}', latency_samples_json TEXT NOT NULL DEFAULT '[]', updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (machine_id, stat_date));
+    CREATE TABLE gh_hourly_totals (machine_id TEXT NOT NULL, hour_key TEXT NOT NULL, input_tok INTEGER NOT NULL DEFAULT 0, out_tok INTEGER NOT NULL DEFAULT 0, cache_read INTEGER NOT NULL DEFAULT 0, think_tok INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, user_turns INTEGER NOT NULL DEFAULT 0, eff_out_tok INTEGER NOT NULL DEFAULT 0, eff_sec REAL NOT NULL DEFAULT 0, ttft_sum REAL NOT NULL DEFAULT 0, ttft_count INTEGER NOT NULL DEFAULT 0, turn_dur_sum REAL NOT NULL DEFAULT 0, valid_turn_count INTEGER NOT NULL DEFAULT 0, tps_hist_json TEXT NOT NULL DEFAULT '{}', models_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (machine_id, hour_key));
+    CREATE TABLE gh_daily_breakdowns (machine_id TEXT NOT NULL, stat_date TEXT NOT NULL, dim_type TEXT NOT NULL, dim_key TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (machine_id, stat_date, dim_type, dim_key));
+    INSERT INTO gh_machines VALUES ('legacy-peer', '旧版主机', 'win32', '2.2.46', ${legacyMs}, ${legacyMs});
+    INSERT INTO gh_daily_totals VALUES ('legacy-peer', '2026-12-27', 5000, 1000, 0, 0, 2, 1, 1000, 10, 2, 1, 5, 1, '{}', '[]', ${legacyMs});
+  `);
+  seedDb.close();
+
+  const mgr = createCloudDbSyncManager({
+    dataDir,
+    appVersion: "2.2.47",
+    getLocalOverview: () => makeSampleOverview({ date: "2026-12-28", inTok: 3000, outTok: 500, cacheRead: 1000 }),
+    disableAutoTimer: true
+  });
+  try {
+    mgr.saveConfig({ machineName: "新版 Mac", databaseUrl: dbPath });
+    const syncRes = await mgr.syncNow();
+    assert.equal(syncRes.ok, true, `sync on legacy sqlite failed: ${syncRes.error}`);
+    assert.equal(syncRes.machineCount, 2);
+
+    const checkDb = new DatabaseSync(dbPath);
+    const legacyMachine = checkDb.prepare("SELECT last_sync_at, updated_at FROM gh_machines WHERE machine_id = 'legacy-peer'").get();
+    assert.equal(legacyMachine.last_sync_at, expectedLegacyStr, "legacy peer integer last_sync_at must be converted to YYYY-MM-DD HH:mm:ss");
+    assert.equal(legacyMachine.updated_at, expectedLegacyStr, "legacy peer integer updated_at must be converted to YYYY-MM-DD HH:mm:ss");
+
+    const legacyDay = checkDb.prepare("SELECT input_tok, updated_at FROM gh_daily_totals WHERE machine_id = 'legacy-peer'").get();
+    assert.equal(legacyDay.input_tok, 5000, "legacy daily data must be preserved losslessly");
+    assert.equal(legacyDay.updated_at, expectedLegacyStr);
+
+    const newMachine = checkDb.prepare("SELECT last_sync_at, updated_at FROM gh_machines WHERE machine_id != 'legacy-peer'").get();
+    assert.match(String(newMachine.last_sync_at), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    assert.match(String(newMachine.updated_at), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    checkDb.close();
+
+    const merged = mgr.getMergedOverview({ scope: "merged" });
+    assert.equal(merged.ok, true);
+    const peerMeta = merged.data._cloudMeta.machines.find((m) => m.machineId === "legacy-peer");
+    assert.equal(peerMeta.lastSyncAt, legacyMs, "parsed lastSyncAt from YYYY-MM-DD HH:mm:ss must round-trip to original ms");
+  } finally {
+    mgr.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 2. Mock MySQL 旧表（BIGINT + 无注释）自动执行 3 步无损升级与补注释
+  const legacyMysqlRows = [
+    { table_name: "gh_machines", table_comment: "", column_name: "machine_id", data_type: "varchar", column_comment: "" },
+    { table_name: "gh_machines", table_comment: "", column_name: "last_sync_at", data_type: "bigint", column_comment: "" },
+    { table_name: "gh_machines", table_comment: "", column_name: "updated_at", data_type: "bigint", column_comment: "" }
+  ];
+  const mysqlSrv = await startMockMysqlServer({ authMode: "native", expectedPassword: "pw", infoSchemaRows: legacyMysqlRows });
+  try {
+    const cfg = parseDatabaseUrl(`mysql://root:pw@127.0.0.1:${mysqlSrv.port}/app_db`);
+    const res = await testCloudDbConnection(cfg);
+    assert.equal(res.ok, true);
+    assert.equal(res.ddlOk, true, `MySQL legacy migration should succeed: ${res.ddlError}`);
+    assert.ok(mysqlSrv.queries.some((q) => /ALTER TABLE gh_machines MODIFY COLUMN last_sync_at VARCHAR\(32\)/i.test(q)), "MySQL must widen BIGINT to VARCHAR before DATETIME conversion");
+    assert.ok(mysqlSrv.queries.some((q) => /UPDATE gh_machines SET last_sync_at = CASE/i.test(q)), "MySQL must convert legacy ms timestamps via DATE_ADD");
+    assert.ok(
+      mysqlSrv.queries.some((q) => q.includes("ALTER TABLE gh_machines COMMENT='引力中枢-多设备同步节点表'") && q.includes("DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '最近同步时间（YYYY-MM-DD HH:mm:ss）'")),
+      "MySQL must apply DATETIME type and full table/column Chinese comments"
+    );
+  } finally {
+    await mysqlSrv.close();
+  }
+
+  // 3. Mock MySQL 已升级新表（DATETIME + 签名列 + 完整注释）零多余 ALTER TABLE
+  const freshMysqlRows = [
+    { table_name: "gh_machines", table_comment: "引力中枢-多设备同步节点表", column_name: "machine_id", data_type: "varchar", column_comment: "设备唯一标识ID（主键）" },
+    { table_name: "gh_machines", table_comment: "引力中枢-多设备同步节点表", column_name: "last_sync_at", data_type: "datetime", column_comment: "最近同步时间（YYYY-MM-DD HH:mm:ss）" },
+    { table_name: "gh_machines", table_comment: "引力中枢-多设备同步节点表", column_name: "updated_at", data_type: "datetime", column_comment: "记录最后更新时间（YYYY-MM-DD HH:mm:ss）" },
+    { table_name: "gh_machines", table_comment: "引力中枢-多设备同步节点表", column_name: "row_sig", data_type: "varchar", column_comment: "防篡改HMAC-SHA256行签名" },
+    { table_name: "gh_machines", table_comment: "引力中枢-多设备同步节点表", column_name: "summary_sig", data_type: "varchar", column_comment: "设备全量摘要防删改签名" }
+  ];
+  const freshMysqlSrv = await startMockMysqlServer({ authMode: "native", expectedPassword: "pw", infoSchemaRows: freshMysqlRows });
+  try {
+    const cfg = parseDatabaseUrl(`mysql://root:pw@127.0.0.1:${freshMysqlSrv.port}/app_db`);
+    const res = await testCloudDbConnection(cfg);
+    assert.equal(res.ok, true);
+    assert.ok(!freshMysqlSrv.queries.some((q) => /^ALTER TABLE/i.test(q)), "Fresh commented MySQL schema must emit zero ALTER TABLE statements");
+  } finally {
+    await freshMysqlSrv.close();
+  }
+
+  // 4. Mock PostgreSQL 旧表（bigint）自动转为 TIMESTAMP 并补齐全部 COMMENT ON
+  const legacyPgRows = [
+    { table_name: "gh_machines", column_name: "last_sync_at", data_type: "bigint" },
+    { table_name: "gh_machines", column_name: "updated_at", data_type: "bigint" }
+  ];
+  const pgSrv = await startMockPgServer({ authMode: "scram", expectedPassword: "pgpw", pgInfoRows: legacyPgRows });
+  try {
+    const cfg = parseDatabaseUrl(`postgresql://pguser:pgpw@127.0.0.1:${pgSrv.port}/ag_db?sslmode=disable`);
+    const res = await testCloudDbConnection(cfg);
+    assert.equal(res.ok, true);
+    assert.equal(res.ddlOk, true, `PostgreSQL legacy migration should succeed: ${res.ddlError}`);
+    assert.ok(pgSrv.queries.some((q) => q.includes("ALTER TABLE gh_machines") && q.includes("TYPE TIMESTAMP WITHOUT TIME ZONE USING")), "PostgreSQL must convert bigint to TIMESTAMP WITHOUT TIME ZONE");
+    assert.ok(pgSrv.queries.some((q) => q.includes("COMMENT ON TABLE gh_machines IS '引力中枢-多设备同步节点表'")), "PostgreSQL must emit table comments");
+    assert.ok(pgSrv.queries.some((q) => q.includes("COMMENT ON COLUMN gh_daily_breakdowns.payload_json IS")), "PostgreSQL must emit column comments");
+  } finally {
+    await pgSrv.close();
+  }
+});
+
+test("Integrity write-lock triggers block external SQL writes, HMAC display verification rejects forged/tampered rows, and removeRemoteMachine deletes safely", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-cloud-lock-"));
+  const dbPath = path.join(tmpRoot, "locked.db");
+  const macDir = path.join(tmpRoot, "mac");
+  const winDir = path.join(tmpRoot, "win");
+  fs.mkdirSync(macDir, { recursive: true });
+  fs.mkdirSync(winDir, { recursive: true });
+  const { DatabaseSync } = await import("node:sqlite");
+
+  const macMgr = createCloudDbSyncManager({
+    dataDir: macDir,
+    appVersion: "2.2.47",
+    getLocalOverview: () => makeSampleOverview({ date: "2026-12-28", inTok: 10000, outTok: 2000, cacheRead: 30000 }),
+    disableAutoTimer: true
+  });
+  const winMgr = createCloudDbSyncManager({
+    dataDir: winDir,
+    appVersion: "2.2.47",
+    getLocalOverview: () => makeSampleOverview({ date: "2026-12-28", inTok: 6000, outTok: 1000, cacheRead: 20000 }),
+    disableAutoTimer: true
+  });
+
+  try {
+    macMgr.saveConfig({ machineName: "公司 Mac", databaseUrl: dbPath });
+    const s0 = await macMgr.syncNow();
+    assert.equal(s0.ok, true);
+
+    // 1. 模拟用户在加锁前手动导入的历史归档设备（未签名）
+    const extDb = new DatabaseSync(dbPath);
+    extDb.exec(`
+      INSERT INTO gh_machines (machine_id, machine_name, platform, app_version, last_sync_at, updated_at, row_sig, summary_sig)
+      VALUES ('ultra-history-archive', 'Songh-MacBook-pro-M1.local', 'darwin', '2.2.46', '2026-11-09 23:58:12', '2026-11-09 23:58:12', '', '');
+      INSERT INTO gh_daily_totals (machine_id, stat_date, input_tok, out_tok, cache_read, think_tok, requests, user_turns, eff_out_tok, eff_sec, ttft_sum, ttft_count, turn_dur_sum, valid_turn_count, tps_hist_json, latency_samples_json, updated_at, row_sig)
+      VALUES ('ultra-history-archive', '2026-11-09', 50000, 5000, 400000, 1000, 10, 2, 5000, 25, 30, 10, 40, 2, '{"200":10}', '[]', '2026-11-09 23:58:12', '');
+      INSERT INTO gh_daily_breakdowns (machine_id, stat_date, dim_type, dim_key, payload_json, updated_at, row_sig)
+      VALUES ('ultra-history-archive', '2026-11-09', 'model', 'gemini-3.1-pro', '{"modelId":"gemini-3.1-pro","modelName":"Gemini 3.1 Pro","inTok":50000,"outTok":5000,"cacheRead":400000,"thinkTok":1000,"requests":10,"effOutTok":5000,"effSec":25,"ttftSec":30}', '2026-11-09 23:58:12', '');
+    `);
+    extDb.close();
+
+    // 2. 一次性封存现有历史归档并开启防篡改锁 + 触发器
+    const lockRes = await macMgr.lockAndSeal({ secret: "UltraLock#2026Secret" });
+    assert.equal(lockRes.ok, true, `lockAndSeal failed: ${lockRes.error}`);
+    assert.equal(lockRes.triggersActive, true, "SQLite write-lock triggers must be installed");
+    assert.equal(lockRes.sealedCounts.machines, 2);
+
+    // 锁口令绝不从 getState 泄露明文
+    const st = macMgr.getState();
+    assert.equal(st.integrityLocked, true);
+    assert.equal(st.hasIntegritySecret, true);
+    assert.ok(st.integrityFingerprint.length === 8);
+    assert.ok(!JSON.stringify(st).includes("UltraLock#2026Secret"), "getState must never leak integritySecret");
+
+    // 封存后的历史归档应正常展示、0 拦截
+    const sealedOv = macMgr.getMergedOverview({ scope: "merged" });
+    assert.equal(sealedOv.ok, true);
+    assert.equal(sealedOv.data._cloudMeta.integrity.locked, true);
+    assert.equal(sealedOv.data._cloudMeta.integrity.rejectedRows, 0);
+    assert.equal(sealedOv.data._cloudMeta.integrity.deleteDetectedMachines.length, 0);
+    assert.equal(sealedOv.data._cloudMeta.machineCount, 2);
+    assert.ok(sealedOv.data.timeRangeSeries.some((r) => r.date === "2026-11-09" && r.inputTok === 50000));
+
+    // 3. 外部数据库管理工具直连尝试 INSERT / UPDATE / DELETE 全部被触发器报错拦截
+    const hackerDb = new DatabaseSync(dbPath);
+    assert.throws(
+      () => hackerDb.exec(`INSERT INTO gh_machines (machine_id, machine_name, platform, app_version, last_sync_at, updated_at, row_sig, summary_sig) VALUES ('fake-pc', '伪造机', 'win32', '1.0', '2026-12-29 09:00:00', '2026-12-29 09:00:00', '', '')`),
+      /Antigravity Write Lock/,
+      "External INSERT must be blocked by database write-lock trigger"
+    );
+    assert.throws(
+      () => hackerDb.exec(`UPDATE gh_daily_totals SET input_tok = 999999999 WHERE machine_id = 'ultra-history-archive'`),
+      /Antigravity Write Lock/,
+      "External UPDATE must be blocked by database write-lock trigger"
+    );
+    assert.throws(
+      () => hackerDb.exec(`DELETE FROM gh_daily_totals WHERE machine_id = 'ultra-history-archive'`),
+      /Antigravity Write Lock/,
+      "External DELETE must be blocked by database write-lock trigger"
+    );
+
+    // 4. 模拟高权限账号强行拆掉触发器后手动篡改与捏造数据 -> 引力中枢显示层验签必须 100% 拒收！
+    for (const tbl of ["gh_machines", "gh_daily_totals", "gh_hourly_totals", "gh_daily_breakdowns"]) {
+      for (const code of ["bi", "bu", "bd"]) {
+        hackerDb.exec(`DROP TRIGGER IF EXISTS trg_${tbl}_${code}`);
+      }
+    }
+    hackerDb.exec(`
+      UPDATE gh_daily_totals SET input_tok = 888888888 WHERE machine_id = 'ultra-history-archive' AND stat_date = '2026-11-09';
+      INSERT INTO gh_machines (machine_id, machine_name, platform, app_version, last_sync_at, updated_at, row_sig, summary_sig)
+      VALUES ('fake-hacker-pc', '手工捏造设备', 'linux', '1.0', '2026-12-29 09:00:00', '2026-12-29 09:00:00', 'bad-sig', '');
+      INSERT INTO gh_daily_totals (machine_id, stat_date, input_tok, out_tok, cache_read, think_tok, requests, user_turns, eff_out_tok, eff_sec, ttft_sum, ttft_count, turn_dur_sum, valid_turn_count, tps_hist_json, latency_samples_json, updated_at, row_sig)
+      VALUES ('fake-hacker-pc', '2026-12-28', 777777777, 1000, 0, 0, 1, 1, 1000, 10, 1, 1, 1, 1, '{}', '[]', '2026-12-29 09:00:00', 'bad-sig');
+    `);
+    hackerDb.close();
+
+    const afterTamperSync = await macMgr.syncNow();
+    assert.equal(afterTamperSync.ok, true);
+    const tamperedOv = macMgr.getMergedOverview({ scope: "merged" });
+    assert.ok(tamperedOv.data._cloudMeta.integrity.rejectedRows >= 3, "Forged machine & tampered rows must be rejected");
+    assert.ok(!tamperedOv.data._cloudMeta.machines.some((m) => m.machineId === "fake-hacker-pc"), "Forged machine must NOT appear in merged UI");
+    assert.ok(!tamperedOv.data.timeRangeSeries.some((r) => r.inputTok >= 777777777), "Tampered/forged tokens must NEVER enter chart totals");
+    assert.ok(tamperedOv.data._cloudMeta.integrity.deleteDetectedMachines.includes("Songh-MacBook-pro-M1.local"), "Summary sig mismatch must flag tampered archive");
+
+    // 5. 第二台家里电脑填入同一把防篡改锁口令，也能合法同步写入并被公司电脑验签通过
+    const exported = macMgr.manageIntegritySecret({ action: "export" });
+    assert.equal(exported.ok, true);
+    assert.equal(exported.secret, "UltraLock#2026Secret");
+    winMgr.saveConfig({ machineName: "家里 PC", databaseUrl: dbPath });
+    const applyRes = winMgr.manageIntegritySecret({ secret: exported.secret });
+    assert.equal(applyRes.ok, true);
+
+    // 重新安装写锁触发器（先删掉伪造机模拟干净状态）
+    const rmFake = await macMgr.removeRemoteMachine({ machineId: "fake-hacker-pc" });
+    assert.equal(rmFake.ok, true);
+    const reLock = await macMgr.lockAndSeal({ secret: exported.secret });
+    assert.equal(reLock.ok, true);
+    assert.equal(reLock.triggersActive, true);
+
+    // 家里 PC 携带同口令在写锁触发器开启状态下也能正常同步！
+    const winSync = await winMgr.syncNow();
+    assert.equal(winSync.ok, true, `winMgr with shared lock secret must sync cleanly: ${winSync.error}`);
+    const macPull = await macMgr.syncNow();
+    assert.equal(macPull.ok, true);
+    const collabOv = macMgr.getMergedOverview({ scope: "merged" });
+    assert.equal(collabOv.data._cloudMeta.integrity.rejectedRows, 0);
+    assert.equal(collabOv.data._cloudMeta.machineCount, 3, "mac + archive + win should all verify cleanly");
+
+    // 6. 通过引力中枢「移除远程设备」在写锁开启状态下合法删除 ultra-history-archive
+    const rmRes = await macMgr.removeRemoteMachine({ machineId: "ultra-history-archive" });
+    assert.equal(rmRes.ok, true, `removeRemoteMachine failed: ${rmRes.error}`);
+    const afterRm = macMgr.getMergedOverview({ scope: "merged" });
+    assert.equal(afterRm.data._cloudMeta.machineCount, 2);
+    assert.ok(!afterRm.data._cloudMeta.machines.some((m) => m.machineId === "ultra-history-archive"));
+
+    // 删完后写锁依然牢牢生效，外部工具无法再重新插回
+    const checkLockedDb = new DatabaseSync(dbPath);
+    assert.throws(
+      () => checkLockedDb.exec(`INSERT INTO gh_machines (machine_id, machine_name, platform, app_version, last_sync_at, updated_at, row_sig, summary_sig) VALUES ('ultra-history-archive', '偷插回去', 'darwin', '2.2.46', '2026-11-09 23:58:12', '2026-11-09 23:58:12', '', '')`),
+      /Antigravity Write Lock/,
+      "After removeRemoteMachine, database write-lock must still block external re-insertion"
+    );
+    checkLockedDb.close();
+  } finally {
+    macMgr.close();
+    winMgr.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+
+  // 7. Mock MySQL & PostgreSQL 写锁触发器 + 账号权限隔离 SQL 验证
+  const mySrv = await startMockMysqlServer({ authMode: "native", expectedPassword: "pw" });
+  try {
+    const cfg = parseDatabaseUrl(`mysql://root:pw@127.0.0.1:${mySrv.port}/app_db`);
+    const r = await sealAndLockCloudDb(cfg, { integritySecret: "MySecretLock#2026" });
+    assert.equal(r.ok, true);
+    assert.equal(r.triggersActive, true);
+    assert.ok(mySrv.queries.some((q) => /^SET @ag_write_token = '[a-f0-9]{32}'$/i.test(q)));
+    assert.equal(mySrv.queries.filter((q) => /^CREATE TRIGGER trg_gh_/i.test(q)).length, 12, "MySQL must install 12 BEFORE triggers across 4 tables");
+  } finally {
+    await mySrv.close();
+  }
+
+  const pgSrv = await startMockPgServer({ authMode: "scram", expectedPassword: "pgpw" });
+  try {
+    const cfg = parseDatabaseUrl(`postgresql://pguser:pgpw@127.0.0.1:${pgSrv.port}/ag_db?sslmode=disable`);
+    const r = await sealAndLockCloudDb(cfg, { integritySecret: "PgSecretLock#2026" });
+    assert.equal(r.ok, true);
+    assert.equal(r.triggersActive, true);
+    assert.ok(pgSrv.queries.some((q) => q.includes("set_config('app.ag_write_token'")));
+    assert.ok(pgSrv.queries.some((q) => q.includes("CREATE OR REPLACE FUNCTION gh_enforce_write_lock()")));
+    assert.equal(pgSrv.queries.filter((q) => /^CREATE TRIGGER trg_gh_/i.test(q)).length, 4, "PostgreSQL must install 4 triggers across 4 tables");
+  } finally {
+    await pgSrv.close();
+  }
+
+  assert.ok(getDbPrivilegeIsolationSql("mysql").includes("ag_readonly") && getDbPrivilegeIsolationSql("mysql").includes("ag_sync"));
+  assert.ok(getDbPrivilegeIsolationSql("postgres").includes("ag_readonly") && getDbPrivilegeIsolationSql("postgres").includes("ag_sync"));
+
+  // 8. 验证 Sidecar 新增锁与远端移除路由 + 前端「全部」时间按钮与防篡改锁 UI 契约
+  const routeTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ag-lock-routes-"));
+  const ext = initSuiteExtensions({
+    dataDir: routeTmp,
+    pluginRoot: path.resolve("plugins/gravity-hub"),
+    getLocalAnalyticsOverview: () => makeSampleOverview()
+  });
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    for (const k of [
+      "POST /api/suite-cloud-db/lock",
+      "POST /api/suite-cloud-db/unlock",
+      "POST /api/suite-cloud-db/lock-secret",
+      "POST /api/suite-cloud-db/remove-machine",
+      "GET /api/suite-cloud-db/lock-sql"
+    ]) {
+      assert.ok(routes.has(k), `missing route ${k}`);
+    }
+    const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    assert.ok(html.includes('data-range="all"'), "index.html must expose All-Time range button");
+    assert.ok(html.includes("nb-btn-cdb-lock") && html.includes("nb-btn-cdb-copy-lock-sql"), "index.html must expose write-lock UI controls");
+  } finally {
+    ext.closeBridge();
+    fs.rmSync(routeTmp, { recursive: true, force: true });
   }
 });

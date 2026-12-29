@@ -4910,8 +4910,51 @@ html[data-theme="light"] .nb-cloud-strip {
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
+.nb-cdb-machine-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.nb-cdb-lock-block {
+  flex-direction: column;
+  align-items: stretch !important;
+  margin-top: 2px;
+}
+.nb-cdb-lock-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.nb-cdb-lock-secret-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.nb-cdb-lock-secret-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--nb-border);
+  color: var(--nb-fg);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-family: var(--nb-font-mono);
+  outline: none;
+}
+.nb-cdb-lock-secret-input:focus {
+  border-color: var(--nb-blue);
+}
+.nb-btn-danger-ghost {
+  color: var(--nb-red, #ef4444) !important;
+  border-color: rgba(239, 68, 68, 0.45) !important;
+}
 html[data-theme="light"] .nb-cdb-name-input,
-html[data-theme="light"] .nb-cdb-url-input {
+html[data-theme="light"] .nb-cdb-url-input,
+html[data-theme="light"] .nb-cdb-lock-secret-input {
   background: rgba(15, 23, 42, 0.03);
   color: #111827;
 }

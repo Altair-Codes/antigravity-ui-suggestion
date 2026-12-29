@@ -4747,7 +4747,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.46", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.47", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -7570,6 +7570,15 @@ ${relaunchLine}
       const u = new URL(String(req?.url || "/api/suite-cloud-db/ddl"), "http://127.0.0.1");
       const dialect = String(e?.dialect || u.searchParams.get("dialect") || "mysql");
       return cloudDbSync.getDdl(dialect);
+    }, "GET");
+    Oe.api("/api/suite-cloud-db/lock", async (e) => await cloudDbSync.lockAndSeal(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/unlock", async (e) => await cloudDbSync.unlockIntegrity(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/lock-secret", (e) => cloudDbSync.manageIntegritySecret(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/remove-machine", async (e) => await cloudDbSync.removeRemoteMachine(parseBody(e)), "POST");
+    Oe.api("/api/suite-cloud-db/lock-sql", (e, req) => {
+      const u = new URL(String(req?.url || "/api/suite-cloud-db/lock-sql"), "http://127.0.0.1");
+      const dialect = String(e?.dialect || u.searchParams.get("dialect") || "mysql");
+      return cloudDbSync.getLockIsolationSql(dialect);
     }, "GET");
 
     Oe.api("/suite-panel-addon.js", () => {

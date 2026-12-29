@@ -1656,11 +1656,41 @@
     const res = [];
     const cur = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
     const end = new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
-    while (cur <= end && res.length < 400) {
+    while (cur <= end && res.length < 2000) {
       res.push(formatDateKeyLocal(cur));
       cur.setDate(cur.getDate() + 1);
     }
     return res;
+  }
+
+  function resolveAllHistoryDateBounds(today) {
+    const ov = cachedOverview;
+    let minKey = "";
+    let maxKey = "";
+    const consider = (k) => {
+      const s = String(k || "").slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return;
+      if (!minKey || s < minKey) minKey = s;
+      if (!maxKey || s > maxKey) maxKey = s;
+    };
+    if (Array.isArray(ov?.timeRangeSeries)) {
+      for (const row of ov.timeRangeSeries) {
+        if (!row) continue;
+        const tot = (row.inputTok || 0) + (row.outTok || 0) + (row.cacheRead || 0) + (row.requests || 0);
+        if (tot > 0) consider(row.date);
+      }
+    }
+    if (ov?.dailyModelStats && typeof ov.dailyModelStats === "object") {
+      for (const k of Object.keys(ov.dailyModelStats)) consider(k);
+    }
+    const todayKey = formatDateKeyLocal(today);
+    if (!minKey) {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 29);
+      return enumerateDateKeys(start, today);
+    }
+    const endDate = maxKey && maxKey > todayKey ? parseDateKeyLocal(maxKey) : today;
+    return enumerateDateKeys(parseDateKeyLocal(minKey), endDate);
   }
 
   function resolveRangeSpec(rangeKey, customStart, customEnd) {
@@ -1674,6 +1704,7 @@
       "this-month": { zh: "本月", en: "This Month" },
       "last-7-days": { zh: "近 7 天", en: "Last 7 Days" },
       "last-30-days": { zh: "近 30 天", en: "Last 30 Days" },
+      all: { zh: "全部", en: "All Time" },
       custom: { zh: "自定义", en: "Custom Range" }
     };
     const meta = labels[rangeKey] || labels["last-30-days"];
@@ -1696,6 +1727,8 @@
       const start = new Date(today);
       start.setDate(start.getDate() - 6);
       dates = enumerateDateKeys(start, today);
+    } else if (rangeKey === "all") {
+      dates = resolveAllHistoryDateBounds(today);
     } else if (rangeKey === "custom" && customStart && customEnd) {
       const s = parseDateKeyLocal(customStart);
       const e = parseDateKeyLocal(customEnd);
@@ -2430,12 +2463,42 @@
     return mult * exp;
   }
 
-  function renderActivityChart(bars) {
+  function renderActivityChart(rawBars) {
     const el = document.getElementById("nb-activity-chart");
     if (!el) return;
-    if (!bars || bars.length === 0 || bars.every((b) => b.inTok + b.outTok + b.cacheRead === 0)) {
+    if (!rawBars || rawBars.length === 0 || rawBars.every((b) => b.inTok + b.outTok + b.cacheRead === 0)) {
       el.innerHTML = `<div class="nb-empty-hint" style="text-align:center;padding:34px 0;">当前时间范围内暂无 Token 活动记录</div>`;
       return;
+    }
+
+    // 超长周期（「全部」/ 半年以上自定义）自动按固定天数分桶聚合，保持点阵柱间距清晰且 SVG 节点轻量
+    let bars = rawBars;
+    if (rawBars.length > 65) {
+      const bucketSize = Math.ceil(rawBars.length / 44);
+      const grouped = [];
+      for (let i = 0; i < rawBars.length; i += bucketSize) {
+        const slice = rawBars.slice(i, i + bucketSize);
+        const first = slice[0];
+        const last = slice[slice.length - 1];
+        const aggBar = {
+          label: first.fullLabel && /^\d{4}-\d{2}-\d{2}$/.test(first.fullLabel)
+            ? first.fullLabel.slice(2, 7).replace("-", "/")
+            : first.label,
+          fullLabel: slice.length > 1 ? `${first.fullLabel} ~ ${last.fullLabel}（${slice.length}天汇总）` : first.fullLabel,
+          inTok: 0,
+          outTok: 0,
+          cacheRead: 0,
+          requests: 0
+        };
+        for (const s of slice) {
+          aggBar.inTok += s.inTok || 0;
+          aggBar.outTok += s.outTok || 0;
+          aggBar.cacheRead += s.cacheRead || 0;
+          aggBar.requests += s.requests || 0;
+        }
+        grouped.push(aggBar);
+      }
+      bars = grouped;
     }
 
     const W = 720;
@@ -2611,7 +2674,7 @@
       return;
     }
 
-    // 若存在完整日期轴，按真实日期刻度对齐（保留空日期位置，使趋势横轴时间比例真实）
+    // 若存在完整日期轴，按真实日期刻度对齐（保留空日期位置，使趋势横轴时间比例真实）；超长周期自动按桶聚合
     const bounds = Array.isArray(speedSeries?.dateBounds) ? speedSeries.dateBounds : [];
     let buckets = rawBuckets;
     if (bounds.length >= 2 && bounds.length <= 60 && /^\d{4}-\d{2}-\d{2}$/.test(bounds[0])) {
@@ -2619,6 +2682,39 @@
       const firstActive = bounds.findIndex((d) => byFull.has(d));
       const trimmed = firstActive > 0 ? bounds.slice(firstActive) : bounds;
       buckets = trimmed.map((dtKey) => byFull.get(dtKey) || { label: shortDateLabel(dtKey), fullLabel: dtKey, models: {} });
+    } else if (rawBuckets.length > 65) {
+      const bucketSize = Math.ceil(rawBuckets.length / 44);
+      const grouped = [];
+      for (let i = 0; i < rawBuckets.length; i += bucketSize) {
+        const slice = rawBuckets.slice(i, i + bucketSize);
+        const first = slice[0];
+        const last = slice[slice.length - 1];
+        const mAcc = {};
+        for (const b of slice) {
+          for (const [mKey, m] of Object.entries(b.models || {})) {
+            if (!mAcc[mKey]) mAcc[mKey] = { modelId: m.modelId, modelName: m.modelName, tpsSum: 0, cnt: 0, requests: 0 };
+            if ((m.tps || 0) > 0) {
+              mAcc[mKey].tpsSum += m.tps;
+              mAcc[mKey].cnt += 1;
+            }
+            mAcc[mKey].requests += m.requests || 0;
+          }
+        }
+        const mergedModels = {};
+        for (const [mKey, v] of Object.entries(mAcc)) {
+          if (v.cnt > 0) {
+            mergedModels[mKey] = { modelId: v.modelId, modelName: v.modelName, tps: Math.round(v.tpsSum / v.cnt), requests: v.requests };
+          }
+        }
+        grouped.push({
+          label: first.fullLabel && /^\d{4}-\d{2}-\d{2}$/.test(first.fullLabel)
+            ? first.fullLabel.slice(2, 7).replace("-", "/")
+            : first.label,
+          fullLabel: slice.length > 1 ? `${first.fullLabel} ~ ${last.fullLabel}` : first.fullLabel,
+          models: mergedModels
+        });
+      }
+      buckets = grouped;
     }
 
     const W = 720;
@@ -3543,8 +3639,22 @@
           return `<span class="nb-cloud-machine-chip${isLocal ? " is-local" : ""}" title="${esc(m.machineId)} · ${esc(m.platform || "")}"><span>${esc(m.machineName || m.machineId)}${isLocal ? " (本机)" : ""}</span><b>${m.sharePct ?? 0}%</b><span class="nb-muted">${esc(tok)}</span></span>`;
         }).join("");
         const offlineTag = meta.offlineCache ? `<span class="nb-badge warn">离线缓存</span>` : "";
+        const ig = meta.integrity;
+        let lockTag = "";
+        if (ig?.locked) {
+          const rej = Number(ig.rejectedRows) || 0;
+          const delCnt = Array.isArray(ig.deleteDetectedMachines) ? ig.deleteDetectedMachines.length : 0;
+          if (rej > 0 || delCnt > 0) {
+            const parts = [];
+            if (rej > 0) parts.push(`已拦截 ${rej} 条外部篡改记录（未计入）`);
+            if (delCnt > 0) parts.push(`检测到 ${ig.deleteDetectedMachines.join("、")} 疑似外部删改`);
+            lockTag = `<span class="nb-badge danger" title="${esc(parts.join("；"))}">${esc(parts[0])}</span>`;
+          } else {
+            lockTag = `<span class="nb-badge ok" title="已启用 HMAC-SHA256 逐行验签${ig.triggersActive ? " + 数据库写锁触发器" : ""}">防篡改已锁</span>`;
+          }
+        }
         const scopeTag = cloudDbScope.startsWith("machine:") ? "单机筛选" : `已合并 ${meta.machineCount} 台设备`;
-        strip.innerHTML = `<div class="nb-cloud-chips"><span class="nb-muted">${esc(scopeTag)}</span>${chips}</div><div class="nb-inline-controls" style="gap:6px;">${offlineTag}<span class="nb-muted">同步于 ${esc(fmtSyncClock(meta.syncedAt || cloudDbState?.lastSyncAt))}</span></div>`;
+        strip.innerHTML = `<div class="nb-cloud-chips"><span class="nb-muted">${esc(scopeTag)}</span>${chips}</div><div class="nb-inline-controls" style="gap:6px;">${lockTag}${offlineTag}<span class="nb-muted">同步于 ${esc(fmtSyncClock(meta.syncedAt || cloudDbState?.lastSyncAt))}</span></div>`;
       } else {
         strip.style.display = "none";
       }
@@ -3613,10 +3723,71 @@
         listEl.style.display = "flex";
         listEl.innerHTML = machines.map((m) => {
           const isMe = m.machineId === st.machineId;
-          return `<div class="nb-cdb-machine-row"><span><b>${esc(m.machineName || m.machineId)}</b>${isMe ? ` <span class="nb-badge ok">本机</span>` : ""} <span class="nb-muted">${esc(m.platform || "")}${m.appVersion ? " · v" + esc(m.appVersion) : ""}</span></span><span class="nb-muted">更新于 ${esc(fmtSyncClock(m.lastSyncAt))}</span></div>`;
+          return `<div class="nb-cdb-machine-row"><span><b>${esc(m.machineName || m.machineId)}</b>${isMe ? ` <span class="nb-badge ok">本机</span>` : ""} <span class="nb-muted">${esc(m.platform || "")}${m.appVersion ? " · v" + esc(m.appVersion) : ""}</span></span><span class="nb-cdb-machine-actions"><span class="nb-muted">更新于 ${esc(fmtSyncClock(m.lastSyncAt))}</span><button type="button" class="nb-btn ghost nb-btn-xs nb-btn-cdb-remove-machine" data-machine-id="${esc(m.machineId)}" data-machine-name="${esc(m.machineName || m.machineId)}" data-is-local="${isMe ? "1" : "0"}" title="通过引力中枢安全移除该设备在云端 4 张表中的所有记录">移除远程</button></span></div>`;
         }).join("");
       } else {
         listEl.style.display = "none";
+      }
+    }
+
+    // 防篡改写锁与验签约束区块
+    const lockBlock = document.getElementById("nb-cdb-lock-block");
+    const lockBadge = document.getElementById("nb-cdb-lock-badge");
+    const lockFp = document.getElementById("nb-cdb-lock-fp");
+    const lockHint = document.getElementById("nb-cdb-lock-hint");
+    const lockBtn = document.getElementById("nb-btn-cdb-lock");
+    const unlockBtn = document.getElementById("nb-btn-cdb-unlock");
+    const copySecBtn = document.getElementById("nb-btn-cdb-copy-secret");
+    if (lockBlock) {
+      lockBlock.style.display = st.configured ? "flex" : "none";
+    }
+    if (st.configured) {
+      const ig = st.integritySummary || {};
+      const locked = Boolean(st.integrityLocked);
+      const rej = Number(ig.rejectedRows) || 0;
+      const delCnt = Array.isArray(ig.deleteDetectedMachines) ? ig.deleteDetectedMachines.length : 0;
+      if (lockBadge) {
+        lockBadge.classList.remove("ok", "warn", "danger");
+        if (!locked) {
+          lockBadge.textContent = "未加锁";
+        } else if (rej > 0 || delCnt > 0) {
+          lockBadge.textContent = rej > 0 ? `已拦截 ${rej} 条篡改` : "检测到外部删改";
+          lockBadge.classList.add("danger");
+        } else {
+          lockBadge.textContent = st.triggersActive ? "已锁死 · 触发器+验签" : "已加锁 · 验签拒收";
+          lockBadge.classList.add("ok");
+        }
+      }
+      if (lockFp) {
+        if (st.integrityFingerprint) {
+          lockFp.style.display = "inline-block";
+          lockFp.textContent = `指纹 #${st.integrityFingerprint}`;
+        } else {
+          lockFp.style.display = "none";
+        }
+      }
+      if (lockHint) {
+        if (!locked) {
+          lockHint.textContent = "点击「封存并开启防篡改锁」将一次性签封现有历史数据并挂上数据库写锁，此后禁止任何外部工具直接增/删/改";
+        } else if (rej > 0 || delCnt > 0) {
+          const warnMsgs = [];
+          if (rej > 0) warnMsgs.push(`已拦截 ${rej} 条未验签/外部手改记录（未计入图 1）`);
+          if (delCnt > 0) warnMsgs.push(`设备「${ig.deleteDetectedMachines.join("、")}」摘要校验异常（疑似外部删行）`);
+          lockHint.textContent = warnMsgs.join(" · ");
+        } else {
+          lockHint.textContent = st.triggersActive
+            ? `已于 ${fmtSyncClock(st.sealedAt || st.lastSyncAt)} 封存锁死：数据库触发器拦截外部写操作，图 1 逐行校验 HMAC-SHA256 签名`
+            : `已启用 HMAC-SHA256 显示层验签锁（未计入外部未签名记录）；可复制只读隔离 SQL 在库级进一步收紧权限`;
+        }
+      }
+      if (lockBtn) {
+        lockBtn.textContent = locked ? "重新封存并刷新写锁" : "封存并开启防篡改锁";
+      }
+      if (unlockBtn) {
+        unlockBtn.style.display = locked ? "inline-flex" : "none";
+      }
+      if (copySecBtn) {
+        copySecBtn.style.display = st.hasIntegritySecret ? "inline-flex" : "none";
       }
     }
   }
@@ -4039,6 +4210,221 @@
         showToast("解绑失败");
       }
     });
+  });
+
+  // 一次性封存现有历史归档并开启数据库写锁触发器 + HMAC 验签
+  document.getElementById("nb-btn-cdb-lock")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const isAlreadyLocked = Boolean(cloudDbState?.integrityLocked);
+    if (isAlreadyLocked && btn.dataset.confirm !== "1") {
+      btn.dataset.confirm = "1";
+      btn.textContent = "确认重新封存?";
+      setTimeout(() => {
+        if (btn.isConnected && btn.dataset.confirm === "1") {
+          delete btn.dataset.confirm;
+          renderCloudDbCard();
+        }
+      }, 3500);
+      return;
+    }
+    delete btn.dataset.confirm;
+    await withButtonSpinner(btn, async () => {
+      try {
+        const secretInput = document.getElementById("nb-cdb-lock-secret");
+        const secret = String(secretInput?.value || "").trim();
+        const j = await apiFetch("/api/suite-cloud-db/lock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(secret ? { secret } : {})
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          if (secretInput) secretInput.value = "";
+          await loadCloudDbState();
+          await refreshTelemetry(false);
+          const sc = j.sealedCounts || {};
+          const trigNote = j.triggersActive
+            ? "数据库写锁触发器已生效"
+            : `验签锁已生效（触发器提示：${j.triggerWarning || "当前账号无 TRIGGER 权限"}）`;
+          showToast(`已封存 ${sc.machines || 0} 台设备 / ${sc.daily || 0} 天数据（指纹 #${j.fingerprint || ""}），${trigNote}`);
+        } else {
+          showToast(`开启防篡改锁失败：${j?.error || "请检查数据库连通性与权限"}`);
+        }
+      } catch {
+        showToast("开启防篡改锁请求失败");
+      }
+    }, { loadingLabel: "封存加锁中..." });
+  });
+
+  // 卸载写锁触发器并关闭严格锁定（二次确认）
+  document.getElementById("nb-btn-cdb-unlock")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (btn.dataset.confirm !== "1") {
+      btn.dataset.confirm = "1";
+      btn.textContent = "确认解锁?";
+      setTimeout(() => {
+        if (btn.isConnected && btn.dataset.confirm === "1") {
+          delete btn.dataset.confirm;
+          btn.textContent = "解锁";
+        }
+      }, 3500);
+      return;
+    }
+    delete btn.dataset.confirm;
+    btn.textContent = "解锁";
+    await withButtonSpinner(btn, async () => {
+      try {
+        const j = await apiFetch("/api/suite-cloud-db/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dropTriggers: true })
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          await loadCloudDbState();
+          await refreshTelemetry(false);
+          showToast("已卸载数据库写锁触发器并关闭严格验签锁");
+        } else {
+          showToast(`解锁失败：${j?.error || "请检查数据库连接"}`);
+        }
+      } catch {
+        showToast("解锁请求失败");
+      }
+    }, { loadingLabel: "解锁中..." });
+  });
+
+  // 复制防篡改锁口令供第二台设备同步使用
+  document.getElementById("nb-btn-cdb-copy-secret")?.addEventListener("click", async () => {
+    try {
+      const j = await apiFetch("/api/suite-cloud-db/lock-secret", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "export" })
+      }).then((r) => r.json());
+      if (!j?.ok || !j.secret) {
+        showToast(j?.error || "获取锁口令失败");
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(j.secret);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = j.secret;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast(`已复制防篡改锁口令（指纹 #${j.fingerprint || ""}），粘贴到另一台设备的「多机口令」栏即可互认`);
+    } catch {
+      showToast("复制锁口令失败");
+    }
+  });
+
+  // 应用多机共享防篡改锁口令（不重签远端数据，仅配置本机验签/写锁凭证）
+  document.getElementById("nb-btn-cdb-apply-secret")?.addEventListener("click", async (e) => {
+    const input = document.getElementById("nb-cdb-lock-secret");
+    const secret = String(input?.value || "").trim();
+    if (!secret || secret.length < 8) {
+      showToast("请输入至少 8 位防篡改锁口令");
+      return;
+    }
+    await withButtonSpinner(e.currentTarget, async () => {
+      try {
+        const j = await apiFetch("/api/suite-cloud-db/lock-secret", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ secret })
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          if (input) input.value = "";
+          await loadCloudDbState();
+          await refreshTelemetry(true);
+          showToast(`已保存多机防篡改锁口令（指纹 #${j.fingerprint || ""}）并重新验签`);
+        } else {
+          showToast(`应用口令失败：${j?.error || "口令无效"}`);
+        }
+      } catch {
+        showToast("应用锁口令请求失败");
+      }
+    }, { loadingLabel: "应用中" });
+  });
+
+  // 复制只读权限隔离 SQL
+  document.getElementById("nb-btn-cdb-copy-lock-sql")?.addEventListener("click", async () => {
+    const dialect = document.getElementById("nb-cdb-ddl-dialect")?.value || cloudDbState?.dialect || "mysql";
+    try {
+      const j = await apiFetch(`/api/suite-cloud-db/lock-sql?dialect=${encodeURIComponent(dialect)}`, { method: "GET" }).then((r) => r.json());
+      if (!j?.ok || !j.sql) {
+        showToast("获取只读隔离 SQL 失败");
+        return;
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(j.sql);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = j.sql;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      showToast(`已复制 ${dialect.toUpperCase()} 只读账号与最小权限隔离 SQL`);
+    } catch {
+      showToast("复制只读隔离 SQL 失败");
+    }
+  });
+
+  // 中枢内「移除远程设备」（唯一合法删除入口，二次确认防误点）
+  document.getElementById("nb-cdb-machines-list")?.addEventListener("click", async (e) => {
+    const btn = e.target?.closest?.(".nb-btn-cdb-remove-machine");
+    if (!btn) return;
+    const machineId = String(btn.dataset.machineId || "").trim();
+    const machineName = String(btn.dataset.machineName || machineId);
+    const isLocal = btn.dataset.isLocal === "1";
+    if (!machineId) return;
+    if (btn.dataset.confirm !== "1") {
+      btn.dataset.confirm = "1";
+      btn.textContent = "确认移除?";
+      btn.classList.add("nb-btn-danger-ghost");
+      setTimeout(() => {
+        if (btn.isConnected && btn.dataset.confirm === "1") {
+          delete btn.dataset.confirm;
+          btn.textContent = "移除远程";
+          btn.classList.remove("nb-btn-danger-ghost");
+        }
+      }, 3500);
+      return;
+    }
+    delete btn.dataset.confirm;
+    await withButtonSpinner(btn, async () => {
+      try {
+        const j = await apiFetch("/api/suite-cloud-db/remove-machine", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ machineId })
+        }).then((r) => r.json());
+        if (j && j.ok) {
+          if (cloudDbScope === `machine:${machineId}`) {
+            cloudDbScope = "merged";
+            lsSet("nb.cloud.scope", "merged");
+          }
+          await loadCloudDbState();
+          await refreshTelemetry(false);
+          showToast(
+            isLocal
+              ? `已移除本机「${machineName}」在云端的旧记录（关闭自动同步前，下次同步会重新上传本机实时数据）`
+              : `已从云端 4 张表永久移除远端设备「${machineName}」并更新统计图表`
+          );
+        } else {
+          showToast(`移除远程设备失败：${j?.error || "请检查数据库连接与锁口令"}`);
+        }
+      } catch {
+        showToast("移除远程设备请求失败");
+      }
+    }, { loadingLabel: "移除中..." });
   });
 
   document.getElementById("nb-projects-scope-seg")?.querySelectorAll("button").forEach((btn) => {
