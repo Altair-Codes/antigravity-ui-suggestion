@@ -2901,15 +2901,43 @@ export async function sealAndLockCloudDb(parsedCfg, {
   }
 }
 
-export async function unlockCloudDb(parsedCfg, {
+/**
+ * 仅重装数据库写锁触发器（绝不替任何外部未签名/篡改行补签，杜绝补签后门）
+ */
+export async function rearmWriteLockTriggers(parsedCfg, {
   prefix = DEFAULT_TABLE_PREFIX,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  integritySecret = ""
 } = {}) {
+  const secret = String(integritySecret || "").trim();
+  if (!secret || secret.length < 8) {
+    throw new Error("缺少有效的防篡改锁口令，无法刷新写锁触发器");
+  }
+  const p = sanitizePrefix(prefix);
+  const dialect = parsedCfg.dialect;
+  const token = deriveWriteLockToken(secret);
+  const client = await openCloudDbClient(parsedCfg, timeoutMs);
+  try {
+    await ensureCloudSchema(client, dialect, p, { ensureComments: false });
+    const res = await installWriteLockTriggers(client, dialect, p, token);
+    return { ok: true, dialect, triggersActive: true, triggerCount: res.triggerCount || 0 };
+  } finally {
+    await client.close();
+  }
+}
+
+/**
+ * 只读探查云端库是否已存在被其他设备签名的记录（防止第二台新设备未配口令时误覆写云端锁）
+ */
+async function inspectCloudLockPresence(parsedCfg, { prefix = DEFAULT_TABLE_PREFIX, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   const p = sanitizePrefix(prefix);
   const client = await openCloudDbClient(parsedCfg, timeoutMs);
   try {
-    await dropWriteLockTriggers(client, parsedCfg.dialect, p);
-    return { ok: true, dialect: parsedCfg.dialect };
+    await ensureCloudSchema(client, parsedCfg.dialect, p, { ensureComments: false });
+    const rows = await client.query(`SELECT machine_id, row_sig FROM ${p}machines`);
+    const list = Array.isArray(rows) ? rows : [];
+    const signedCount = list.filter((r) => String(r.row_sig || "").trim().length >= 32).length;
+    return { totalMachines: list.length, signedCount };
   } finally {
     await client.close();
   }
@@ -3516,7 +3544,8 @@ export function createCloudDbSyncManager({
       autoSync: raw.autoSync !== false,
       tablePrefix: sanitizePrefix(raw.tablePrefix || DEFAULT_TABLE_PREFIX),
       lastSyncAt: safeInt(raw.lastSyncAt || lastSyncAt),
-      integrityLocked: Boolean(raw.integrityLocked),
+      // 防篡改锁默认强制常驻启用，禁止关闭或解锁
+      integrityLocked: true,
       triggersActive: Boolean(raw.triggersActive),
       sealedAt: safeInt(raw.sealedAt || 0)
     };
@@ -3565,15 +3594,16 @@ export function createCloudDbSyncManager({
     } catch {}
 
     let machines = Array.isArray(cached?.machines) ? cached.machines : [];
+    const lockedActive = Boolean(parsed);
     let integritySummary = {
-      locked: Boolean(cfg.integrityLocked),
+      locked: lockedActive,
       verifiedRows: 0,
       rejectedRows: 0,
       tamperedMachines: [],
       deleteDetectedMachines: [],
       triggersActive: Boolean(cfg.triggersActive)
     };
-    if (cfg.integrityLocked && integritySecret && cached) {
+    if (lockedActive && integritySecret && cached) {
       const check = verifyCloudDatasetIntegrity(cached, integritySecret, { localMachineId: cfg.machineId });
       machines = check.machines;
       integritySummary = {
@@ -3602,7 +3632,7 @@ export function createCloudDbSyncManager({
         appVersion: m.appVersion,
         lastSyncAt: m.lastSyncAt
       })),
-      integrityLocked: Boolean(cfg.integrityLocked),
+      integrityLocked: lockedActive,
       hasIntegritySecret: Boolean(integritySecret),
       integrityFingerprint: integritySecret ? computeSecretFingerprint(integritySecret) : "",
       triggersActive: Boolean(cfg.triggersActive),
@@ -3623,21 +3653,26 @@ export function createCloudDbSyncManager({
         ? sanitizePrefix(patch.tablePrefix)
         : cur.tablePrefix,
       lastSyncAt: cur.lastSyncAt,
-      integrityLocked: typeof patch.integrityLocked === "boolean" ? patch.integrityLocked : cur.integrityLocked,
+      integrityLocked: true,
       triggersActive: cur.triggersActive,
       sealedAt: cur.sealedAt
     };
 
     if (patch.clearUrl === true) {
       saveSecrets({ databaseUrl: "" });
-      next.integrityLocked = false;
       next.triggersActive = false;
+      next.sealedAt = 0;
       lastError = "";
     } else if (typeof patch.databaseUrl === "string") {
       const trimmed = patch.databaseUrl.trim();
       if (trimmed) {
         parseDatabaseUrl(trimmed); // 校验格式，非法直接抛错
+        const prevUrl = loadSecretUrl();
         saveSecrets({ databaseUrl: trimmed });
+        if (trimmed !== prevUrl) {
+          next.sealedAt = 0;
+          next.triggersActive = false;
+        }
         lastError = "";
       }
     }
@@ -3648,13 +3683,65 @@ export function createCloudDbSyncManager({
         throw new Error("防篡改锁口令长度不能少于 8 位");
       }
       saveSecrets({ integritySecret: trimmedSecret });
-      if (patch.integrityLocked === undefined) {
-        next.integrityLocked = true;
-      }
     }
 
     writeJsonSafe(cfgPath, next);
     return getState();
+  }
+
+  /**
+   * 强制默认开启防篡改锁的自动引导逻辑：
+   * - 云端尚无任何已签名设备：自动生成 32 位防伪口令、一次性封存现有全部记录并挂上数据库写锁触发器；
+   * - 云端已被其他设备锁定而本机未配口令：严格阻断写入并提示填入第一台设备的共享锁口令，绝不覆写云端锁。
+   */
+  async function ensureDefaultIntegrityLock(parsed, cfg) {
+    let secret = loadIntegritySecret();
+    if (!secret) {
+      const probe = await inspectCloudLockPresence(parsed, { prefix: cfg.tablePrefix });
+      if (probe.signedCount > 0) {
+        throw new Error("检测到云端数据库已由其他设备启用防篡改锁，请从第一台设备点「复制锁口令」并粘贴到本机「多机口令」应用后再同步");
+      }
+      secret = crypto.randomBytes(16).toString("hex");
+      saveSecrets({ integritySecret: secret });
+      const sealRes = await sealAndLockCloudDb(parsed, {
+        prefix: cfg.tablePrefix,
+        integritySecret: secret,
+        installTriggers: true
+      });
+      writeJsonSafe(cfgPath, {
+        ...loadCfg(),
+        integrityLocked: true,
+        triggersActive: Boolean(sealRes.triggersActive),
+        sealedAt: sealRes.sealedAt
+      });
+      return { secret, autoSealed: true, triggersActive: Boolean(sealRes.triggersActive) };
+    }
+
+    if (!cfg.sealedAt) {
+      const probe = await inspectCloudLockPresence(parsed, { prefix: cfg.tablePrefix });
+      if (probe.signedCount === 0) {
+        const sealRes = await sealAndLockCloudDb(parsed, {
+          prefix: cfg.tablePrefix,
+          integritySecret: secret,
+          installTriggers: true
+        });
+        writeJsonSafe(cfgPath, {
+          ...loadCfg(),
+          integrityLocked: true,
+          triggersActive: Boolean(sealRes.triggersActive),
+          sealedAt: sealRes.sealedAt
+        });
+        return { secret, autoSealed: true, triggersActive: Boolean(sealRes.triggersActive) };
+      }
+      // 第二台设备已填入共享口令，直接认可云端既有封存状态，绝不重签云端外部记录
+      writeJsonSafe(cfgPath, {
+        ...loadCfg(),
+        integrityLocked: true,
+        triggersActive: true,
+        sealedAt: Date.now()
+      });
+    }
+    return { secret, autoSealed: false, triggersActive: Boolean(loadCfg().triggersActive) };
   }
 
   async function testConnection(override = {}) {
@@ -3691,8 +3778,9 @@ export function createCloudDbSyncManager({
     inflightSyncPromise = (async () => {
       try {
         const parsed = parseDatabaseUrl(rawUrl);
+        // 强制默认开启并引导防篡改锁（首次自动封存历史数据并挂写锁触发器，多机冲突安全拦截）
+        const lockBoot = await ensureDefaultIntegrityLock(parsed, cfg);
         const localOv = override.localOverview || (typeof getLocalOverview === "function" ? getLocalOverview(false) : null);
-        const integritySecret = loadIntegritySecret();
         const res = await runCloudSyncOnce(parsed, localOv, {
           machineId: cfg.machineId,
           machineName: cfg.machineName,
@@ -3700,13 +3788,13 @@ export function createCloudDbSyncManager({
           appVersion
         }, {
           prefix: cfg.tablePrefix,
-          integritySecret
+          integritySecret: lockBoot.secret
         });
         lastSyncAt = res.syncedAt;
         lastError = "";
         lastUploadCounts = res.uploaded;
         const latestCfg = loadCfg();
-        writeJsonSafe(cfgPath, { ...latestCfg, lastSyncAt: res.syncedAt });
+        writeJsonSafe(cfgPath, { ...latestCfg, lastSyncAt: res.syncedAt, integrityLocked: true });
         writeJsonSafe(cachePath, res.dataset);
 
         const stateAfter = getState();
@@ -3716,6 +3804,7 @@ export function createCloudDbSyncManager({
           serverVersion: res.serverVersion,
           syncedAt: res.syncedAt,
           uploaded: res.uploaded,
+          autoSealed: lockBoot.autoSealed,
           machineCount: stateAfter.machines.length,
           machines: stateAfter.machines,
           integrity: stateAfter.integritySummary
@@ -3732,67 +3821,33 @@ export function createCloudDbSyncManager({
   }
 
   /**
-   * 一次性封存现有全部云端历史记录 + 签名 + 安装数据库写锁触发器
+   * 仅刷新重装数据库写锁触发器（绝不给外部未签名/篡改行补签）
    */
-  async function lockAndSeal(opts = {}) {
+  async function rearmTriggers() {
     const cfg = loadCfg();
     const rawUrl = loadSecretUrl();
     if (!rawUrl) {
-      return { ok: false, error: "请先保存数据库连接串后再开启防篡改锁" };
+      return { ok: false, error: "请先保存数据库连接串" };
     }
     try {
       const parsed = parseDatabaseUrl(rawUrl);
-      const prevSecret = loadIntegritySecret();
-      let nextSecret = typeof opts.secret === "string" && opts.secret.trim()
-        ? opts.secret.trim()
-        : (prevSecret || crypto.randomBytes(16).toString("hex"));
-      if (nextSecret.length < 8) {
-        return { ok: false, error: "防篡改锁口令长度不能少于 8 位" };
-      }
-      saveSecrets({ integritySecret: nextSecret });
-
-      const sealRes = await sealAndLockCloudDb(parsed, {
+      const lockBoot = await ensureDefaultIntegrityLock(parsed, cfg);
+      const res = await rearmWriteLockTriggers(parsed, {
         prefix: cfg.tablePrefix,
-        integritySecret: nextSecret,
-        previousSecret: prevSecret,
-        installTriggers: opts.installTriggers !== false
+        integritySecret: lockBoot.secret
       });
-
       writeJsonSafe(cfgPath, {
-        ...cfg,
+        ...loadCfg(),
         integrityLocked: true,
-        triggersActive: Boolean(sealRes.triggersActive),
-        sealedAt: sealRes.sealedAt
+        triggersActive: Boolean(res.triggersActive)
       });
-
-      // 封存后立即同步一次刷新本地缓存
-      const syncRes = await syncNow();
       return {
         ok: true,
-        ...sealRes,
-        fingerprint: computeSecretFingerprint(nextSecret),
-        synced: Boolean(syncRes?.ok),
+        triggersActive: Boolean(res.triggersActive),
+        triggerCount: res.triggerCount || 0,
+        fingerprint: computeSecretFingerprint(lockBoot.secret),
         state: getState()
       };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  }
-
-  async function unlockIntegrity(opts = {}) {
-    const cfg = loadCfg();
-    const rawUrl = loadSecretUrl();
-    try {
-      if (rawUrl && opts.dropTriggers !== false) {
-        const parsed = parseDatabaseUrl(rawUrl);
-        await unlockCloudDb(parsed, { prefix: cfg.tablePrefix });
-      }
-      writeJsonSafe(cfgPath, {
-        ...cfg,
-        integrityLocked: false,
-        triggersActive: false
-      });
-      return { ok: true, state: getState() };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
@@ -3801,7 +3856,7 @@ export function createCloudDbSyncManager({
   function manageIntegritySecret(opts = {}) {
     if (opts.action === "export") {
       const secret = loadIntegritySecret();
-      if (!secret) return { ok: false, error: "尚未生成防篡改锁口令，请先点击「封存并开启防篡改锁」" };
+      if (!secret) return { ok: false, error: "尚未生成防篡改锁口令，请先点击「立即同步」自动初始化写锁" };
       return { ok: true, secret, fingerprint: computeSecretFingerprint(secret) };
     }
     if (typeof opts.secret === "string" && opts.secret.trim()) {
@@ -3811,7 +3866,8 @@ export function createCloudDbSyncManager({
       }
       saveSecrets({ integritySecret: trimmed });
       const cur = loadCfg();
-      writeJsonSafe(cfgPath, { ...cur, integrityLocked: true });
+      writeJsonSafe(cfgPath, { ...cur, integrityLocked: true, sealedAt: 0 });
+      lastError = "";
       return { ok: true, fingerprint: computeSecretFingerprint(trimmed), state: getState() };
     }
     return { ok: false, error: "无效的锁口令操作" };
@@ -3890,7 +3946,7 @@ export function createCloudDbSyncManager({
       localMachineId: cfg.machineId,
       localMachineName: cfg.machineName,
       offlineCache: Boolean(lastError),
-      integrityLocked: Boolean(cfg.integrityLocked),
+      integrityLocked: true,
       integritySecret: loadIntegritySecret(),
       triggersActive: Boolean(cfg.triggersActive)
     });
@@ -3931,8 +3987,7 @@ export function createCloudDbSyncManager({
     syncNow,
     syncIfStale,
     getMergedOverview,
-    lockAndSeal,
-    unlockIntegrity,
+    rearmTriggers,
     manageIntegritySecret,
     removeRemoteMachine,
     getDdl: (dialect) => {

@@ -3730,31 +3730,30 @@
       }
     }
 
-    // 防篡改写锁与验签约束区块
+    // 防篡改写锁与验签约束区块（默认强制常驻启用，不提供关闭/解锁开关）
     const lockBlock = document.getElementById("nb-cdb-lock-block");
     const lockBadge = document.getElementById("nb-cdb-lock-badge");
     const lockFp = document.getElementById("nb-cdb-lock-fp");
     const lockHint = document.getElementById("nb-cdb-lock-hint");
-    const lockBtn = document.getElementById("nb-btn-cdb-lock");
-    const unlockBtn = document.getElementById("nb-btn-cdb-unlock");
     const copySecBtn = document.getElementById("nb-btn-cdb-copy-secret");
     if (lockBlock) {
       lockBlock.style.display = st.configured ? "flex" : "none";
     }
     if (st.configured) {
       const ig = st.integritySummary || {};
-      const locked = Boolean(st.integrityLocked);
+      const hasSecret = Boolean(st.hasIntegritySecret);
       const rej = Number(ig.rejectedRows) || 0;
       const delCnt = Array.isArray(ig.deleteDetectedMachines) ? ig.deleteDetectedMachines.length : 0;
       if (lockBadge) {
         lockBadge.classList.remove("ok", "warn", "danger");
-        if (!locked) {
-          lockBadge.textContent = "未加锁";
+        if (!hasSecret) {
+          lockBadge.textContent = st.lastError && st.lastError.includes("多机口令") ? "待填入多机口令" : "首次同步自动封存";
+          lockBadge.classList.add("warn");
         } else if (rej > 0 || delCnt > 0) {
-          lockBadge.textContent = rej > 0 ? `已拦截 ${rej} 条篡改` : "检测到外部删改";
+          lockBadge.textContent = rej > 0 ? `已拦截 ${rej} 条外部篡改` : "检测到外部删改";
           lockBadge.classList.add("danger");
         } else {
-          lockBadge.textContent = st.triggersActive ? "已锁死 · 触发器+验签" : "已加锁 · 验签拒收";
+          lockBadge.textContent = st.triggersActive ? "常驻锁死 · 触发器+验签" : "常驻保护 · 验签拒收";
           lockBadge.classList.add("ok");
         }
       }
@@ -3767,8 +3766,8 @@
         }
       }
       if (lockHint) {
-        if (!locked) {
-          lockHint.textContent = "点击「封存并开启防篡改锁」将一次性签封现有历史数据并挂上数据库写锁，此后禁止任何外部工具直接增/删/改";
+        if (!hasSecret) {
+          lockHint.textContent = "首次点击「立即同步」会自动封存历史数据并挂载数据库写锁触发器；若是第二台电脑，请先粘贴第一台设备的锁口令";
         } else if (rej > 0 || delCnt > 0) {
           const warnMsgs = [];
           if (rej > 0) warnMsgs.push(`已拦截 ${rej} 条未验签/外部手改记录（未计入图 1）`);
@@ -3776,18 +3775,12 @@
           lockHint.textContent = warnMsgs.join(" · ");
         } else {
           lockHint.textContent = st.triggersActive
-            ? `已于 ${fmtSyncClock(st.sealedAt || st.lastSyncAt)} 封存锁死：数据库触发器拦截外部写操作，图 1 逐行校验 HMAC-SHA256 签名`
-            : `已启用 HMAC-SHA256 显示层验签锁（未计入外部未签名记录）；可复制只读隔离 SQL 在库级进一步收紧权限`;
+            ? `已于 ${fmtSyncClock(st.sealedAt || st.lastSyncAt)} 自动封存并常驻锁死：外部工具无法直接增删改，图 1 逐行校验 HMAC-SHA256 签名`
+            : `已常驻启用 HMAC-SHA256 显示层验签锁（未计入外部未签名记录）；可点击「刷新写锁触发器」或复制只读隔离 SQL 加固权限`;
         }
       }
-      if (lockBtn) {
-        lockBtn.textContent = locked ? "重新封存并刷新写锁" : "封存并开启防篡改锁";
-      }
-      if (unlockBtn) {
-        unlockBtn.style.display = locked ? "inline-flex" : "none";
-      }
       if (copySecBtn) {
-        copySecBtn.style.display = st.hasIntegritySecret ? "inline-flex" : "none";
+        copySecBtn.style.display = hasSecret ? "inline-flex" : "none";
       }
     }
   }
@@ -4212,83 +4205,26 @@
     });
   });
 
-  // 一次性封存现有历史归档并开启数据库写锁触发器 + HMAC 验签
-  document.getElementById("nb-btn-cdb-lock")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    const isAlreadyLocked = Boolean(cloudDbState?.integrityLocked);
-    if (isAlreadyLocked && btn.dataset.confirm !== "1") {
-      btn.dataset.confirm = "1";
-      btn.textContent = "确认重新封存?";
-      setTimeout(() => {
-        if (btn.isConnected && btn.dataset.confirm === "1") {
-          delete btn.dataset.confirm;
-          renderCloudDbCard();
-        }
-      }, 3500);
-      return;
-    }
-    delete btn.dataset.confirm;
-    await withButtonSpinner(btn, async () => {
+  // 仅刷新重装数据库写锁触发器（绝不替外部篡改数据补签，无解锁后门）
+  document.getElementById("nb-btn-cdb-rearm")?.addEventListener("click", async (e) => {
+    await withButtonSpinner(e.currentTarget, async () => {
       try {
-        const secretInput = document.getElementById("nb-cdb-lock-secret");
-        const secret = String(secretInput?.value || "").trim();
-        const j = await apiFetch("/api/suite-cloud-db/lock", {
+        const j = await apiFetch("/api/suite-cloud-db/rearm-triggers", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(secret ? { secret } : {})
-        }).then((r) => r.json());
-        if (j && j.ok) {
-          if (secretInput) secretInput.value = "";
-          await loadCloudDbState();
-          await refreshTelemetry(false);
-          const sc = j.sealedCounts || {};
-          const trigNote = j.triggersActive
-            ? "数据库写锁触发器已生效"
-            : `验签锁已生效（触发器提示：${j.triggerWarning || "当前账号无 TRIGGER 权限"}）`;
-          showToast(`已封存 ${sc.machines || 0} 台设备 / ${sc.daily || 0} 天数据（指纹 #${j.fingerprint || ""}），${trigNote}`);
-        } else {
-          showToast(`开启防篡改锁失败：${j?.error || "请检查数据库连通性与权限"}`);
-        }
-      } catch {
-        showToast("开启防篡改锁请求失败");
-      }
-    }, { loadingLabel: "封存加锁中..." });
-  });
-
-  // 卸载写锁触发器并关闭严格锁定（二次确认）
-  document.getElementById("nb-btn-cdb-unlock")?.addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    if (btn.dataset.confirm !== "1") {
-      btn.dataset.confirm = "1";
-      btn.textContent = "确认解锁?";
-      setTimeout(() => {
-        if (btn.isConnected && btn.dataset.confirm === "1") {
-          delete btn.dataset.confirm;
-          btn.textContent = "解锁";
-        }
-      }, 3500);
-      return;
-    }
-    delete btn.dataset.confirm;
-    btn.textContent = "解锁";
-    await withButtonSpinner(btn, async () => {
-      try {
-        const j = await apiFetch("/api/suite-cloud-db/unlock", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dropTriggers: true })
+          body: JSON.stringify({})
         }).then((r) => r.json());
         if (j && j.ok) {
           await loadCloudDbState();
           await refreshTelemetry(false);
-          showToast("已卸载数据库写锁触发器并关闭严格验签锁");
+          showToast(`已刷新数据库写锁触发器（共 ${j.triggerCount || 0} 个 · 指纹 #${j.fingerprint || ""}）`);
         } else {
-          showToast(`解锁失败：${j?.error || "请检查数据库连接"}`);
+          showToast(`刷新写锁触发器失败：${j?.error || "请检查数据库连通性与 TRIGGER 权限"}`);
         }
       } catch {
-        showToast("解锁请求失败");
+        showToast("刷新写锁触发器请求失败");
       }
-    }, { loadingLabel: "解锁中..." });
+    }, { loadingLabel: "刷新中..." });
   });
 
   // 复制防篡改锁口令供第二台设备同步使用

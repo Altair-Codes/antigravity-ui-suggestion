@@ -649,6 +649,16 @@ test("Real SQLite multi-machine sync is strictly idempotent, merges projects/acc
       assert.equal(st.mode & 0o777, 0o600, "cloud-db-secret.json must be chmod 0600");
     }
 
+    // 首次同步自动默认生成口令并封存加锁；第二台未配口令设备必须被安全拦截，填入同口令后立即正常多机同步
+    const rMacInit = await macMgr.syncNow();
+    assert.equal(rMacInit.ok, true, `mac init sync failed: ${rMacInit.error}`);
+    assert.equal(rMacInit.autoSealed, true, "first sync must auto-seal and lock by default");
+    const unauthWin = await winMgr.syncNow();
+    assert.equal(unauthWin.ok, false, "second device without shared lock secret must be rejected");
+    assert.match(unauthWin.error, /已由其他设备启用防篡改锁/);
+    const sharedSecret = macMgr.manageIntegritySecret({ action: "export" }).secret;
+    winMgr.manageIntegritySecret({ secret: sharedSecret });
+
     // 两台机器各自同步 3 次，验证严格幂等（零重复叠加）
     for (let i = 0; i < 3; i++) {
       const r1 = await macMgr.syncNow();
@@ -784,7 +794,11 @@ test("Sidecar /api/suite-cloud-db routes wire cleanly and never leak raw credent
     assert.equal(ovRes.ok, true);
     assert.equal(ovRes.data.timeRangeSeries[0].inputTok, 4000);
 
-    // 模拟另一台设备远程写入共享数据库，再通过 ?refresh=1 拉取，全部统计图底层数据应即时包含两台设备合并值
+    const postLockSecret = routes.get("POST /api/suite-cloud-db/lock-secret");
+    const exportedSecret = postLockSecret({ action: "export" }).secret;
+    assert.ok(exportedSecret && exportedSecret.length >= 16, "first sync must auto-generate default integrity secret");
+
+    // 模拟另一台设备填入共享口令后远程写入共享数据库，再通过 ?refresh=1 拉取，全部统计图底层数据应即时包含两台设备合并值
     const peerDir = path.join(tmpRoot, "peer-data");
     fs.mkdirSync(peerDir, { recursive: true });
     const peerMgr = createCloudDbSyncManager({
@@ -795,8 +809,9 @@ test("Sidecar /api/suite-cloud-db routes wire cleanly and never leak raw credent
     });
     try {
       peerMgr.saveConfig({ machineName: "家里主机", databaseUrl: dbPath });
+      peerMgr.manageIntegritySecret({ secret: exportedSecret });
       const ps = await peerMgr.syncNow();
-      assert.equal(ps.ok, true);
+      assert.equal(ps.ok, true, `peer sync failed: ${ps.error}`);
     } finally {
       peerMgr.close();
     }
@@ -985,7 +1000,7 @@ test("Legacy SQLite, MySQL, and PostgreSQL schemas automatically migrate BIGINT 
   }
 });
 
-test("Integrity write-lock triggers block external SQL writes, HMAC display verification rejects forged/tampered rows, and removeRemoteMachine deletes safely", async () => {
+test("Default mandatory write-lock auto-seals on first sync, blocks external SQL writes & unauthenticated peers, rejects tampered rows without unlock backdoor, and supports removeRemoteMachine", async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-cloud-lock-"));
   const dbPath = path.join(tmpRoot, "locked.db");
   const macDir = path.join(tmpRoot, "mac");
@@ -996,24 +1011,21 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
 
   const macMgr = createCloudDbSyncManager({
     dataDir: macDir,
-    appVersion: "2.2.47",
+    appVersion: "2.2.48",
     getLocalOverview: () => makeSampleOverview({ date: "2026-12-28", inTok: 10000, outTok: 2000, cacheRead: 30000 }),
     disableAutoTimer: true
   });
   const winMgr = createCloudDbSyncManager({
     dataDir: winDir,
-    appVersion: "2.2.47",
+    appVersion: "2.2.48",
     getLocalOverview: () => makeSampleOverview({ date: "2026-12-28", inTok: 6000, outTok: 1000, cacheRead: 20000 }),
     disableAutoTimer: true
   });
 
   try {
-    macMgr.saveConfig({ machineName: "公司 Mac", databaseUrl: dbPath });
-    const s0 = await macMgr.syncNow();
-    assert.equal(s0.ok, true);
-
-    // 1. 模拟用户在加锁前手动导入的历史归档设备（未签名）
+    // 1. 模拟用户在首次升级加锁前已经存在于云端的历史归档设备（未签名）
     const extDb = new DatabaseSync(dbPath);
+    for (const ddl of getSchemaStatements("sqlite")) extDb.exec(ddl);
     extDb.exec(`
       INSERT INTO gh_machines (machine_id, machine_name, platform, app_version, last_sync_at, updated_at, row_sig, summary_sig)
       VALUES ('ultra-history-archive', 'Songh-MacBook-pro-M1.local', 'darwin', '2.2.46', '2026-11-09 23:58:12', '2026-11-09 23:58:12', '', '');
@@ -1024,18 +1036,21 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
     `);
     extDb.close();
 
-    // 2. 一次性封存现有历史归档并开启防篡改锁 + 触发器
-    const lockRes = await macMgr.lockAndSeal({ secret: "UltraLock#2026Secret" });
-    assert.equal(lockRes.ok, true, `lockAndSeal failed: ${lockRes.error}`);
-    assert.equal(lockRes.triggersActive, true, "SQLite write-lock triggers must be installed");
-    assert.equal(lockRes.sealedCounts.machines, 2);
+    // 2. 配置后首次 syncNow() 自动默认封存现有历史归档 + 生成防伪口令 + 挂载 12 个数据库写锁触发器（无需用户手动开锁）
+    macMgr.saveConfig({ machineName: "公司 Mac", databaseUrl: dbPath });
+    const s0 = await macMgr.syncNow();
+    assert.equal(s0.ok, true, `auto-seal sync failed: ${s0.error}`);
+    assert.equal(s0.autoSealed, true, "first sync must auto-seal existing history and arm write-lock triggers");
 
-    // 锁口令绝不从 getState 泄露明文
+    // 锁口令绝不从 getState 泄露明文，且 integrityLocked 强制常驻为 true
     const st = macMgr.getState();
+    const exported = macMgr.manageIntegritySecret({ action: "export" });
+    assert.equal(exported.ok, true);
     assert.equal(st.integrityLocked, true);
+    assert.equal(st.triggersActive, true);
     assert.equal(st.hasIntegritySecret, true);
     assert.ok(st.integrityFingerprint.length === 8);
-    assert.ok(!JSON.stringify(st).includes("UltraLock#2026Secret"), "getState must never leak integritySecret");
+    assert.ok(!JSON.stringify(st).includes(exported.secret), "getState must never leak integritySecret");
 
     // 封存后的历史归档应正常展示、0 拦截
     const sealedOv = macMgr.getMergedOverview({ scope: "merged" });
@@ -1064,7 +1079,7 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
       "External DELETE must be blocked by database write-lock trigger"
     );
 
-    // 4. 模拟高权限账号强行拆掉触发器后手动篡改与捏造数据 -> 引力中枢显示层验签必须 100% 拒收！
+    // 4. 模拟高权限账号强行拆掉触发器后手动篡改与捏造数据 -> 引力中枢显示层验签必须 100% 拒收，且刷新写锁触发器绝不替篡改行补签！
     for (const tbl of ["gh_machines", "gh_daily_totals", "gh_hourly_totals", "gh_daily_breakdowns"]) {
       for (const code of ["bi", "bu", "bd"]) {
         hackerDb.exec(`DROP TRIGGER IF EXISTS trg_${tbl}_${code}`);
@@ -1079,44 +1094,42 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
     `);
     hackerDb.close();
 
+    // 刷新写锁触发器只重装触发器，绝不给外部伪造数据补签
+    const rearmRes = await macMgr.rearmTriggers();
+    assert.equal(rearmRes.ok, true);
+    assert.equal(rearmRes.triggersActive, true);
+
     const afterTamperSync = await macMgr.syncNow();
     assert.equal(afterTamperSync.ok, true);
     const tamperedOv = macMgr.getMergedOverview({ scope: "merged" });
-    assert.ok(tamperedOv.data._cloudMeta.integrity.rejectedRows >= 3, "Forged machine & tampered rows must be rejected");
+    assert.ok(tamperedOv.data._cloudMeta.integrity.rejectedRows >= 3, "Forged machine & tampered rows must remain rejected after rearmTriggers");
     assert.ok(!tamperedOv.data._cloudMeta.machines.some((m) => m.machineId === "fake-hacker-pc"), "Forged machine must NOT appear in merged UI");
     assert.ok(!tamperedOv.data.timeRangeSeries.some((r) => r.inputTok >= 777777777), "Tampered/forged tokens must NEVER enter chart totals");
     assert.ok(tamperedOv.data._cloudMeta.integrity.deleteDetectedMachines.includes("Songh-MacBook-pro-M1.local"), "Summary sig mismatch must flag tampered archive");
 
-    // 5. 第二台家里电脑填入同一把防篡改锁口令，也能合法同步写入并被公司电脑验签通过
-    const exported = macMgr.manageIntegritySecret({ action: "export" });
-    assert.equal(exported.ok, true);
-    assert.equal(exported.secret, "UltraLock#2026Secret");
+    // 5. 第二台家里电脑：未填口令被拒，填入同一把防篡改锁口令后正常同步且绝不替 fake-hacker-pc 补签
     winMgr.saveConfig({ machineName: "家里 PC", databaseUrl: dbPath });
+    const blockedWin = await winMgr.syncNow();
+    assert.equal(blockedWin.ok, false, "unauthenticated second device must be blocked from overwriting cloud lock");
+    assert.match(blockedWin.error, /已由其他设备启用防篡改锁/);
+
     const applyRes = winMgr.manageIntegritySecret({ secret: exported.secret });
     assert.equal(applyRes.ok, true);
-
-    // 重新安装写锁触发器（先删掉伪造机模拟干净状态）
-    const rmFake = await macMgr.removeRemoteMachine({ machineId: "fake-hacker-pc" });
-    assert.equal(rmFake.ok, true);
-    const reLock = await macMgr.lockAndSeal({ secret: exported.secret });
-    assert.equal(reLock.ok, true);
-    assert.equal(reLock.triggersActive, true);
-
-    // 家里 PC 携带同口令在写锁触发器开启状态下也能正常同步！
     const winSync = await winMgr.syncNow();
     assert.equal(winSync.ok, true, `winMgr with shared lock secret must sync cleanly: ${winSync.error}`);
+
+    // 6. 通过引力中枢「移除远程设备」在写锁开启状态下合法删除 fake-hacker-pc 与 ultra-history-archive
+    const rmFake = await macMgr.removeRemoteMachine({ machineId: "fake-hacker-pc" });
+    assert.equal(rmFake.ok, true);
+    const rmArchive = await macMgr.removeRemoteMachine({ machineId: "ultra-history-archive" });
+    assert.equal(rmArchive.ok, true, `removeRemoteMachine failed: ${rmArchive.error}`);
+
     const macPull = await macMgr.syncNow();
     assert.equal(macPull.ok, true);
-    const collabOv = macMgr.getMergedOverview({ scope: "merged" });
-    assert.equal(collabOv.data._cloudMeta.integrity.rejectedRows, 0);
-    assert.equal(collabOv.data._cloudMeta.machineCount, 3, "mac + archive + win should all verify cleanly");
-
-    // 6. 通过引力中枢「移除远程设备」在写锁开启状态下合法删除 ultra-history-archive
-    const rmRes = await macMgr.removeRemoteMachine({ machineId: "ultra-history-archive" });
-    assert.equal(rmRes.ok, true, `removeRemoteMachine failed: ${rmRes.error}`);
-    const afterRm = macMgr.getMergedOverview({ scope: "merged" });
-    assert.equal(afterRm.data._cloudMeta.machineCount, 2);
-    assert.ok(!afterRm.data._cloudMeta.machines.some((m) => m.machineId === "ultra-history-archive"));
+    const cleanOv = macMgr.getMergedOverview({ scope: "merged" });
+    assert.equal(cleanOv.data._cloudMeta.integrity.rejectedRows, 0);
+    assert.equal(cleanOv.data._cloudMeta.machineCount, 2, "only mac + win should remain cleanly verified");
+    assert.ok(!cleanOv.data._cloudMeta.machines.some((m) => m.machineId === "ultra-history-archive"));
 
     // 删完后写锁依然牢牢生效，外部工具无法再重新插回
     const checkLockedDb = new DatabaseSync(dbPath);
@@ -1161,7 +1174,7 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
   assert.ok(getDbPrivilegeIsolationSql("mysql").includes("ag_readonly") && getDbPrivilegeIsolationSql("mysql").includes("ag_sync"));
   assert.ok(getDbPrivilegeIsolationSql("postgres").includes("ag_readonly") && getDbPrivilegeIsolationSql("postgres").includes("ag_sync"));
 
-  // 8. 验证 Sidecar 新增锁与远端移除路由 + 前端「全部」时间按钮与防篡改锁 UI 契约
+  // 8. 验证 Sidecar 路由严格无解锁后门 + 前端常驻锁 UI 与「全部」时间按钮契约
   const routeTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ag-lock-routes-"));
   const ext = initSuiteExtensions({
     dataDir: routeTmp,
@@ -1172,17 +1185,19 @@ test("Integrity write-lock triggers block external SQL writes, HMAC display veri
     const routes = new Map();
     ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
     for (const k of [
-      "POST /api/suite-cloud-db/lock",
-      "POST /api/suite-cloud-db/unlock",
+      "POST /api/suite-cloud-db/rearm-triggers",
       "POST /api/suite-cloud-db/lock-secret",
       "POST /api/suite-cloud-db/remove-machine",
       "GET /api/suite-cloud-db/lock-sql"
     ]) {
       assert.ok(routes.has(k), `missing route ${k}`);
     }
+    assert.ok(!routes.has("POST /api/suite-cloud-db/unlock"), "unlock backdoor route must NOT exist");
+    assert.ok(!routes.has("POST /api/suite-cloud-db/lock"), "manual re-seal backdoor route must NOT exist");
     const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
     assert.ok(html.includes('data-range="all"'), "index.html must expose All-Time range button");
-    assert.ok(html.includes("nb-btn-cdb-lock") && html.includes("nb-btn-cdb-copy-lock-sql"), "index.html must expose write-lock UI controls");
+    assert.ok(html.includes("nb-btn-cdb-rearm") && html.includes("nb-btn-cdb-copy-lock-sql"), "index.html must expose mandatory write-lock controls");
+    assert.ok(!html.includes("nb-btn-cdb-unlock"), "index.html must NOT expose an unlock button");
   } finally {
     ext.closeBridge();
     fs.rmSync(routeTmp, { recursive: true, force: true });
