@@ -118,11 +118,11 @@ body {
 }
 
 .nb-logo {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   flex-shrink: 0;
-  padding: 1px;
+  padding: 4px;
   border: 1px solid var(--nb-border);
   background: var(--nb-card-alt, #1a1b1e);
   animation: aiLogoRingSpin 16s steps(60, end) infinite;

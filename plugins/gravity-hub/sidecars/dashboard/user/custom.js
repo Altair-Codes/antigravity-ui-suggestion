@@ -793,18 +793,18 @@ try {
       auraBtn = document.createElement("button");
       auraBtn.id = "ag-suite-aura-btn";
       auraBtn.dataset.v = "4";
-      auraBtn.dataset.nbSuiteV = "5";
+      auraBtn.dataset.nbSuiteV = "6";
       auraBtn.setAttribute("data-ag-no-i18n", "1");
       auraBtn.type = "button";
       auraBtn.title = "打开引力中枢（模型额度池 / 周额度自动切号 / 防幻觉护栏 / Gemini 流光设置）";
-      auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico">✦</span><span>中枢</span>`;
+      auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5C8.58 5.25 10.75 7.42 14.5 8C10.75 8.58 8.58 10.75 8 14.5C7.42 10.75 5.25 8.58 1.5 8C5.25 7.42 7.42 5.25 8 1.5Z"/></svg></span><span>中枢</span>`;
       auraBtn.addEventListener("click", () => window.__ag_open_ext_fn && window.__ag_open_ext_fn("hub"));
-    } else if (auraBtn.dataset.nbSuiteV !== "5") {
+    } else if (auraBtn.dataset.nbSuiteV !== "6") {
       auraBtn.dataset.v = "4";
-      auraBtn.dataset.nbSuiteV = "5";
+      auraBtn.dataset.nbSuiteV = "6";
       auraBtn.setAttribute("data-ag-no-i18n", "1");
       auraBtn.title = "打开引力中枢（模型额度池 / 周额度自动切号 / 防幻觉护栏 / Gemini 流光设置）";
-      auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico">✦</span><span>中枢</span>`;
+      auraBtn.innerHTML = `<span class="ag-suite-ico ag-aura-ico"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5C8.58 5.25 10.75 7.42 14.5 8C10.75 8.58 8.58 10.75 8 14.5C7.42 10.75 5.25 8.58 1.5 8C5.25 7.42 7.42 5.25 8 1.5Z"/></svg></span><span>中枢</span>`;
     } else if (auraBtn.getAttribute("data-ag-no-i18n") !== "1") {
       auraBtn.setAttribute("data-ag-no-i18n", "1");
     }
