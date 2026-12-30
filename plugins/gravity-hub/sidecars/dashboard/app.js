@@ -257,6 +257,120 @@
   const normalizeDarkPreset = (p) => DARK_PRESET_ALIAS[p] || p || "default";
   const normalizeLightPreset = (p) => LIGHT_PRESET_ALIAS[p] || p || "default";
 
+  // 48 套暗夜/日间视觉预设的专属侧栏配色（选中色 & 运行中对话色 + 预览底色，与 custom.css 逐一同步）
+  const SIDEBAR_PRESET_COLORS = {
+    dark: {
+      default:              { sel: "#60a5fa", run: "#f59e0b", sb: "#16171a", fg: "#e3e3e3" },
+      "claude-dark":        { sel: "#d4a87e", run: "#38bdf8", sb: "#1a1918", fg: "#eae6df" },
+      "vintage-dark":       { sel: "#e08262", run: "#2dd4bf", sb: "#12100e", fg: "#e5dec9" },
+      "codex-dark":         { sel: "#3a83f7", run: "#f59e0b", sb: "#181818", fg: "#ffffff" },
+      "gitpulse-dark":      { sel: "#4c9aff", run: "#f59e0b", sb: "#1a1c22", fg: "#eef0f4" },
+      "github-dark":        { sel: "#58a6ff", run: "#e3b341", sb: "#0d1117", fg: "#e6edf3" },
+      "idea-darcula":       { sel: "#6897bb", run: "#e08c3e", sb: "#2b2b2b", fg: "#dfe1e5" },
+      dracula:              { sel: "#bd93f9", run: "#50fa7b", sb: "#21222c", fg: "#f8f8f2" },
+      "sublime-monokai":    { sel: "#66d9ef", run: "#fd971f", sb: "#1e1f1c", fg: "#f8f8f2" },
+      "tokyo-night":        { sel: "#7aa2f7", run: "#e0af68", sb: "#16161e", fg: "#c0caf5" },
+      "one-dark-pro":       { sel: "#61afef", run: "#e5c07b", sb: "#21252b", fg: "#e5e9f0" },
+      "catppuccin-mocha":   { sel: "#89b4fa", run: "#fab387", sb: "#181825", fg: "#cdd6f4" },
+      "nord-dark":          { sel: "#88c0d0", run: "#ebcb8b", sb: "#272c36", fg: "#eceff4" },
+      "gruvbox-dark":       { sel: "#83a598", run: "#fabd2f", sb: "#222424", fg: "#ebdbb2" },
+      "solarized-dark":     { sel: "#268bd2", run: "#cb8a18", sb: "#00212b", fg: "#eee8d5" },
+      "rose-pine":          { sel: "#c4a7e7", run: "#f6c177", sb: "#191724", fg: "#e0def4" },
+      "kanagawa-wave":      { sel: "#7e9cd8", run: "#e6c384", sb: "#16161d", fg: "#dcd7ba" },
+      "everforest-dark":    { sel: "#7fbbb3", run: "#dbbc7f", sb: "#272e33", fg: "#d3c6aa" },
+      "night-owl":          { sel: "#82aaff", run: "#ecc48d", sb: "#01111d", fg: "#d6deeb" },
+      "ayu-mirage":         { sel: "#73d0ff", run: "#ffcc66", sb: "#1a1f29", fg: "#cbccc6" },
+      "material-ocean":     { sel: "#82aaff", run: "#ffcb6b", sb: "#090b10", fg: "#eeffff" },
+      "catppuccin-macchiato": { sel: "#8aadf4", run: "#f5a97f", sb: "#1e2030", fg: "#cad3f5" },
+      "vesper-dark":        { sel: "#ffc799", run: "#99ffe4", sb: "#101010", fg: "#f2f2f2" },
+      "synthwave-84":       { sel: "#36f9f6", run: "#ff7edb", sb: "#201730", fg: "#f8f8f2" }
+    },
+    light: {
+      default:                    { sel: "#1a73e8", run: "#d97706", sb: "#f4f6fa", fg: "#1f1f1f" },
+      "high-contrast":            { sel: "#8a5a2b", run: "#0f766e", sb: "#ebe8e1", fg: "#1f1d1a" },
+      "claude-desktop-purewhite": { sel: "#1a73e8", run: "#d97706", sb: "#eef0f3", fg: "#1f2328" },
+      "codex-light":              { sel: "#2563eb", run: "#d97706", sb: "#fafafa", fg: "#1a1c1f" },
+      "gitpulse-light":           { sel: "#2563eb", run: "#d97706", sb: "#f1f3f6", fg: "#1f2430" },
+      "github-light":             { sel: "#0969da", run: "#bf7000", sb: "#f6f8fa", fg: "#1f2328" },
+      "idea-light":               { sel: "#3574f0", run: "#c27d0e", sb: "#ebecf0", fg: "#1e1f22" },
+      "solarized-light":          { sel: "#268bd2", run: "#cb4b16", sb: "#eee8d5", fg: "#073642" },
+      "one-light":                { sel: "#4078f2", run: "#c18401", sb: "#eaeaea", fg: "#282c34" },
+      "catppuccin-latte":         { sel: "#1e66f5", run: "#df8e1d", sb: "#e6e9ef", fg: "#4c4f69" },
+      "tokyo-night-day":          { sel: "#2e7de9", run: "#b15c00", sb: "#d5d6db", fg: "#3760bf" },
+      "nord-light":               { sel: "#4c74a8", run: "#c27d28", sb: "#e5e9f0", fg: "#2e3440" },
+      "gruvbox-light":            { sel: "#076678", run: "#c96f0c", sb: "#ebdbb2", fg: "#3c3836" },
+      "rose-pine-dawn":           { sel: "#907aa9", run: "#ea9d34", sb: "#f2e9e1", fg: "#575279" },
+      "everforest-light":         { sel: "#3a94c5", run: "#d48a00", sb: "#efebd4", fg: "#4b565c" },
+      "kanagawa-lotus":           { sel: "#4d699b", run: "#d18300", sb: "#e7dba0", fg: "#434357" },
+      "ayu-light":                { sel: "#2b8fd6", run: "#e08a1e", sb: "#f3f4f5", fg: "#444b54" },
+      "night-owl-light":          { sel: "#4876d6", run: "#c96765", sb: "#f0f0f0", fg: "#303a4c" },
+      "material-lighter":         { sel: "#4b70ad", run: "#e08b1b", sb: "#eef0f2", fg: "#3f535d" },
+      "github-soft-light":        { sel: "#0969da", run: "#b86b00", sb: "#eaedf1", fg: "#1f2328" },
+      "quiet-light":              { sel: "#7a3e9d", run: "#2e8540", sb: "#edeaf2", fg: "#333333" },
+      "flexoki-light":            { sel: "#205ea6", run: "#c27803", sb: "#f2f0e5", fg: "#100f0f" },
+      "blossom-light":            { sel: "#805ad5", run: "#d97706", sb: "#f6edf2", fg: "#3b2d38" },
+      "iceberg-light":            { sel: "#2d539e", run: "#c57339", sb: "#dfe3ed", fg: "#2d3448" }
+    }
+  };
+  let customSbSelectedColor = "";
+  let customSbRunningColor = "";
+  function normalizeHexColor(raw) {
+    const s = String(raw || "").trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`.toLowerCase();
+    }
+    return "";
+  }
+  function renderSidebarColorStudio() {
+    const previewEl = document.getElementById("nb-sb-color-preview");
+    if (!previewEl) return;
+    const mode = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const presetId = mode === "light" ? normalizeLightPreset(activeLightPreset) : normalizeDarkPreset(activeDarkPreset);
+    const map = SIDEBAR_PRESET_COLORS[mode] || SIDEBAR_PRESET_COLORS.dark;
+    const presetMeta = map[presetId] || map.default;
+    const effSel = customSbSelectedColor || presetMeta.sel;
+    const effRun = customSbRunningColor || presetMeta.run;
+
+    previewEl.setAttribute("data-pv-mode", mode);
+    previewEl.style.setProperty("--pv-bg", presetMeta.sb);
+    previewEl.style.setProperty("--pv-fg", presetMeta.fg);
+    previewEl.style.setProperty("--pv-sel", effSel);
+    previewEl.style.setProperty("--pv-run", effRun);
+
+    const gridSel = mode === "light" ? "#nb-preset-light-grid" : "#nb-preset-dark-grid";
+    const presetLabel =
+      document.querySelector(`${gridSel} .nb-preset-card[data-preset="${presetId}"] .nb-preset-name`)?.textContent?.trim() ||
+      presetId;
+    const hasCustom = Boolean(customSbSelectedColor || customSbRunningColor);
+    const modeBadge = document.getElementById("nb-sb-color-mode-badge");
+    if (modeBadge) {
+      modeBadge.textContent = hasCustom ? "自定义覆盖中" : `跟随预设 · ${presetLabel}`;
+      modeBadge.classList.toggle("ok", hasCustom);
+    }
+    const resetAllBtn = document.getElementById("nb-sb-color-reset-all");
+    if (resetAllBtn) resetAllBtn.style.display = hasCustom ? "" : "none";
+
+    const syncField = (kind, customVal, effVal) => {
+      const picker = document.getElementById(`nb-sb-${kind}-picker`);
+      const hexInput = document.getElementById(`nb-sb-${kind}-hex`);
+      const statusEl = document.getElementById(`nb-sb-${kind}-status`);
+      const resetBtn = document.getElementById(`nb-sb-${kind}-reset`);
+      if (picker && picker.value.toLowerCase() !== effVal) picker.value = effVal;
+      if (hexInput && document.activeElement !== hexInput) hexInput.value = effVal.toUpperCase();
+      if (statusEl) {
+        statusEl.textContent = customVal ? "已自定义" : "跟随预设";
+        statusEl.classList.toggle("ok", Boolean(customVal));
+      }
+      if (resetBtn) resetBtn.style.display = customVal ? "" : "none";
+      document.querySelectorAll(`.nb-sb-swatches[data-sb-color-target="${kind}"] .nb-sb-swatch-btn`).forEach((btn) => {
+        btn.classList.toggle("active", (btn.dataset.color || "").toLowerCase() === effVal);
+      });
+    };
+    syncField("selected", customSbSelectedColor, effSel);
+    syncField("running", customSbRunningColor, effRun);
+  }
+
   const isEmbeddedInHost = (() => {
     try {
       return window.self !== window.top;
@@ -284,6 +398,7 @@
     document.querySelectorAll("#nb-panel-theme-seg button").forEach((b) => {
       b.classList.toggle("active", b.dataset.panelTheme === panelThemePref);
     });
+    renderSidebarColorStudio();
   }
   applyPanelTheme(panelThemePref);
   sysLightQuery?.addEventListener?.("change", () => {
@@ -4501,6 +4616,9 @@
         const brandFxOn = tv["--nb-fx-brand"] !== "off";
         const minimalIdeOn = tv["--nb-fx-minimal-ide"] === "on";
         const hideLocalSuffixOn = tv["--nb-sb-hide-local"] === "on";
+        customSbSelectedColor = normalizeHexColor(tv["--nb-sb-selected-custom"]);
+        customSbRunningColor = normalizeHexColor(tv["--nb-sb-running-custom"]);
+        renderSidebarColorStudio();
 
         document.documentElement.dataset.nbFxBrand = brandFxOn ? "on" : "off";
 
@@ -4794,6 +4912,7 @@
       activeDarkPreset = preset;
       lsSet("nb.panel.darkPreset", preset);
       applyPanelTheme(panelThemePref);
+      renderSidebarColorStudio();
       document.querySelectorAll("#nb-preset-dark-grid .nb-preset-card").forEach((c) => c.classList.toggle("active", c === card));
       patchConfig(
         { presets: { ...(currentConfig?.presets || {}), dark: preset } },
@@ -4808,12 +4927,96 @@
       activeLightPreset = preset;
       lsSet("nb.panel.lightPreset", preset);
       applyPanelTheme(panelThemePref);
+      renderSidebarColorStudio();
       document.querySelectorAll("#nb-preset-light-grid .nb-preset-card").forEach((c) => c.classList.toggle("active", c === card));
       patchConfig(
         { presets: { ...(currentConfig?.presets || {}), light: preset } },
         `日间模式预设已切换：${card.querySelector(".nb-preset-name")?.textContent || preset}`
       );
     });
+  });
+
+  // 侧栏会话选中色与运行中对话色自定义（零重启写入 themeVars，清空即自动回落至 48 套预设专属色）
+  const sbColorPatchTimers = { selected: null, running: null };
+  function applyCustomSbColor(kind, rawHex, immediate = false) {
+    const normalized = rawHex === "" ? "" : normalizeHexColor(rawHex);
+    if (rawHex !== "" && !normalized) return false;
+    const varName = kind === "selected" ? "--nb-sb-selected-custom" : "--nb-sb-running-custom";
+    const label = kind === "selected" ? "侧栏选中色" : "运行中对话色";
+    if (kind === "selected") customSbSelectedColor = normalized;
+    else customSbRunningColor = normalized;
+    renderSidebarColorStudio();
+    clearTimeout(sbColorPatchTimers[kind]);
+    const commit = () => {
+      patchConfig(
+        { themeVars: { [varName]: normalized } },
+        normalized ? `${label}已自定义为 ${normalized.toUpperCase()}` : `${label}已恢复跟随当前主题预设`
+      );
+    };
+    if (immediate) commit();
+    else sbColorPatchTimers[kind] = setTimeout(commit, 160);
+    return true;
+  }
+
+  ["selected", "running"].forEach((kind) => {
+    const picker = document.getElementById(`nb-sb-${kind}-picker`);
+    const hexInput = document.getElementById(`nb-sb-${kind}-hex`);
+    const resetBtn = document.getElementById(`nb-sb-${kind}-reset`);
+
+    picker?.addEventListener("input", (e) => {
+      applyCustomSbColor(kind, e.currentTarget.value, false);
+    });
+    picker?.addEventListener("change", (e) => {
+      applyCustomSbColor(kind, e.currentTarget.value, true);
+    });
+    hexInput?.addEventListener("input", (e) => {
+      const val = e.currentTarget.value.trim();
+      const candidate = val.startsWith("#") ? val : `#${val}`;
+      if (/^#[0-9a-fA-F]{6}$/.test(candidate)) {
+        applyCustomSbColor(kind, candidate, false);
+      }
+    });
+    const commitHexInput = () => {
+      if (!hexInput) return;
+      const val = hexInput.value.trim();
+      if (!val) {
+        applyCustomSbColor(kind, "", true);
+        return;
+      }
+      const candidate = val.startsWith("#") ? val : `#${val}`;
+      if (!applyCustomSbColor(kind, candidate, true)) {
+        renderSidebarColorStudio();
+        showToast("请输入合法的十六进制色值（如 #60A5FA）");
+      }
+    };
+    hexInput?.addEventListener("blur", commitHexInput);
+    hexInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commitHexInput();
+        hexInput.blur();
+      }
+    });
+    resetBtn?.addEventListener("click", () => {
+      applyCustomSbColor(kind, "", true);
+    });
+    document.querySelectorAll(`.nb-sb-swatches[data-sb-color-target="${kind}"] .nb-sb-swatch-btn`).forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyCustomSbColor(kind, btn.dataset.color || "", true);
+      });
+    });
+  });
+
+  document.getElementById("nb-sb-color-reset-all")?.addEventListener("click", () => {
+    clearTimeout(sbColorPatchTimers.selected);
+    clearTimeout(sbColorPatchTimers.running);
+    customSbSelectedColor = "";
+    customSbRunningColor = "";
+    renderSidebarColorStudio();
+    patchConfig(
+      { themeVars: { "--nb-sb-selected-custom": "", "--nb-sb-running-custom": "" } },
+      "侧栏选中色与运行中对话色已恢复跟随当前主题预设"
+    );
   });
 
   // 三级 UI 特效开关实时控制（左侧栏 / 输出对话框 / 其他品牌特效）

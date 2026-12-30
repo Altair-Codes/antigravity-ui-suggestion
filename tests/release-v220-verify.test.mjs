@@ -578,7 +578,7 @@ test("UI Polish: seamless scope toggle, smart-pick, readable fallback title, and
       assert.ok(cCss.includes(tok), `custom.css missing token ${tok}`);
     }
     assert.match(cCss, /--nb-sb-bg:\s*var\(--ag-theme-sidebar/);
-    assert.match(cCss, /--nb-sb-selected-bg:\s*linear-gradient\([^)]*var\(--primary/);
+    assert.match(cCss, /--nb-sb-selected-bg:\s*linear-gradient\([^)]*var\(--(?:nb-sb-selected-accent|primary)/);
     assert.doesNotMatch(cCss, /workspace-group"\]\[data-nb-sb-has-active="1"\]\s*\{[^}]*padding:\s*4px/);
     assert.ok(cJs.includes("工作区"), "custom.js must match 工作区 header");
     assert.ok(cJs.includes("isNested"), "custom.js must dedup nested sidebars");

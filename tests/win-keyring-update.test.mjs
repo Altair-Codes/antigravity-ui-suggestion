@@ -4657,14 +4657,49 @@ test("Sidebar zero-jitter observer generation guard, Space-Before-Lines geometry
   assert.equal(run1InsideConvTitleAnchor.hasAttribute("data-nb-sb-running"), false, "finished conversation must clear data-nb-sb-running immediately");
   assert.equal(runningList.filter((r) => r.getAttribute("data-nb-sb-running") === "1").length, 8, "remaining 8 running conversations must stay highlighted");
 
-  // 校验选中态（蓝色）、后台运行态（翡翠绿）、选中且运行态（蓝绿双色渐变）在 CSS 中严格区分
-  assert.match(customCss, /--nb-sb-running-accent:\s*#34d399;/);
+  // 校验选中态、后台运行态与选中且运行态的自定义优先 → 48 套预设专属 → 默认兜底三层变量链路
+  assert.match(customCss, /--nb-sb-selected-accent:\s*var\(--nb-sb-selected-custom,\s*var\(--nb-sb-selected-preset,\s*var\(--primary,\s*#60a5fa\)\)\);/);
+  assert.match(customCss, /--nb-sb-running-accent:\s*var\(--nb-sb-running-custom,\s*var\(--nb-sb-running-preset,\s*#f59e0b\)\);/);
+  assert.match(customCss, /--nb-sb-selected-accent:\s*var\(--nb-sb-selected-custom,\s*var\(--nb-sb-selected-preset,\s*var\(--primary,\s*#2563eb\)\)\);/);
+  assert.match(customCss, /--nb-sb-running-accent:\s*var\(--nb-sb-running-custom,\s*var\(--nb-sb-running-preset,\s*#d97706\)\);/);
   assert.match(customCss, /--nb-sb-running-active-grad:\s*linear-gradient\(90deg,/);
+  assert.match(customCss, /\[data-nb-sb-role="conv-row"\]\[data-nb-sb-running="1"\]::before[\s\S]{0,450}width:\s*5px;\s*\n\s*border-radius:\s*50%;/);
   assert.match(customCss, /html:not\(\[data-ag-color-scheme="dark"\]\)\[data-nb-host-bg="wallpaper"\]\[data-nb-host-bg\]\s+\[data-nb-sidebar="1"\]\s+\[data-nb-sb-role="conv-row"\]\[data-nb-sb-running="1"\]\[data-nb-sb-active="1"\]/);
 
-  // 校验多账号金库 5h 重置时间展示与前三名金银铜徽章样式
+  // 校验全部 48 套暗夜/日间预设均内置专属选中色与运行对话色，且色相分离 ≥ 110°（暖主色主题不撞色）
+  const presetPairs = [...customCss.matchAll(/--nb-sb-selected-preset:\s*(#[0-9a-fA-F]{6})\s*!important;[\s\S]{0,80}?--nb-sb-running-preset:\s*(#[0-9a-fA-F]{6})\s*!important;/g)];
+  assert.equal(presetPairs.length, 48, `all 48 dark/light presets must declare dedicated selected & running colors (got ${presetPairs.length})`);
+  const hexToHue = (hex) => {
+    const h = hex.slice(1);
+    const r = parseInt(h.slice(0, 2), 16) / 255;
+    const g = parseInt(h.slice(2, 4), 16) / 255;
+    const b = parseInt(h.slice(4, 6), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (!d) return 0;
+    return (mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+  };
+  for (const [, selHex, runHex] of presetPairs) {
+    const rawDiff = Math.abs(hexToHue(selHex) - hexToHue(runHex));
+    const hueDist = Math.min(rawDiff, 360 - rawDiff);
+    assert.ok(hueDist >= 110, `preset color pair ${selHex} vs ${runHex} hue distance ${hueDist.toFixed(1)}deg must be >= 110deg`);
+  }
+
+  // 校验仪表盘视觉与流光舱自定义配色控件、实时预览与 48 套预设表同步
+  const dashHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
   const dashAppJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
   const dashStylesCss = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
+  assert.match(dashHtml, /id="nb-sb-color-preview"/);
+  assert.match(dashHtml, /id="nb-sb-selected-picker"/);
+  assert.match(dashHtml, /id="nb-sb-selected-hex"/);
+  assert.match(dashHtml, /id="nb-sb-running-picker"/);
+  assert.match(dashHtml, /id="nb-sb-running-hex"/);
+  assert.match(dashHtml, /id="nb-sb-color-reset-all"/);
+  assert.match(dashAppJs, /const SIDEBAR_PRESET_COLORS = \{/);
+  assert.match(dashAppJs, /--nb-sb-selected-custom/);
+  assert.match(dashAppJs, /--nb-sb-running-custom/);
+  assert.match(dashAppJs, /function renderSidebarColorStudio\(\)/);
+  assert.match(dashStylesCss, /\.nb-sb-color-preview\s*\{/);
+  assert.match(dashStylesCss, /\.nb-sb-pv-item\.is-both\s*\{/);
   assert.match(dashAppJs, /const fmtShortFiveHourReset = \(iso\) =>/);
   assert.match(dashAppJs, /fiveHourResetTime\s*\?\s*fmtShortFiveHourReset\(p\.fiveHourResetTime\)/);
   assert.match(dashAppJs, /is-rank-1.*is-rank-2.*is-rank-3/);
