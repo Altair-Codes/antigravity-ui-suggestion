@@ -1,6 +1,6 @@
 <div align="center">
 
-# Antigravity 引力套件 (Gravity Suite v2.2.53)
+# Antigravity 引力套件 (Gravity Suite v2.2.54)
 
 **Google Antigravity 2.x 下一代 AI 智能体工作台 × 纯 Node.js 22+ 原生增强三扩展套件**
 
@@ -87,7 +87,7 @@
 在任意一台电脑打开 Antigravity，直接复制下面这段话发给对话框里的 AI 即可完成克隆与安装：
 
 ```text
-请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.53)、Google Gemini 五色流光主题与三个扩展（引力中枢、引力目录、引力文库）。宿主语言请在安装后到 Antigravity 官方「设置 → 外观 → 语言」选择简体中文。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
+请帮我克隆 https://github.com/Altair-Codes/antigravity-ui-suggestion.git 主分支到临时目录，并根据我当前操作系统自动执行仓库里的安装脚本（macOS 运行 bash install-mac.sh，Windows 运行 powershell -ExecutionPolicy Bypass -File install-win.ps1），为我一键同步安装整套引力套件 (Gravity Suite v2.2.54)、Google Gemini 五色流光主题与三个扩展（引力中枢、引力目录、引力文库）。宿主语言请在安装后到 Antigravity 官方「设置 → 外观 → 语言」选择简体中文。全程不要在会话内强杀正在运行的 Antigravity 进程，装完校验插件状态并提示我重启客户端生效。
 ```
 
 ---

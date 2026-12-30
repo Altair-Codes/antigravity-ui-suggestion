@@ -2314,6 +2314,13 @@ export async function openCloudDbClient(parsedCfg, timeoutMs = DEFAULT_TIMEOUT_M
  * 4. 聚合桶抽取、幂等写入与多机无损合并（绝不上传任何聊天正文 / 凭据）
  * ============================================================================ */
 
+const MIN_PLAUSIBLE_STAT_DATE = "2020-01-01";
+
+function isPlausibleStatDate(dateStr) {
+  const s = String(dateStr || "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && s >= MIN_PLAUSIBLE_STAT_DATE;
+}
+
 function normalizeProjectMergeKey(name, fallbackKey) {
   const n = String(name || "").trim();
   if (n) return n.toLowerCase();
@@ -2331,7 +2338,7 @@ export function extractMachineSnapshot(localOverview, meta = {}) {
 
   const dailyTotals = [];
   for (const row of Array.isArray(ov.timeRangeSeries) ? ov.timeRangeSeries : []) {
-    if (!row || !row.date) continue;
+    if (!row || !row.date || !isPlausibleStatDate(row.date)) continue;
     const total = safeInt(row.inputTok) + safeInt(row.outTok) + safeInt(row.cacheRead) + safeInt(row.requests);
     if (total <= 0) continue;
     const samples = Array.isArray(row.latencySamples)
@@ -2399,7 +2406,7 @@ export function extractMachineSnapshot(localOverview, meta = {}) {
   const breakdowns = [];
   if (ov.dailyModelStats && typeof ov.dailyModelStats === "object") {
     for (const [dt, mMap] of Object.entries(ov.dailyModelStats)) {
-      if (!mMap || typeof mMap !== "object") continue;
+      if (!mMap || typeof mMap !== "object" || !isPlausibleStatDate(dt)) continue;
       for (const [mKey, m] of Object.entries(mMap)) {
         if (!mKey || mKey === "unknown") continue;
         breakdowns.push({
@@ -2425,7 +2432,7 @@ export function extractMachineSnapshot(localOverview, meta = {}) {
 
   if (ov.dailyToolStats && typeof ov.dailyToolStats === "object") {
     for (const [dt, tMap] of Object.entries(ov.dailyToolStats)) {
-      if (!tMap || typeof tMap !== "object") continue;
+      if (!tMap || typeof tMap !== "object" || !isPlausibleStatDate(dt)) continue;
       for (const [rawName, cnt] of Object.entries(tMap)) {
         const count = safeInt(typeof cnt === "object" && cnt !== null ? cnt.count : cnt);
         if (!rawName || count <= 0) continue;
@@ -2441,7 +2448,7 @@ export function extractMachineSnapshot(localOverview, meta = {}) {
 
   if (ov.dailyProjectStats && typeof ov.dailyProjectStats === "object") {
     for (const [dt, pMap] of Object.entries(ov.dailyProjectStats)) {
-      if (!pMap || typeof pMap !== "object") continue;
+      if (!pMap || typeof pMap !== "object" || !isPlausibleStatDate(dt)) continue;
       for (const [pk, p] of Object.entries(pMap)) {
         if (!p) continue;
         const mergeKey = normalizeProjectMergeKey(p.name, pk);
@@ -2467,7 +2474,7 @@ export function extractMachineSnapshot(localOverview, meta = {}) {
 
   if (ov.dailyAccountStats && typeof ov.dailyAccountStats === "object") {
     for (const [dt, aMap] of Object.entries(ov.dailyAccountStats)) {
-      if (!aMap || typeof aMap !== "object") continue;
+      if (!aMap || typeof aMap !== "object" || !isPlausibleStatDate(dt)) continue;
       for (const [em, a] of Object.entries(aMap)) {
         if (!em || !a) continue;
         breakdowns.push({
@@ -2508,10 +2515,13 @@ function buildUpsertMachineSql(dialect, p, m, useLegacyInt = false, { rowSig = "
     sqlStr(dialect, rowSig || ""),
     sqlStr(dialect, summarySig || "")
   ].join(", ");
+  const hasSummarySig = Boolean(summarySig);
   if (dialect === "mysql") {
-    return `INSERT INTO ${p}machines (${cols}) VALUES (${vals}) ON DUPLICATE KEY UPDATE machine_name=VALUES(machine_name), platform=VALUES(platform), app_version=VALUES(app_version), last_sync_at=VALUES(last_sync_at), updated_at=VALUES(updated_at), row_sig=VALUES(row_sig), summary_sig=VALUES(summary_sig)`;
+    const summaryUpd = hasSummarySig ? ", summary_sig=VALUES(summary_sig)" : "";
+    return `INSERT INTO ${p}machines (${cols}) VALUES (${vals}) ON DUPLICATE KEY UPDATE machine_name=VALUES(machine_name), platform=VALUES(platform), app_version=VALUES(app_version), last_sync_at=VALUES(last_sync_at), updated_at=VALUES(updated_at), row_sig=VALUES(row_sig)${summaryUpd}`;
   }
-  return `INSERT INTO ${p}machines (${cols}) VALUES (${vals}) ON CONFLICT (machine_id) DO UPDATE SET machine_name=excluded.machine_name, platform=excluded.platform, app_version=excluded.app_version, last_sync_at=excluded.last_sync_at, updated_at=excluded.updated_at, row_sig=excluded.row_sig, summary_sig=excluded.summary_sig`;
+  const summaryUpd = hasSummarySig ? ", summary_sig=excluded.summary_sig" : "";
+  return `INSERT INTO ${p}machines (${cols}) VALUES (${vals}) ON CONFLICT (machine_id) DO UPDATE SET machine_name=excluded.machine_name, platform=excluded.platform, app_version=excluded.app_version, last_sync_at=excluded.last_sync_at, updated_at=excluded.updated_at, row_sig=excluded.row_sig${summaryUpd}`;
 }
 
 function buildUpsertDailyBatchSql(dialect, p, machineId, rows, now, useLegacyInt = false, integritySecret = "") {
@@ -3071,8 +3081,9 @@ export function mergeCloudDatasetToOverview(dataset, {
     );
   }
 
-  // 先统计各设备总消耗用于贡献栏展示
+  // 先统计各设备总消耗用于贡献栏展示（跳过 1970/2001 等异常纪元占位行，避免污染汇总）
   for (const r of dailyRows) {
+    if (!isPlausibleStatDate(r.statDate)) continue;
     const m = machineMetaMap.get(r.machineId);
     if (m) {
       m.totalTokens += safeInt(r.inputTok) + safeInt(r.outTok) + safeInt(r.cacheRead);
@@ -3085,7 +3096,7 @@ export function mergeCloudDatasetToOverview(dataset, {
 
   const dayMap = new Map();
   for (const r of dailyRows) {
-    if (!matchScope(r.machineId) || !r.statDate) continue;
+    if (!matchScope(r.machineId) || !isPlausibleStatDate(r.statDate)) continue;
     let cur = dayMap.get(r.statDate);
     if (!cur) {
       cur = {
@@ -3211,7 +3222,7 @@ export function mergeCloudDatasetToOverview(dataset, {
   const allConvIds = new Set();
 
   for (const r of breakdownRows) {
-    if (!matchScope(r.machineId) || !r.statDate || !r.dimType || !r.dimKey) continue;
+    if (!matchScope(r.machineId) || !isPlausibleStatDate(r.statDate) || !r.dimType || !r.dimKey) continue;
     const p = r.payload && typeof r.payload === "object" ? r.payload : {};
     if (r.dimType === "model") {
       if (!dailyModelStats[r.statDate]) dailyModelStats[r.statDate] = {};

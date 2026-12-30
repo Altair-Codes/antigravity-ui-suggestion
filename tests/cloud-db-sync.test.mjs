@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import crypto from "node:crypto";
+import vm from "node:vm";
 
 import {
   parseDatabaseUrl,
@@ -17,6 +18,12 @@ import {
   getDbPrivilegeIsolationSql,
   openCloudDbClient,
   testCloudDbConnection,
+  extractMachineSnapshot,
+  mergeCloudDatasetToOverview,
+  signMachineRow,
+  signDailyRow,
+  signBreakdownRow,
+  signMachineSummary,
   createCloudDbSyncManager
 } from "../plugins/gravity-hub/sidecars/dashboard/db-cloud-sync.mjs";
 import { initSuiteExtensions } from "../plugins/gravity-hub/sidecars/dashboard/suite-extensions.mjs";
@@ -1201,5 +1208,126 @@ test("Default mandatory write-lock auto-seals on first sync, blocks external SQL
   } finally {
     ext.closeBridge();
     fs.rmSync(routeTmp, { recursive: true, force: true });
+  }
+});
+
+test("All-time merged overview ignores anomalous 2001/1970 epoch rows without breaking integrity or truncating recent dates", async () => {
+  const secret = "test-epoch-guard-secret-2026";
+  // 1. extractMachineSnapshot must strip anomalous pre-2020 epoch rows before upload
+  const dirtyLocal = makeSampleOverview({ date: "2026-12-30", inTok: 12000, outTok: 3000, cacheRead: 40000, requests: 9 });
+  dirtyLocal.timeRangeSeries.unshift({ date: "2001-01-01", inputTok: 0, outTok: 0, cacheRead: 0, thinkTok: 0, requests: 1 });
+  dirtyLocal.timeRangeSeries.unshift({ date: "1970-01-01", inputTok: 0, outTok: 0, cacheRead: 0, thinkTok: 0, requests: 1 });
+  dirtyLocal.dailyProjectStats["2001-01-01"] = {
+    "dirty-proj": { projectKey: "dirty-proj", name: "dirty-proj", inTok: 0, outTok: 0, cacheRead: 0, requests: 1, conversationIds: ["c-dirty"] }
+  };
+  const snap = extractMachineSnapshot(dirtyLocal, { machineId: "m-local", machineName: "LocalMac", platform: "darwin" });
+  assert.equal(snap.dailyTotals.some((r) => r.statDate < "2020-01-01"), false, "extractMachineSnapshot must strip pre-2020 epoch daily rows");
+  assert.equal(snap.breakdowns.some((r) => r.statDate < "2020-01-01"), false, "extractMachineSnapshot must strip pre-2020 epoch breakdown rows");
+  assert.equal(snap.dailyTotals.length, 1);
+  assert.equal(snap.dailyTotals[0].statDate, "2026-12-30");
+
+  // 2. Existing signed cloud dataset containing a 2001-01-01 row must pass integrity AND exclude 2001-01-01 from merged overview
+  const remoteMachine = { machineId: "m-mbp", machineName: "Songhs-MacBook-Pro.local", platform: "darwin", appVersion: "2.2.53", lastSyncAt: 1798626471000 };
+  const epochRow = { machineId: "m-mbp", statDate: "2001-01-01", inputTok: 0, outTok: 0, cacheRead: 0, thinkTok: 0, requests: 1, userTurns: 0, effOutTok: 0, effSec: 0, ttftSum: 0, ttftCount: 0, turnDurSum: 0, validTurnCount: 0, tpsHist: {}, latencySamples: [] };
+  const realRow = { machineId: "m-mbp", statDate: "2026-12-30", inputTok: 500000, outTok: 100000, cacheRead: 2000000, thinkTok: 10000, requests: 42, userTurns: 12, effOutTok: 100000, effSec: 1000, ttftSum: 42, ttftCount: 42, turnDurSum: 120, validTurnCount: 12, tpsHist: { "100": 42 }, latencySamples: [] };
+  const epochBd = { machineId: "m-mbp", statDate: "2001-01-01", dimType: "project", dimKey: "ai-dev-standards", payload: { projectKey: "ai-dev-standards", name: "ai-dev-standards", inTok: 0, outTok: 0, cacheRead: 0, requests: 1, conversationIds: ["c0"] } };
+  const realBd = { machineId: "m-mbp", statDate: "2026-12-30", dimType: "project", dimKey: "ai-dev-standards", payload: { projectKey: "ai-dev-standards", name: "ai-dev-standards", inTok: 500000, outTok: 100000, cacheRead: 2000000, requests: 42, conversationIds: ["c1"] } };
+  epochRow.rowSig = signDailyRow(secret, "m-mbp", epochRow);
+  realRow.rowSig = signDailyRow(secret, "m-mbp", realRow);
+  epochBd.rowSig = signBreakdownRow(secret, "m-mbp", epochBd);
+  realBd.rowSig = signBreakdownRow(secret, "m-mbp", realBd);
+  remoteMachine.rowSig = signMachineRow(secret, remoteMachine);
+  remoteMachine.summarySig = signMachineSummary(secret, "m-mbp", [epochRow, realRow], [epochBd, realBd]);
+
+  const merged = mergeCloudDatasetToOverview(
+    {
+      syncedAt: 1798626471000,
+      dialect: "mysql",
+      machines: [remoteMachine],
+      dailyRows: [epochRow, realRow],
+      hourlyRows: [],
+      breakdownRows: [epochBd, realBd]
+    },
+    {
+      scope: "merged",
+      localOverview: makeSampleOverview({ date: "2026-12-30", inTok: 10000, outTok: 2000, cacheRead: 50000, requests: 5 }),
+      localMachineId: "m-local",
+      localMachineName: "LocalMac",
+      integrityLocked: true,
+      integritySecret: secret
+    }
+  );
+  assert.equal(merged._cloudMeta.integrity.rejectedRows, 0, "signed legacy 2001-01-01 row must not fail integrity verification");
+  assert.equal(merged._cloudMeta.integrity.deleteDetectedMachines.length, 0, "summarySig must remain valid without false delete alert");
+  assert.equal(merged.timeRangeSeries.some((d) => d.date === "2001-01-01"), false, "merged timeRangeSeries must exclude 2001-01-01");
+  assert.equal(merged.totalTokens.total, 2600000 + 62000);
+  assert.equal(merged.totalRequests, 47);
+
+  // 3. Frontend resolveAllHistoryDateBounds must never truncate 2025-2026 data when 2001-01-01 or >2000-day span exists
+  const appSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+  const startIdx = appSrc.indexOf("function formatDateKeyLocal(");
+  const endIdx = appSrc.indexOf("function resolveRangeSpec(");
+  assert.ok(startIdx > 0 && endIdx > startIdx, "failed to locate date bound helpers in app.js");
+  const helperCode = appSrc.slice(startIdx, endIdx);
+
+  const runBounds = (overview, todayStr) => {
+    const sandbox = { cachedOverview: overview, result: null };
+    vm.runInNewContext(
+      `${helperCode}\nresult = resolveAllHistoryDateBounds(parseDateKeyLocal(${JSON.stringify(todayStr)}));`,
+      sandbox
+    );
+    return sandbox.result;
+  };
+
+  const boundsWith2001 = runBounds(
+    {
+      timeRangeSeries: [
+        { date: "2001-01-01", inputTok: 0, outTok: 0, cacheRead: 0, requests: 1 },
+        { date: "2025-11-18", inputTok: 100, outTok: 50, cacheRead: 200, requests: 10 },
+        { date: "2026-12-30", inputTok: 500, outTok: 100, cacheRead: 1000, requests: 20 }
+      ],
+      dailyProjectStats: { "2001-01-01": { p: { requests: 1 } } }
+    },
+    "2026-12-30"
+  );
+  assert.equal(boundsWith2001[0], "2025-11-18", "must ignore 2001-01-01 when computing all-time start");
+  assert.equal(boundsWith2001[boundsWith2001.length - 1], "2026-12-30", "must include latest 2026-12-30 date");
+  assert.equal(boundsWith2001.includes("2001-01-01"), false);
+
+  const boundsOver2000Days = runBounds(
+    {
+      timeRangeSeries: [
+        { date: "2020-01-02", inputTok: 10, outTok: 5, cacheRead: 0, requests: 1 },
+        { date: "2026-12-30", inputTok: 500, outTok: 100, cacheRead: 1000, requests: 20 }
+      ]
+    },
+    "2026-12-30"
+  );
+  assert.equal(boundsOver2000Days.includes("2020-01-02"), true, "must retain earliest valid date on >2000 day spans");
+  assert.equal(boundsOver2000Days.includes("2026-12-30"), true, "must never truncate recent dates on >2000 day spans");
+
+  // 4. Machine upsert during sync step 2 must NOT overwrite existing summary_sig with empty string
+  const mySrv = await startMockMysqlServer({ authMode: "native", expectedPassword: "pw" });
+  try {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-summary-preserve-"));
+    try {
+      const mgr = createCloudDbSyncManager({
+        dataDir: tmpDir,
+        appVersion: "2.2.53",
+        getLocalOverview: () => makeSampleOverview({ date: "2026-12-30" }),
+        disableAutoTimer: true
+      });
+      mgr.saveConfig({ machineName: "TestMac", databaseUrl: `mysql://root:pw@127.0.0.1:${mySrv.port}/app_db` });
+      mgr.manageIntegritySecret({ secret: "SyncPreserveSecret#2026" });
+      await mgr.syncNow();
+      mgr.close();
+      const machineUpsert = mySrv.queries.find((q) => /^INSERT INTO gh_machines /i.test(q));
+      assert.ok(machineUpsert, "expected INSERT INTO gh_machines query");
+      assert.equal(/ON DUPLICATE KEY UPDATE[\s\S]*summary_sig=VALUES\(summary_sig\)/i.test(machineUpsert), false, "step-2 machine upsert with empty summarySig must NOT clobber existing summary_sig");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  } finally {
+    await mySrv.close();
   }
 });

@@ -1959,15 +1959,22 @@
     return res;
   }
 
+  const MIN_PLAUSIBLE_STAT_DATE = "2020-01-01";
+
   function resolveAllHistoryDateBounds(today) {
     const ov = cachedOverview;
-    let minKey = "";
-    let maxKey = "";
+    const todayKey = formatDateKeyLocal(today);
+    const maxFutureDate = new Date(today.getFullYear() + 1, today.getMonth(), today.getDate());
+    const maxPlausibleKey = formatDateKeyLocal(maxFutureDate);
+    const validKeySet = new Set();
+    const allKeySet = new Set();
     const consider = (k) => {
       const s = String(k || "").slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return;
-      if (!minKey || s < minKey) minKey = s;
-      if (!maxKey || s > maxKey) maxKey = s;
+      allKeySet.add(s);
+      if (s >= MIN_PLAUSIBLE_STAT_DATE && s <= maxPlausibleKey) {
+        validKeySet.add(s);
+      }
     };
     if (Array.isArray(ov?.timeRangeSeries)) {
       for (const row of ov.timeRangeSeries) {
@@ -1976,17 +1983,29 @@
         if (tot > 0) consider(row.date);
       }
     }
-    if (ov?.dailyModelStats && typeof ov.dailyModelStats === "object") {
-      for (const k of Object.keys(ov.dailyModelStats)) consider(k);
+    for (const dict of [ov?.dailyModelStats, ov?.dailyToolStats, ov?.dailyProjectStats, ov?.dailyAccountStats]) {
+      if (dict && typeof dict === "object") {
+        for (const k of Object.keys(dict)) consider(k);
+      }
     }
-    const todayKey = formatDateKeyLocal(today);
-    if (!minKey) {
+    if (validKeySet.size === 0) {
+      if (allKeySet.size > 0) {
+        return Array.from(allKeySet).sort();
+      }
       const start = new Date(today);
       start.setDate(start.getDate() - 29);
       return enumerateDateKeys(start, today);
     }
-    const endDate = maxKey && maxKey > todayKey ? parseDateKeyLocal(maxKey) : today;
-    return enumerateDateKeys(parseDateKeyLocal(minKey), endDate);
+    const sortedValid = Array.from(validKeySet).sort();
+    const minKey = sortedValid[0];
+    const maxKey = sortedValid[sortedValid.length - 1];
+    const minDate = parseDateKeyLocal(minKey);
+    const endDate = maxKey > todayKey ? parseDateKeyLocal(maxKey) : today;
+    const spanDays = Math.round((endDate.getTime() - minDate.getTime()) / 86400000) + 1;
+    if (spanDays > 2000) {
+      return sortedValid;
+    }
+    return enumerateDateKeys(minDate, endDate);
   }
 
   function resolveRangeSpec(rangeKey, customStart, customEnd) {
@@ -2171,9 +2190,15 @@
       const fb = Math.round(Number(fallbackAvg) || 0);
       return fb > 0 ? { peakTps: fb, minTps: fb, sampleCount: 1 } : { peakTps: 0, minTps: 0, sampleCount: 0 };
     }
+    let peakTps = samples[0];
+    let minTps = samples[0];
+    for (let i = 1; i < samples.length; i++) {
+      if (samples[i] > peakTps) peakTps = samples[i];
+      if (samples[i] < minTps) minTps = samples[i];
+    }
     return {
-      peakTps: Math.max(...samples),
-      minTps: Math.min(...samples),
+      peakTps,
+      minTps,
       sampleCount: samples.length
     };
   }
