@@ -1356,29 +1356,6 @@ try {
     popoverHideTimer = setTimeout(() => hideQuotaPopover(false), 220);
   }
 
-  function placeInjectedMenuBadge(row, badge) {
-    const children = Array.from(row.children);
-    const trailIdx = children.findIndex((ch) => {
-      if (ch === badge || ch.hasAttribute("data-nb-injected")) return false;
-      const tag = (ch.tagName || "").toLowerCase();
-      if (tag === "svg") return true;
-      if (ch.querySelector("svg") && (ch.textContent || "").trim() === "") return true;
-      return false;
-    });
-    if (trailIdx >= 0) {
-      badge.removeAttribute("data-nb-no-trail");
-      const anchor = children[trailIdx];
-      if (badge.parentElement !== row || badge.nextElementSibling !== anchor) {
-        row.insertBefore(badge, anchor);
-      }
-    } else {
-      badge.setAttribute("data-nb-no-trail", "1");
-      if (badge.parentElement !== row || row.lastElementChild !== badge) {
-        row.appendChild(badge);
-      }
-    }
-  }
-
   function enhanceOpenModelMenu() {
     // 清理菜单内所有额度头/行内额度徽章，仅保留主题底色与流光装饰
     document.querySelectorAll(".nb-menu-qheader, .nb-menu-qbadge").forEach((el) => el.remove());
@@ -7518,9 +7495,31 @@ try {
           : (Array.isArray(builtinWallpapers) ? builtinWallpapers : []);
         const activeMeta = extraActive || cachedActiveMeta || null;
         if (extraActive) cachedActiveMeta = extraActive;
+        const rawWallpapers = Array.isArray(cfg?.wallpapers) ? cfg.wallpapers : [];
+        const slimWallpapers = [];
+        const seenWpIds = new Set();
+        const pushSlimWp = (w) => {
+          if (!w || !w.id || seenWpIds.has(w.id)) return;
+          seenWpIds.add(w.id);
+          slimWallpapers.push({
+            id: w.id,
+            name: w.name || "",
+            mime: w.mime || "",
+            ext: w.ext || ""
+          });
+        };
+        if (cfg?.activeWallpaperId) {
+          const hit = rawWallpapers.find((w) => w && w.id === cfg.activeWallpaperId);
+          if (hit) pushSlimWp(hit);
+        }
+        for (const w of rawWallpapers) {
+          if (slimWallpapers.length >= 200) break;
+          pushSlimWp(w);
+        }
         const payload = {
           ...cfg,
-          __builtins: builtinsSlim.slice(0, 300).map((b) => ({
+          wallpapers: slimWallpapers,
+          __builtins: builtinsSlim.slice(0, 60).map((b) => ({
             id: b.id,
             category: b.category,
             categoryLabel: b.categoryLabel,
@@ -7532,7 +7531,16 @@ try {
             ext: b.ext,
             isBuiltin: true
           })),
-          __activeWallpaper: activeMeta
+          __activeWallpaper: activeMeta ? {
+            id: activeMeta.id,
+            name: activeMeta.name,
+            enTag: activeMeta.enTag,
+            greeting: activeMeta.greeting,
+            accent: activeMeta.accent,
+            mime: activeMeta.mime,
+            ext: activeMeta.ext,
+            isBuiltin: Boolean(activeMeta.isBuiltin)
+          } : null
         };
         localStorage.setItem(SPLASH_CFG_LS_KEY, JSON.stringify(payload));
       } catch {}
@@ -7641,8 +7649,8 @@ try {
       if (cfg?.activeWallpaperId && (pool.length === 0 || pool.some((w) => w.id === cfg.activeWallpaperId))) {
         return cfg.activeWallpaperId;
       }
-      const elysia = pool.find((w) => w.id === "builtin_honkai_elysia");
-      return elysia?.id || pool[0]?.id || "";
+      const defaultFav = pool.find((w) => w.id === "builtin_genshin_yelan");
+      return defaultFav?.id || pool[0]?.id || "";
     }
 
     function revokeHostBgObjectUrl() {
@@ -7976,7 +7984,7 @@ try {
         root.dataset.wpId = resolvedWpId || "";
         root.dataset.styleMode = styleMode;
         root.removeAttribute("data-has-wallpaper");
-        root.classList.remove("is-sketch-phase", "is-blooming");
+        root.classList.remove("is-blooming");
         if (styleMode === "starlight") {
           root.innerHTML = `
             <div class="nb-splash-bg-wrap" aria-hidden="true">

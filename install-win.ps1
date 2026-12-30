@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.52 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
+Write-Host "🚀 正在安装 Antigravity 引力套件 (Gravity Suite v2.2.53 · 纯 Node.js 增强三扩展 Windows)..." -ForegroundColor Cyan
 
 $nodeExe = ""
 $nodeCmd = Get-Command "node" -ErrorAction SilentlyContinue
@@ -75,6 +75,18 @@ foreach ($p in @("gravity-hub", "gravity-explorer", "gravity-vault")) {
   $dst = Join-Path $PluginsDst $p
   New-Item -ItemType Directory -Force -Path $dst | Out-Null
   Copy-Item -Path (Join-Path $src "*") -Destination $dst -Recurse -Force
+}
+# 1b. 清理已精简移除的旧版内置壁纸残留，避免升级后仍占用数百 MB 磁盘
+$srcPresetsDir = Join-Path $Here "plugins\gravity-hub\sidecars\dashboard\presets-splash"
+$dstPresetsDir = Join-Path $PluginsDst "gravity-hub\sidecars\dashboard\presets-splash"
+if ((Test-Path -LiteralPath $srcPresetsDir) -and (Test-Path -LiteralPath $dstPresetsDir)) {
+  $keepPresetNames = @{}
+  Get-ChildItem -LiteralPath $srcPresetsDir -File | ForEach-Object { $keepPresetNames[$_.Name] = $true }
+  Get-ChildItem -LiteralPath $dstPresetsDir -File | ForEach-Object {
+    if (-not $keepPresetNames.ContainsKey($_.Name)) {
+      Remove-Item -Force -LiteralPath $_.FullName -ErrorAction SilentlyContinue
+    }
+  }
 }
 
 # 2. 同步 Google Gemini 四色流体流光主题与零遮挡遥测舱配置到全部候选目录（停止部署宿主汉化词典，已有用户备份保留；热更新时保留用户已定制的 config.json）
@@ -247,7 +259,7 @@ try {
 
 if ($UpdateOnly) {
   Write-Host "  • 热更新同步完成（已同步修补快捷方式，并跳过首次安装耗时的 CLI/试启动步骤）" -ForegroundColor Gray
-  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.52) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
+  Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.53) 热更新完成！首次升级请完整退出并重启一次 Antigravity 以清除旧窗口残留的注入翻译。" -ForegroundColor Green
   exit 0
 }
 
@@ -344,4 +356,4 @@ $agLogs = Join-Path $env:APPDATA "Antigravity\logs"
 Write-Host "  • 启动日志路径: $bootLog" -ForegroundColor Gray
 Write-Host "  • 客户端日志目录: $agLogs" -ForegroundColor Gray
 
-Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.52) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green
+Write-Host "`n✅ 引力套件 (Gravity Suite v2.2.53) 安装完成！请完整退出并重启一次 Antigravity，并在官方「设置 → 外观 → 语言」选择「简体中文」即可。" -ForegroundColor Green

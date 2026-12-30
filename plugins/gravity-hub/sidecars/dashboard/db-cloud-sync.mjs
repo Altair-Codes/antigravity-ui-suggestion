@@ -11,11 +11,6 @@ const MAX_MERGED_LATENCY_SAMPLES_PER_DAY = 120;
 const MAX_CONV_IDS_PER_BUCKET = 200;
 const DEFAULT_TABLE_PREFIX = "gh_";
 
-function safeNum(v, fallback = 0) {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
-}
-
 function safeInt(v, fallback = 0) {
   const n = Number(v);
   return Number.isFinite(n) ? Math.round(n) : fallback;

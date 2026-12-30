@@ -1,4 +1,4 @@
-# 引力中枢 (`gravity-hub` v2.2.52)
+# 引力中枢 (`gravity-hub` v2.2.53)
 
 **引力中枢 (Gravity Hub)** 是为 Google Antigravity 桌面端打造的原生插件与 Sidecar 驾驶舱，由 `Altair-Codes` 面向全中文研发场景构建（仓库：[`Altair-Codes/antigravity-ui-suggestion`](https://github.com/Altair-Codes/antigravity-ui-suggestion)）。
 
@@ -7,7 +7,7 @@
 ## 核心特性
 
 1. **「四舱 Bento 网格」原生中文控制台**（[`sidecars/dashboard/index.html`](./sidecars/dashboard/index.html) / [`app.js`](./sidecars/dashboard/app.js)）
-   - **🚀 额度与算力舱**：实时同步 Gemini / Claude / Argon 每周与 5 小时剩余额度，支持多账号备选金库管理、顺位轮换与低额度自动切号；基于 Node 22+ 原生 `node:sqlite` 解析会话遥测，支持真实账号数去重统计、早期未跟踪历史隐藏或一键归属到指定主账号，并提供近 30/90 天/1 年紧凑活跃热力图。
+   - **🚀 额度与算力舱**：实时同步 Gemini / Claude / GPT 每周与 5 小时剩余额度，支持多账号备选金库管理、默认「临近重置优先（周重置 → 5h 重置）」自动排位（可选固定顺位）与低额度自动切号；基于 Node 22+ 原生 `node:sqlite` 解析会话遥测，支持真实账号数去重统计、跨设备云端 SQL 同步、早期未跟踪历史隐藏或一键归属到指定主账号，并提供近 30/90 天/1 年紧凑活跃热力图。
    - **📚 历史目录与前缀缓存雷达**（[`history-index.mjs`](./sidecars/dashboard/history-index.mjs)）：
      - **0 额外模型调用 & 真增量**：基于 `file_identity` + `byte_offset` 增量读取 `transcript.jsonl`（带半行截断保护与单会话截断原子重建）；排除 `thinking` 与冗长日志，仅索引轮次骨架、实体与中文双字（CJK Bigram + FTS5 + 精确通道）。
      - **防幻读四级证据与漂移校验**：区分 `用户确认` / `工具实测` / `曾调用·结果未核` / `助手陈述`，展开或引用前 0 Token 实时核对本地文件是否 `未变 / ⚠已变更待复核 / ✕来源缺失`，并联动 `gravity-vault` 收藏标记。

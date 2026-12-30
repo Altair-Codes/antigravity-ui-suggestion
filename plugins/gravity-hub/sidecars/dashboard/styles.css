@@ -91,6 +91,10 @@ body {
   max-width: 960px;
   margin: 0 auto;
   padding: 12px 16px 32px;
+  transition: max-width 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nb-shell.is-wide-gallery {
+  max-width: 1240px;
 }
 
 /* 顶部精简指挥栏（中性表面 + 1px 发丝边，去重壳与炫彩渐变） */
@@ -4519,16 +4523,46 @@ html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="w
   background: rgba(255, 255, 255, var(--nb-dash-card-alpha-light-hi, 0.60)) !important;
   border-color: rgba(15, 23, 42, 0.10) !important;
 }
-.nb-splash-cat-seg {
-  margin-top: 10px;
+.nb-splash-drop-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
-.nb-splash-search-wrap {
-  margin-top: 10px;
+.nb-form-row.nb-splash-stack-row {
+  flex-direction: column;
+  flex-wrap: nowrap !important;
+  align-items: stretch;
+  gap: 10px;
 }
-.nb-splash-builtin-search {
+.nb-splash-custom-head {
   width: 100%;
-  max-width: 440px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.nb-splash-custom-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.nb-splash-custom-toolbar {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nb-splash-folder-seg {
+  flex-wrap: wrap;
+}
+.nb-splash-custom-search {
+  width: 100%;
+  max-width: 420px;
   padding: 7px 12px;
   border-radius: 10px;
   font-size: 12.5px;
@@ -4538,26 +4572,103 @@ html[data-theme="light"]:is([data-nb-dash-bg="passthrough"], [data-nb-dash-bg="w
   outline: none;
   transition: border-color 160ms ease, background 160ms ease;
 }
-.nb-splash-builtin-search:focus {
+.nb-splash-custom-search:focus {
   border-color: rgba(138, 180, 248, 0.72);
   background: rgba(138, 180, 248, 0.08);
 }
-html[data-theme="light"] .nb-splash-builtin-search {
+html[data-theme="light"] .nb-splash-custom-search {
   background: rgba(15, 23, 42, 0.03);
   border-color: rgba(15, 23, 42, 0.16);
   color: #0f172a;
 }
-html[data-theme="light"] .nb-splash-builtin-search:focus {
+html[data-theme="light"] .nb-splash-custom-search:focus {
   border-color: #1a73e8;
   background: rgba(26, 115, 232, 0.05);
 }
 .nb-splash-builtin-gallery {
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  max-height: 460px;
+  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  max-height: none;
+  overflow-y: visible;
+  padding-right: 0;
+}
+.nb-splash-gallery.is-many {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 9px;
+  max-height: 600px;
   overflow-y: auto;
   overscroll-behavior: contain;
   overscroll-behavior-y: contain;
   padding-right: 4px;
+}
+.nb-splash-gallery.is-many .nb-splash-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 160px 180px;
+}
+.nb-splash-folder-tag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  max-width: calc(100% - 58px);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(8, 12, 22, 0.72);
+  border: 1px solid rgba(138, 180, 248, 0.42);
+  color: #f8fafc;
+  backdrop-filter: blur(6px);
+}
+html[data-theme="light"] .nb-splash-folder-tag {
+  background: rgba(15, 23, 42, 0.74);
+  color: #ffffff;
+}
+.nb-modal.nb-modal-splash-wide {
+  width: min(1360px, 94vw);
+  max-height: 88vh;
+  border-color: rgba(138, 180, 248, 0.34);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.nb-splash-wide-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.nb-splash-wide-search {
+  width: 240px;
+  max-width: 42vw;
+}
+.nb-splash-wide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+  min-height: 0;
+}
+.nb-splash-wide-gallery {
+  margin-top: 0;
+  flex: 1 1 auto;
+  min-height: 220px;
+  max-height: calc(88vh - 196px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+  gap: 11px;
+  padding: 2px 4px 6px 0;
+}
+.nb-splash-wide-gallery .nb-splash-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 176px 190px;
+}
+html[data-theme="light"] .nb-modal.nb-modal-splash-wide {
+  border-color: rgba(26, 115, 232, 0.28);
 }
 .nb-splash-cat-tag {
   position: absolute;

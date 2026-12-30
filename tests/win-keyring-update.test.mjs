@@ -899,6 +899,7 @@ test("Zero host title/placeholder rewrite, multi-hop auto-switch bypasses cooldo
     postAuto({
       enabled: true,
       poolKey: "gemini-weekly",
+      orderMode: "manual",
       weeklyEnabled: true,
       thresholdPct: 10,
       fiveHourEnabled: true,
@@ -4822,6 +4823,163 @@ test("Event-driven quota sync debounces session activity, skips CDP busy probe o
     else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
     if (prevCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
     else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("Multi-account vault reset-priority ordering ranks by weekly reset day -> active 5h reset -> full/unsynced/exhausted/invalid with earlierResetHint", () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-reset-priority-"));
+  const dataDir = path.join(tmpRoot, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  // 基于当前本地日期构造确定性相对日期时间戳（跨时区 100% 稳定）
+  const baseDate = new Date();
+  baseDate.setHours(15, 0, 0, 0);
+  const now = baseDate.getTime();
+  const localTs = (dayOffset, hour, minute = 0) => {
+    const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + dayOffset, hour, minute, 0, 0);
+    return d.toISOString();
+  };
+
+  let activeEmail = "acct1@gmail.com";
+  const allAccounts = [
+    { email: "acct1@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acct2@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acct3@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acct4@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acct5@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acctFull@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acctUnsynced@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acctExhaustedLate@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acctExhaustedSoon@gmail.com", isCurrent: false, authInvalid: false },
+    { email: "acctInvalid@gmail.com", isCurrent: false, authInvalid: true, authError: "invalid_grant" }
+  ];
+
+  const accountVault = {
+    getCurrentAccountEmail: () => activeEmail,
+    listAccounts: () => allAccounts.map((a) => ({ ...a, isCurrent: a.email === activeEmail })),
+    saveCurrentAccount: () => ({ ok: true }),
+    switchAccount: (email) => {
+      activeEmail = email;
+      return { ok: true, email };
+    }
+  };
+
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot: tmpRoot,
+    accountVault
+  });
+
+  try {
+    const routes = new Map();
+    ext.registerOnOe({ api(p, h, m = "POST") { routes.set(`${m.toUpperCase()} ${p}`, h); } }, class {});
+    const postAuto = routes.get("POST /api/suite-auto-switch");
+    const getAuto = routes.get("GET /api/suite-auto-switch");
+
+    // 默认应为 reset-priority 模式
+    const initStatus = getAuto({ now });
+    assert.equal(initStatus.config.orderMode, "reset-priority");
+
+    // 场景 1 & 2 & 3 & 4：模拟真实截图 + 同日 5h 活跃对比 + 5h=100% 附带未来时间戳防误判 + 5 层混合排序
+    // 故意关闭 weeklyEnabled（如截图那样只开 5h <= 7%），验证依然读取 weeklyResetTime 排序！
+    const cfgFile = path.join(dataDir, "suite-auto-switch.json");
+    postAuto({
+      enabled: true,
+      poolKey: "gemini-weekly",
+      orderMode: "reset-priority",
+      weeklyEnabled: false,
+      thresholdPct: 5,
+      fiveHourEnabled: true,
+      fiveHourThresholdPct: 7,
+      accountOrder: allAccounts.map((a) => a.email)
+    });
+
+    const savedCfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+    const mkSnap = (wPct, wResetIso, hPct, hResetIso) => ({
+      updatedAt: now - 60_000,
+      pools: [
+        {
+          key: "gemini-weekly",
+          label: "Gemini 核心池",
+          weeklyPct: wPct,
+          weeklyResetTime: wResetIso,
+          fiveHourPct: hPct,
+          fiveHourResetTime: hResetIso
+        }
+      ]
+    });
+
+    // acct1 (当前在线): 周 +4天 13:44, 5h 100% (附带未来时间戳，应识别为未消耗)
+    // acct2: 周 +6天 08:48, 5h 100% (附带更早未来时间戳 +10m，但不该算作活跃 5h 倒计时!)
+    // acct3: 周 +6天 17:20, 5h 50% (+1h 重置，活跃 5h!) -> 与 acct2 同日 (+6天)，应因为有活跃 5h 排在 acct2 之前!
+    // acct4: 周 +7天 10:43, 5h 39% (+34m 重置)
+    // acct5: 周 +7天 14:37, 5h 13% (+47m 重置)
+    // acctFull: 周 100% (附带未来时间戳，无活跃周倒计时 -> Tier 1), 5h 60% (+2h 重置)
+    // acctUnsynced: 无快照 -> Tier 2
+    // acctExhaustedSoon: 5h 0% (+20m 恢复) -> Tier 3 (排在 Late 之前)
+    // acctExhaustedLate: 5h 0% (+3h 恢复) -> Tier 3
+    // acctInvalid: authInvalid -> Tier 4
+    savedCfg.accountQuotaSnapshots = {
+      "acct1@gmail.com": mkSnap(67, localTs(4, 13, 44), 100, new Date(now + 5 * 3600_000).toISOString()),
+      "acct2@gmail.com": mkSnap(73, localTs(6, 8, 48), 100, new Date(now + 10 * 60_000).toISOString()),
+      "acct3@gmail.com": mkSnap(67, localTs(6, 17, 20), 50, new Date(now + 60 * 60_000).toISOString()),
+      "acct4@gmail.com": mkSnap(96, localTs(7, 10, 43), 39, new Date(now + 34 * 60_000).toISOString()),
+      "acct5@gmail.com": mkSnap(99, localTs(7, 14, 37), 13, new Date(now + 47 * 60_000).toISOString()),
+      "acctFull@gmail.com": mkSnap(100, localTs(5, 9, 0), 60, new Date(now + 2 * 3600_000).toISOString()),
+      "acctExhaustedLate@gmail.com": mkSnap(80, localTs(5, 10, 0), 0, new Date(now + 3 * 3600_000).toISOString()),
+      "acctExhaustedSoon@gmail.com": mkSnap(80, localTs(6, 10, 0), 0, new Date(now + 20 * 60_000).toISOString())
+    };
+    fs.writeFileSync(cfgFile, JSON.stringify(savedCfg, null, 2));
+
+    const st1 = getAuto({ now });
+    const emails1 = st1.accounts.map((a) => a.email);
+    assert.deepEqual(emails1, [
+      "acct1@gmail.com",             // #1 当前在线
+      "acct3@gmail.com",             // #2 Tier 0: +6天同日，活跃 5h (+1h) 胜过 acct2 的 5h=100%(伪未来时间戳)
+      "acct2@gmail.com",             // #3 Tier 0: +6天同日，5h 满额
+      "acct4@gmail.com",             // #4 Tier 0: +7天同日，5h (+34m) 早于 acct5 (+47m)
+      "acct5@gmail.com",             // #5 Tier 0: +7天同日，5h (+47m)
+      "acctFull@gmail.com",          // #6 Tier 1: 周 100% 未启用
+      "acctUnsynced@gmail.com",      // #7 Tier 2: 未同步快照
+      "acctExhaustedSoon@gmail.com", // #8 Tier 3: 触线但 +20m 先恢复
+      "acctExhaustedLate@gmail.com", // #9 Tier 3: 触线且 +3h 后恢复
+      "acctInvalid@gmail.com"        // #10 Tier 4: 凭据失效
+    ]);
+    assert.equal(st1.nextTargetEmail, "acct3@gmail.com");
+    // 当前在线 acct1 周重置 (+4天) 早于 #2 acct3 (+6天)，因此不触发 earlierResetHint
+    assert.equal(st1.earlierResetHint, null);
+    assert.ok(st1.accounts[1].rankReason && st1.accounts[1].rankReason.includes("周重置临近"));
+
+    // 场景 5：切到较晚重置的 acct5 (+7天)，则周重置更早的 acct1 (+4天) 应自动跃居 #2 并触发 earlierResetHint
+    activeEmail = "acct5@gmail.com";
+    const st2 = getAuto({ now });
+    assert.equal(st2.accounts[0].email, "acct5@gmail.com");
+    assert.equal(st2.accounts[1].email, "acct1@gmail.com");
+    assert.equal(st2.nextTargetEmail, "acct1@gmail.com");
+    assert.ok(st2.earlierResetHint, "must return earlierResetHint when #2 weekly reset is clearly earlier than #1");
+    assert.equal(st2.earlierResetHint.email, "acct1@gmail.com");
+
+    // 场景 6：切回 manual 固定顺位模式后，完全尊重手工 accountOrder（仅当前在线置顶），不再按重置重排，且不触发 earlierResetHint
+    postAuto({
+      orderMode: "manual",
+      accountOrder: ["acct5@gmail.com", "acctFull@gmail.com", "acct4@gmail.com", "acct1@gmail.com"]
+    });
+    const stManual = getAuto({ now });
+    assert.equal(stManual.config.orderMode, "manual");
+    assert.equal(stManual.accounts[0].email, "acct5@gmail.com");
+    assert.equal(stManual.accounts[1].email, "acctFull@gmail.com");
+    assert.equal(stManual.accounts[2].email, "acct4@gmail.com");
+    assert.equal(stManual.earlierResetHint, null);
+
+    // 静态 UI 契约验证
+    const html = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
+    const appJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    assert.ok(html.includes('id="nb-as-order-mode"'), "index.html missing nb-as-order-mode selector");
+    assert.ok(html.includes('value="reset-priority"') && html.includes('value="manual"'), "order mode options missing");
+    assert.ok(appJs.includes("nb-as-order-mode") && appJs.includes("earlierResetHint") && appJs.includes("rankReason"), "app.js missing orderMode / earlierResetHint / rankReason wiring");
+  } finally {
+    ext.closeBridge();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

@@ -342,6 +342,7 @@ export const GUARDRAIL_TEMPLATES = {
 const DEFAULT_AUTO_SWITCH_CFG = {
   enabled: false,
   poolKey: "gemini-weekly",
+  orderMode: "reset-priority",
   weeklyEnabled: true,
   thresholdPct: 5,
   fiveHourEnabled: true,
@@ -361,6 +362,12 @@ const DEFAULT_AUTO_SWITCH_CFG = {
   switchHistory: [],
   accountQuotaSnapshots: {}
 };
+
+function normalizeOrderMode(val, fallback = "reset-priority") {
+  const s = String(val || "").trim().toLowerCase();
+  if (s === "manual" || s === "reset-priority") return s;
+  return fallback;
+}
 
 function normalizeAutoResumePrompt(val, fallback = DEFAULT_AUTO_RESUME_PROMPT) {
   if (typeof val !== "string") return fallback;
@@ -835,6 +842,20 @@ function runPureNodeSync() {
     progress.currentPlugin = p;
     progress.report(true);
     syncDirContents(src, dst, { isHub: p === "gravity-hub", preserveUserFiles: false, progress });
+    if (p === "gravity-hub") {
+      try {
+        const srcPresets = path.join(src, "sidecars", "dashboard", "presets-splash");
+        const dstPresets = path.join(dst, "sidecars", "dashboard", "presets-splash");
+        if (fs.existsSync(srcPresets) && fs.existsSync(dstPresets)) {
+          const keep = new Set(fs.readdirSync(srcPresets));
+          for (const f of fs.readdirSync(dstPresets)) {
+            if (!keep.has(f)) {
+              try { fs.rmSync(path.join(dstPresets, f), { recursive: true, force: true }); } catch {}
+            }
+          }
+        }
+      } catch {}
+    }
   }
   progress.report(true);
 
@@ -1419,215 +1440,19 @@ export function initSuiteExtensions({
   const splashConfigFile = path.join(dataDir, "suite-splash.json");
   const splashWallpapersDir = path.join(dataDir, "splash-wallpapers");
   const builtinSplashDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "presets-splash");
-  const SPLASH_MAX_FILE_BYTES = 16 * 1024 * 1024;
-  const SPLASH_MAX_WALLPAPERS = 20;
+  const SPLASH_MAX_FILE_BYTES = 32 * 1024 * 1024;
+  const SPLASH_MAX_LINKED_FILE_BYTES = 100 * 1024 * 1024;
+  const SPLASH_MAX_WALLPAPERS = 0; // 0 = 不限数量
   const SPLASH_PENDING_TTL_MS = 25000;
+  const SPLASH_DEFAULT_BUILTIN_ID = "builtin_genshin_yelan";
+  const SPLASH_SCAN_ALLOWED_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".svg", ".img"]);
   const BUILTIN_SPLASH_PRESETS = [
-    // === 保留的 40 款原生真 4K 无黑边精选 ===
-    { id: "builtin_genshin_raiden", category: "genshin", categoryLabel: "原神", name: "雷电将军 · 一心净土", enTag: "R A I D E N  S H O G U N", greeting: "欢迎回来，旅行者", accent: "#b388ff", tags: "原神 御姐 紫黑 雷电 华服 高跟", filename: "genshin_raiden.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_hutao", category: "genshin", categoryLabel: "原神", name: "胡桃 · 蝶引来生", enTag: "H U  T A O", greeting: "欢迎回来，旅行者", accent: "#ff7058", tags: "原神 可爱 黑红 蝴蝶 璃月", filename: "genshin_hutao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_kazuha", category: "genshin", categoryLabel: "原神", name: "稻妻花火 · 万叶夏夜", enTag: "I N A Z U M A  N I G H T", greeting: "欢迎回来，旅行者", accent: "#fb923c", tags: "原神 稻妻 花火 枫叶 夜景", filename: "genshin_kazuha.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_elysia", category: "honkai3", categoryLabel: "崩坏3", name: "爱莉希雅 · 粉色星海", enTag: "E L Y S I A", greeting: "欢迎回来，舰长", accent: "#f48fb1", tags: "崩坏3 粉发 礼服 优雅 浪漫", filename: "honkai_elysia.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_kimi", category: "anime", categoryLabel: "日漫精选", name: "你的名字 · 彗星黄昏", enTag: "K I M I  N O  N A  W A", greeting: "黄昏之时，欢迎回来", accent: "#93c5fd", tags: "日漫 新海诚 彗星 黄昏 星空", filename: "anime_kimi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_train", category: "anime", categoryLabel: "日漫精选", name: "千与千寻 · 海上小屋", enTag: "S P I R I T E D  A W A Y", greeting: "下一站，灵感启程", accent: "#67e8f9", tags: "日漫 宫崎骏 治愈 海面 吉卜力", filename: "anime_train.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_ningguang", category: "genshin", categoryLabel: "原神", name: "凝光 · 纱中幽兰", enTag: "N I N G G U A N G", greeting: "欢迎回来，旅行者", accent: "#f5c26b", tags: "原神 御姐 晚礼服 高跟 璃月 优雅", filename: "genshin_ningguang.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
+    // === 精简保留的 5 款 4K 默认精选（其余 195 款已整理归档至桌面文件夹，支持通过「选择文件夹」一键无限量导入） ===
     { id: "builtin_genshin_yelan", category: "genshin", categoryLabel: "原神", name: "夜兰 · 兰生幽谷", enTag: "Y E L A N", greeting: "欢迎回来，旅行者", accent: "#38bdf8", tags: "原神 御姐 黑丝 高跟 魅影 蓝黑", filename: "genshin_yelan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_yae", category: "genshin", categoryLabel: "原神", name: "八重神子 · 浮世笑百姿", enTag: "Y A E  M I K O", greeting: "欢迎回来，旅行者", accent: "#f48fb1", tags: "原神 御姐 巫女 粉发 优雅 狐耳", filename: "genshin_yae.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_lisa", category: "genshin", categoryLabel: "原神", name: "丽莎 · 蔷薇魔女", enTag: "L I S A  M I N C I", greeting: "欢迎回来，旅行者", accent: "#a78bfa", tags: "原神 御姐 黑丝 高跟 魔女 紫金", filename: "genshin_lisa.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_beidou", category: "genshin", categoryLabel: "原神", name: "北斗 · 无冕龙王", enTag: "B E I D O U", greeting: "欢迎回来，旅行者", accent: "#fb7185", tags: "原神 御姐 长靴 红黑 旗袍 飒爽", filename: "genshin_beidou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_clorinde", category: "genshin", categoryLabel: "原神", name: "克洛琳德 · 秉烛猎影", enTag: "C L O R I N D E", greeting: "欢迎回来，旅行者", accent: "#818cf8", tags: "原神 御姐 黑丝 长靴 枫丹 优雅", filename: "genshin_clorinde.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_rita", category: "honkai3", categoryLabel: "崩坏3", name: "丽塔 · 失落迷迭", enTag: "R I T A  R O S S W E I S S E", greeting: "欢迎回来，舰长", accent: "#c084fc", tags: "崩坏3 御姐 黑丝 蕾丝 高跟 礼裙", filename: "honkai_rita.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_eden", category: "honkai3", categoryLabel: "崩坏3", name: "伊甸 · 黄金璀璨", enTag: "E D E N", greeting: "欢迎回来，舰长", accent: "#fb7185", tags: "崩坏3 御姐 晚礼服 丝绒 高跟 歌姬", filename: "honkai_eden.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_hsr_kafka", category: "hsr", categoryLabel: "星穹铁道", name: "卡芙卡 · 蛛网余韵", enTag: "K A F K A", greeting: "欢迎回来，开拓者", accent: "#c084fc", tags: "星穹铁道 御姐 黑丝 高跟 大衣 紫红", filename: "hsr_kafka.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_hsr_blackswan", category: "hsr", categoryLabel: "星穹铁道", name: "黑天鹅 · 溯忆星纱", enTag: "B L A C K  S W A N", greeting: "欢迎回来，开拓者", accent: "#a78bfa", tags: "星穹铁道 御姐 黑丝 礼裙 塔罗 紫蓝", filename: "hsr_blackswan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_hsr_jade", category: "hsr", categoryLabel: "星穹铁道", name: "翡翠 · 慈玉典押", enTag: "J A D E", greeting: "欢迎回来，开拓者", accent: "#d8b4fe", tags: "星穹铁道 御姐 黑丝 高跟 礼帽 优雅", filename: "hsr_jade.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_hsr_acheron", category: "hsr", categoryLabel: "星穹铁道", name: "黄泉 · 残梦尽染", enTag: "A C H E R O N", greeting: "欢迎回来，开拓者", accent: "#e879f9", tags: "星穹铁道 御姐 长靴 紫刀 冷艳", filename: "hsr_acheron.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_zzz_janedoe", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "简·杜 · 暗夜游刃", enTag: "J A N E  D O E", greeting: "欢迎回来，绳匠", accent: "#f43f5e", tags: "绝区零 御姐 黑丝 高跟 长靴 都市", filename: "zzz_janedoe.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_zzz_yanagi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "月城柳 · 苍月执刃", enTag: "T S U K I S H I R O  Y A N A G I", greeting: "欢迎回来，绳匠", accent: "#f48fb1", tags: "绝区零 御姐 黑丝 眼镜 高跟 干练", filename: "zzz_yanagi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_zzz_evelyn", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "伊芙琳 · 夜幕契约", enTag: "E V E L Y N", greeting: "欢迎回来，绳匠", accent: "#fb923c", tags: "绝区零 御姐 黑丝 高跟 晚装 金发", filename: "zzz_evelyn.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_zzz_astrayao", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "耀嘉音 · 璀璨星途", enTag: "A S T R A  Y A O", greeting: "欢迎回来，绳匠", accent: "#fbbf24", tags: "绝区零 晚礼服 高跟 歌姬 可爱 华丽", filename: "zzz_astrayao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_ak_kaltsit", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "凯尔希 · 残烬医影", enTag: "K A L ' T S I T", greeting: "欢迎回来，博士", accent: "#6ee7b7", tags: "明日方舟 御姐 长裙 白发 冷峻 医者", filename: "ak_kaltsit.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_ak_skadi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "斯卡蒂 · 浊心海歌", enTag: "S K A D I", greeting: "欢迎回来，博士", accent: "#fb7185", tags: "明日方舟 御姐 礼服 白发 红裙 深海", filename: "ak_skadi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_bibidong", category: "donghua", categoryLabel: "国漫风华", name: "比比东 · 武魂教皇", enTag: "B I  B I  D O N G", greeting: "欢迎回来，大人", accent: "#a78bfa", tags: "国漫 斗罗大陆 御姐 高跟 权杖 紫金", filename: "dh_bibidong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_baiyuekui", category: "donghua", categoryLabel: "国漫风华", name: "白月魁 · 灵笼白老板", enTag: "B A I  Y U E  K U I", greeting: "欢迎回来，幸存者", accent: "#e2e8f0", tags: "国漫 灵笼 御姐 白发 长靴 飒爽", filename: "dh_baiyuekui.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_yaoyue", category: "donghua", categoryLabel: "国漫风华", name: "邀月 · 移花宫主", enTag: "Y A O  Y U E", greeting: "欢迎回来，公子", accent: "#93c5fd", tags: "国漫 古风 御姐 月白 华服 清冷", filename: "dh_yaoyue.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_haitang", category: "donghua", categoryLabel: "国漫风华", name: "海棠朵朵 · 北齐圣女", enTag: "H A I  T A N G", greeting: "欢迎回来，公子", accent: "#7dd3fc", tags: "国漫 古风 侠女 素衣 洒脱", filename: "dh_haitang.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_silili", category: "donghua", categoryLabel: "国漫风华", name: "司理理 · 绯衣倾城", enTag: "S I  L I  L I", greeting: "欢迎回来，公子", accent: "#f43f5e", tags: "国漫 古风 红衣 华服 绝美 优雅", filename: "dh_silili.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_makima", category: "anime", categoryLabel: "日漫精选", name: "玛奇玛 · 绯瞳支配", enTag: "M A K I M A", greeting: "欢迎回来，创作者", accent: "#f43f5e", tags: "日漫 电锯人 御姐 西装 优雅 气场", filename: "anime_makima.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_nami", category: "anime", categoryLabel: "日漫精选", name: "娜美 · 晴海航海士", enTag: "N A M I", greeting: "欢迎回来，创作者", accent: "#fb923c", tags: "日漫 海贼王 橙发 明朗 长靴 活力", filename: "anime_nami.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_a2", category: "games", categoryLabel: "游戏女神", name: "A2 · 孤羽银锋", enTag: "Y O R H A  A 2", greeting: "欢迎回来，操作员", accent: "#cbd5e1", tags: "游戏 尼尔 御姐 银发 长靴 冷艳", filename: "game_a2.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_tifa", category: "games", categoryLabel: "游戏女神", name: "蒂法 · 第七天堂", enTag: "T I F A  L O C K H A R T", greeting: "欢迎回来，伙伴", accent: "#60a5fa", tags: "游戏 最终幻想7 御姐 格斗 黑发 长靴", filename: "game_tifa.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_cammy", category: "games", categoryLabel: "游戏女神", name: "嘉米 · 苍鹰特工", enTag: "C A M M Y", greeting: "欢迎回来，挑战者", accent: "#6ee7b7", tags: "游戏 街霸 金发 长靴 飒爽 经典", filename: "game_cammy.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_morrigan", category: "games", categoryLabel: "游戏女神", name: "莫莉卡 · 夜翼幻影", enTag: "M O R R I G A N", greeting: "欢迎回来，夜行者", accent: "#34d399", tags: "游戏 恶魔战士 御姐 黑丝 翼装 暗夜", filename: "game_morrigan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_adawong", category: "games", categoryLabel: "游戏女神", name: "艾达·王 · 绯影特工", enTag: "A D A  W O N G", greeting: "欢迎回来，特工", accent: "#f43f5e", tags: "游戏 生化危机 御姐 旗袍 高跟 红黑", filename: "game_adawong.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_takao", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "高雄 · 苍刃凛风", enTag: "T A K A O", greeting: "欢迎回来，指挥官", accent: "#93c5fd", tags: "碧蓝航线 御姐 黑丝 长刀 制服 凛冽", filename: "gacha_takao.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_belfast", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "贝尔法斯特 · 皇家女仆", enTag: "B E L F A S T", greeting: "欢迎回来，主人", accent: "#cbd5e1", tags: "碧蓝航线 御姐 白丝 礼裙 银发 优雅", filename: "gacha_belfast.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_raikou", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "源赖光 · 雷霆华装", enTag: "M I N A M O T O  R A I K O U", greeting: "欢迎回来，御主", accent: "#c084fc", tags: "FGO 御姐 紫装 和风 高跟 华丽", filename: "gacha_raikou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_rapi", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "拉毗 · 破晓战线", enTag: "R A P I  N I K K E", greeting: "欢迎回来，指挥官", accent: "#fb7185", tags: "NIKKE 御姐 黑丝 长靴 制服 干练", filename: "gacha_rapi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-
-    // === 替换升级的 60 款原生真 4K 无黑边精选 ===
-    { id: "builtin_genshin_keqing", category: "genshin", categoryLabel: "原神", name: "刻晴 · 霓裾翩跹", enTag: "K E Q I N G", greeting: "欢迎回来，旅行者", accent: "#9e7aa6", tags: "原神 可爱 黑丝 晚礼服 紫金 4K", filename: "genshin_keqing.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
     { id: "builtin_genshin_arlecchino", category: "genshin", categoryLabel: "原神", name: "阿蕾奇诺 · 厄月孤灯", enTag: "A R L E C C H I N O", greeting: "欢迎回来，旅行者", accent: "#868290", tags: "原神 御姐 西装 长靴 高跟 4K", filename: "genshin_arlecchino.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_furina", category: "genshin", categoryLabel: "原神", name: "芙宁娜 · 众水之诗", enTag: "F U R I N A", greeting: "欢迎回来，旅行者", accent: "#688cad", tags: "原神 可爱 礼服 白丝 蓝金 4K", filename: "genshin_furina.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_nahida", category: "genshin", categoryLabel: "原神", name: "纳西妲 · 净善梦境", enTag: "N A H I D A", greeting: "欢迎回来，旅行者", accent: "#88935d", tags: "原神 清新 碧绿 须弥 梦境 4K", filename: "genshin_nahida.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_zhongli", category: "genshin", categoryLabel: "原神", name: "钟离 · 尘世闲游", enTag: "Z H O N G L I", greeting: "欢迎回来，旅行者", accent: "#79636e", tags: "原神 璃月 黑金 岩神 优雅 4K", filename: "genshin_zhongli.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_jean", category: "genshin", categoryLabel: "原神", name: "琴 · 蒲公英骑士", enTag: "J E A N", greeting: "欢迎回来，旅行者", accent: "#ae846d", tags: "原神 御姐 长靴 骑士 蒙德 4K", filename: "genshin_jean.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_genshin_shenhe", category: "genshin", categoryLabel: "原神", name: "申鹤 · 孤辰茕怀", enTag: "S H E N H E", greeting: "欢迎回来，旅行者", accent: "#987b81", tags: "原神 御姐 黑丝 仙姿 白发 4K", filename: "genshin_shenhe.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_kiana", category: "honkai3", categoryLabel: "崩坏3", name: "琪亚娜 · 薪炎星火", enTag: "K I A N A", greeting: "欢迎回来，舰长", accent: "#6d89b4", tags: "崩坏3 白发 长靴 披风 薪炎 4K", filename: "honkai_kiana.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_mei", category: "honkai3", categoryLabel: "崩坏3", name: "雷电芽衣 · 午后星光", enTag: "R A I D E N  M E I", greeting: "欢迎回来，舰长", accent: "#906552", tags: "崩坏3 御姐 黑发 黑丝 4K", filename: "honkai_mei.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_bronya", category: "honkai3", categoryLabel: "崩坏3", name: "布洛妮娅 · 静谧真理", enTag: "B R O N Y A", greeting: "欢迎回来，舰长", accent: "#697189", tags: "崩坏3 冰蓝 礼裙 白丝 4K", filename: "honkai_bronya.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_fuhua", category: "honkai3", categoryLabel: "崩坏3", name: "符华 · 苍玄墨夜", enTag: "F U  H U A", greeting: "欢迎回来，舰长", accent: "#9b7a80", tags: "崩坏3 墨夜 国风 优雅 4K", filename: "honkai_fuhua.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_himeko", category: "honkai3", categoryLabel: "崩坏3", name: "姬子 · 真红玫瑰", enTag: "M U R A T A  H I M E K O", greeting: "欢迎回来，舰长", accent: "#7179a4", tags: "崩坏3 御姐 晚礼服 红黑 4K", filename: "honkai_himeko.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_durandal", category: "honkai3", categoryLabel: "崩坏3", name: "幽兰黛尔 · 天元骑英", enTag: "D U R A N D A L", greeting: "欢迎回来，舰长", accent: "#7a627e", tags: "崩坏3 御姐 白丝 骑士 长靴 4K", filename: "honkai_durandal.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_honkai_aponia", category: "honkai3", categoryLabel: "崩坏3", name: "阿波尼亚 · 深罪之槛", enTag: "A P O N I A", greeting: "欢迎回来，舰长", accent: "#6e7caa", tags: "崩坏3 御姐 白丝 蕾丝 圣洁 4K", filename: "honkai_aponia.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_hsr_firefly", category: "hsr", categoryLabel: "星穹铁道", name: "流萤 · 萤火初夏", enTag: "F I R E F L Y", greeting: "欢迎回来，开拓者", accent: "#817c56", tags: "星穹铁道 可爱 白丝 礼裙 星海 4K", filename: "hsr_firefly.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_zzz_miyabi", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "星见雅 · 霜刃狐影", enTag: "M I Y A B I", greeting: "欢迎回来，绳匠", accent: "#967f75", tags: "绝区零 黑丝 长靴 狐耳 4K", filename: "zzz_miyabi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_ak_w", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "W · 绯红狂欢", enTag: "W  A R K N I G H T S", greeting: "欢迎回来，博士", accent: "#878388", tags: "明日方舟 长靴 黑红 帅气 4K", filename: "ak_w.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_ak_schwarz", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "黑 · 汐斯塔曜影", enTag: "S C H W A R Z", greeting: "欢迎回来，博士", accent: "#97664d", tags: "明日方舟 御姐 黑丝 长靴 4K", filename: "ak_schwarz.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_ak_surtr", category: "zzz_ak", categoryLabel: "绝区零·方舟", name: "明日方舟 · 曜火蔷薇", enTag: "A R K N I G H T S", greeting: "欢迎回来，博士", accent: "#8a8574", tags: "明日方舟 4K 黑丝 御姐 红黑", filename: "ak_surtr.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_sakura_star", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 封印解除", enTag: "S A K U R A", greeting: "封印解除，欢迎回来", accent: "#d5998e", tags: "百变小樱 可爱 粉色 魔法 4K", filename: "sakura_star.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_sakura_clear", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 飞翔星翼", enTag: "C L E A R  C A R D", greeting: "绝对没问题，欢迎回来", accent: "#656c7b", tags: "百变小樱 可爱 白裙 白丝 4K", filename: "sakura_clear.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_sakura_circle", category: "sakura", categoryLabel: "百变小樱", name: "百变小樱 · 樱花和风", enTag: "C A R D C A P T O R", greeting: "隐藏着星星力量的钥匙", accent: "#64a9c8", tags: "百变小樱 可爱 和风 樱花 4K", filename: "sakura_circle.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_01", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 幽兰旗袍", enTag: "O R I E N T A L  S I L K", greeting: "欢迎回来，尊者", accent: "#72899d", tags: "国风 旗袍 黑丝 御姐 优雅 4K", filename: "dh_4k_01.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_02", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 冰魄仙姿", enTag: "O R I E N T A L  A R T", greeting: "欢迎回来，尊者", accent: "#58768e", tags: "国风 仙姿 礼裙 白发 4K", filename: "dh_4k_02.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_03", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 绯影流云", enTag: "O R I E N T A L  A R T", greeting: "欢迎回来，公子", accent: "#7f868d", tags: "国风 红衣 华服 御姐 4K", filename: "dh_4k_03.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_04", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 鬼刀星澜", enTag: "G H O S T  B L A D E", greeting: "欢迎回来，大人", accent: "#75889c", tags: "国风 鬼刀 礼服 高冷 4K", filename: "dh_4k_04.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_05", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 紫霄琉璃", enTag: "O R I E N T A L  A R T", greeting: "欢迎回来，大人", accent: "#6d7e8c", tags: "国风 紫衣 华服 优雅 4K", filename: "dh_4k_05.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_06", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 锦绣青衣", enTag: "C H I N E S E  D R E S S", greeting: "欢迎回来，公子", accent: "#80829f", tags: "国风 旗袍 丝袜 御姐 优雅 4K", filename: "dh_4k_06.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_07", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 墨梅旗袍", enTag: "C H I N E S E  D R E S S", greeting: "欢迎回来，公子", accent: "#ac727b", tags: "国风 旗袍 黑丝 御姐 4K", filename: "dh_4k_07.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_08", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 琼华夜宴", enTag: "C H I N E S E  D R E S S", greeting: "欢迎回来，公子", accent: "#6d8d96", tags: "国风 晚礼服 高跟 御姐 4K", filename: "dh_4k_08.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_09", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 绯红锦袍", enTag: "Q I P A O  B E A U T Y", greeting: "欢迎回来，尊者", accent: "#a76834", tags: "国风 旗袍 红黑 黑丝 4K", filename: "dh_4k_09.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_10", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 雪月风花", enTag: "Q I P A O  E L E G A N T", greeting: "欢迎回来，尊者", accent: "#8c8474", tags: "国风 白丝 旗袍 清冷 4K", filename: "dh_4k_10.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
     { id: "builtin_dh_4k_11", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 素衣剑影", enTag: "G U W E I Z  A R T", greeting: "欢迎回来，幸存者", accent: "#81858c", tags: "国风 御姐 刀剑 冷艳 4K", filename: "dh_4k_11.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_12", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 霓裳羽衣", enTag: "H A N F U  G R A C E", greeting: "欢迎回来，公子", accent: "#856b56", tags: "国风 汉服 仙姿 优雅 4K", filename: "dh_4k_12.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_13", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 青鸾长歌", enTag: "C H I N E S E  S T Y L E", greeting: "欢迎回来，公子", accent: "#aa7571", tags: "国风 古风 长裙 飘逸 4K", filename: "dh_4k_13.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_14", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 丹青画卷", enTag: "C H I N E S E  D R E S S", greeting: "欢迎回来，尊者", accent: "#80858f", tags: "国风 旗袍 蕾丝 丝袜 4K", filename: "dh_4k_14.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_dh_4k_15", category: "donghua", categoryLabel: "国漫风华", name: "国风华裳 · 凤羽鎏金", enTag: "C H I N E S E  D R E S S", greeting: "欢迎回来，尊者", accent: "#796a57", tags: "国风 金黑 礼服 御姐 4K", filename: "dh_4k_15.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_miku", category: "anime", categoryLabel: "日漫精选", name: "初音未来 · 星空暮色", enTag: "H A T S U N E  M I K U", greeting: "欢迎回来，创作者", accent: "#786d73", tags: "日漫 初音未来 可爱 长靴 黑丝 4K", filename: "anime_miku.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_yor", category: "anime", categoryLabel: "日漫精选", name: "约尔·福杰 · 荆棘公主", enTag: "Y O R  F O R G E R", greeting: "欢迎回来，创作者", accent: "#937f79", tags: "日漫 间谍过家家 御姐 晚礼服 长靴 4K", filename: "anime_yor.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_hancock", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 绯红晚装", enTag: "A N I M E  C R I M S O N", greeting: "欢迎回来，创作者", accent: "#8d8584", tags: "日漫 御姐 红裙 晚礼服 优雅 4K", filename: "anime_hancock.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_robin", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 幽蓝黑羽", enTag: "A N I M E  E L E G A N T", greeting: "欢迎回来，创作者", accent: "#a47776", tags: "日漫 御姐 黑发 丝袜 礼服 4K", filename: "anime_robin.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_tsunade", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 绯樱和风", enTag: "K I M O N O  A N I M E", greeting: "欢迎回来，创作者", accent: "#b1765b", tags: "日漫 和风 御姐 礼服 4K", filename: "anime_tsunade.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_meiterumi", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 靛海琉璃", enTag: "A N I M E  W A V E", greeting: "欢迎回来，创作者", accent: "#868192", tags: "日漫 御姐 蓝发 丝袜 优雅 4K", filename: "anime_meiterumi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_konan", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 紫罗兰星语", enTag: "A N I M E  V I O L E T", greeting: "欢迎回来，创作者", accent: "#9a788b", tags: "日漫 优雅 礼裙 紫蓝 4K", filename: "anime_konan.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_rangiku", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 金穗流光", enTag: "A N I M E  G O L D", greeting: "欢迎回来，创作者", accent: "#a8675b", tags: "日漫 金发 御姐 丝袜 礼服 4K", filename: "anime_rangiku.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_yoruichi", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 紫夜星影", enTag: "A N I M E  N I G H T", greeting: "欢迎回来，创作者", accent: "#ab6b72", tags: "日漫 御姐 紫发 丝袜 夜景 4K", filename: "anime_yoruichi.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_zero_two", category: "anime", categoryLabel: "日漫精选", name: "日漫精选 · 绯樱蝶舞", enTag: "A N I M E  R O S E", greeting: "欢迎回来，创作者", accent: "#8d8088", tags: "日漫 粉发 礼裙 丝袜 可爱 4K", filename: "anime_zero_two.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_frieren", category: "anime", categoryLabel: "日漫精选", name: "芙莉莲 · 苍星旅途", enTag: "F R I E R E N", greeting: "欢迎回来，创作者", accent: "#8a6c1e", tags: "日漫 白发 魔法 白丝 治愈 4K", filename: "anime_frieren.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_anime_rem", category: "anime", categoryLabel: "日漫精选", name: "雷姆 · 星蓝女仆", enTag: "R E M  R E Z E R O", greeting: "欢迎回来，创作者", accent: "#ad816e", tags: "日漫 女仆 蓝发 白丝 蕾丝 4K", filename: "anime_rem.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
     { id: "builtin_game_2b", category: "games", categoryLabel: "游戏女神", name: "2B · 机械挽歌", enTag: "Y O R H A  2 B", greeting: "欢迎回来，操作员", accent: "#7b8792", tags: "游戏 尼尔 御姐 黑丝 高跟 长靴 4K", filename: "game_2b.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_aerith", category: "games", categoryLabel: "游戏女神", name: "爱丽丝 · 花海祈愿", enTag: "A E R I T H", greeting: "欢迎回来，伙伴", accent: "#927898", tags: "游戏 最终幻想7 礼裙 红衣 温柔 4K", filename: "game_aerith.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_chunli", category: "games", categoryLabel: "游戏女神", name: "春丽 · 华灯旋腿", enTag: "C H U N - L I", greeting: "欢迎回来，挑战者", accent: "#7c716f", tags: "游戏 街霸 御姐 旗袍 黑丝 长靴 4K", filename: "game_chunli.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_mai", category: "games", categoryLabel: "游戏女神", name: "不知火舞 · 绯扇流光", enTag: "M A I  S H I R A N U I", greeting: "欢迎回来，挑战者", accent: "#9a7c77", tags: "游戏 拳皇 御姐 和风 红白 4K", filename: "game_mai.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_game_bayonetta", category: "games", categoryLabel: "游戏女神", name: "游戏女神 · 霓虹星刃", enTag: "G A M E  H E R O I N E", greeting: "欢迎回来，夜行者", accent: "#997d77", tags: "游戏 御姐 长靴 科幻 高跟 4K", filename: "game_bayonetta.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_atago", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "碧蓝精选 · 苍海制服", enTag: "A Z U R  L A N E", greeting: "欢迎回来，指挥官", accent: "#ae8275", tags: "碧蓝航线 4K 黑丝 制服 御姐", filename: "gacha_atago.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_eugen", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "欧根亲王 · 铁血玫瑰", enTag: "P R I N Z  E U G E N", greeting: "欢迎回来，指挥官", accent: "#718d8e", tags: "碧蓝航线 御姐 长靴 银发 优雅 4K", filename: "gacha_eugen.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_taihou", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "碧蓝精选 · 绯华盛筵", enTag: "A Z U R  L A N E", greeting: "欢迎回来，指挥官", accent: "#ae8c6e", tags: "碧蓝航线 4K 晚礼服 高跟 御姐", filename: "gacha_taihou.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_scathach", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "斯卡哈 · 影之国女王", enTag: "S C A T H A C H", greeting: "欢迎回来，御主", accent: "#7c7fb6", tags: "FGO 御姐 黑丝 长靴 枪兵 冷艳 4K", filename: "gacha_scathach.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_tamamo", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "玉藻前 · 玉藻巫女", enTag: "T A M A M O", greeting: "欢迎回来，御主", accent: "#987f7b", tags: "FGO 狐耳 巫女 可爱 优雅 4K", filename: "gacha_tamamo.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_gacha_rosanna", category: "gacha", categoryLabel: "碧蓝·FGO·NIKKE", name: "罗珊娜 · 暗夜女王", enTag: "R O S A N N A", greeting: "欢迎回来，指挥官", accent: "#738799", tags: "NIKKE 御姐 礼裙 高跟 黑金 4K", filename: "gacha_rosanna.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-
-    // === 扩展新增的 100 款原生真 4K 丝袜蕾丝角色精选 ===
-    { id: "builtin_silk_001", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 暗夜蔷薇", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#7287ab", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_001.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_002", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 暮色星轨", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#957e7b", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_002.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_003", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 黑绒长夜", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#7b888e", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_003.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_004", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 紫电余韵", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#8e7e8e", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_004.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_005", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 霓虹侧影", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#986c41", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_005.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_006", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 绯月幻梦", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#7b8696", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_006.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_007", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 都市丽人", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#617885", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_007.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_008", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 雾蓝夜幕", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#7c859a", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_008.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_009", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 丝缕微光", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#87685c", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_009.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_010", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 冷艳独白", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#9a8336", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_010.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_011", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 鎏金酒会", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#ac7181", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_011.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_012", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 幽廊回响", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#838877", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_012.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_013", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 玄衣优雅", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#936250", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_013.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_014", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 暗香疏影", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#7b8697", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_014.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_015", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 星辰执念", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#3a85d6", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_015.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_016", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 苍穹落羽", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#3d94c3", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_016.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_017", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 静谧书斋", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#86828c", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_017.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_018", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 微醺晚风", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#667b94", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_018.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_019", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 黑曜之瞳", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#5085c4", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_019.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_020", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 银月轻纱", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#72779e", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_020.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_021", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 绯红契约", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#918274", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_021.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_022", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 梦魇丝语", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#927c65", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_022.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_023", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 初雪祈愿", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#a76a73", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_023.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_024", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 云端白鸽", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#a2b1d1", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_024.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_025", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 珍珠星海", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#887e9c", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_025.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_026", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 洁白花嫁", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#77b0c5", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_026.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_027", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 晨曦微澜", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#7babb5", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_027.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_028", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 月光芭蕾", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#7f96b6", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_028.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_029", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 百合庭院", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#879ad9", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_029.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_030", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 樱吹白裙", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#906371", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_030.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_031", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 琉璃糖霜", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#5d879f", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_031.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_032", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 纯白羽翼", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#7a8699", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_032.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_033", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 微风回廊", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#677588", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_033.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_034", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 海盐星夜", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#808496", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_034.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_035", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 浅蓝茶会", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#917f81", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_035.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_036", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 绒白恋曲", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#8f817a", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_036.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_037", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 霜雪天使", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#9a7a82", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_037.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_038", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 白昼绮梦", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#5e6c89", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_038.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_039", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 银发星语", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#92826f", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_039.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_040", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 晶莹蝶翼", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#9d6442", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_040.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_041", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 柔光晨露", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#71939d", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_041.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_042", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 碧空风铃", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#838296", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_042.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_043", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 奶油玫瑰", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#9c5d68", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_043.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_044", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "白丝轻羽 · 星辉誓约", enTag: "W H I T E  S I L K", greeting: "欢迎回来，主上", accent: "#8f807f", tags: "白丝 丝袜 过膝袜 可爱 礼裙 4K", filename: "silk_044.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_045", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 雕花晚宴", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#8e664e", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_045.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_046", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 丝缎蝶结", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#938d74", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_046.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_047", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 雪绒蕾丝", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#778f73", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_047.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_048", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 玄黑花边", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#ae9cc5", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_048.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_049", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 宫廷绸缎", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#936561", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_049.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_050", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 月白刺绣", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#a37a6d", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_050.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_051", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 绯色镶边", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#7e81aa", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_051.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_052", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 复古褶裙", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#97694d", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_052.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_053", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 银线微芒", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#6692a5", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_053.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_054", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 柔雾丝语", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#79a5a7", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_054.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_055", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 紫藤花语", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#7583ae", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_055.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_056", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 粉晶缎带", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#9f8d78", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_056.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_057", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 珍珠花边", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#8e848b", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_057.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_058", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 暗纹长袜", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#a39991", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_058.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_059", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 琉璃裙摆", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#d79c9a", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_059.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_060", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 轻纱拂面", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#767f73", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_060.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_061", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 雾粉绮梦", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#a96b6f", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_061.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_062", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 幽兰丝带", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#7c8982", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_062.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_063", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 冰晶织梦", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#867ea5", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_063.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_064", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "蕾丝华裳 · 繁花落影", enTag: "L A C E  &  S I L K", greeting: "欢迎回来，主上", accent: "#7b8697", tags: "蕾丝 丝袜 花边 礼服 精致 4K", filename: "silk_064.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_065", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 皇家茶室", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#995872", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_065.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_066", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 暗夜女仆", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#79879a", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_066.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_067", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 哥特钟楼", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#966270", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_067.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_068", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 黑羽洋裙", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#a3767f", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_068.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_069", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 白边蕾丝", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#c097b8", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_069.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_070", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 红黑蔷薇", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#9ba3ac", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_070.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_071", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 银匙午后", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#8e856c", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_071.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_072", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 午夜庄园", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#a17a6e", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_072.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_073", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 紫月洋装", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#967c82", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_073.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_074", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 复古洋馆", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#977a88", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_074.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_075", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 星夜礼侍", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#9e66be", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_075.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_076", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 甜心侍者", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#76809a", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_076.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_077", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 黑白琴键", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#6f78ae", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_077.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_078", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "女仆哥特 · 幽蓝烛光", enTag: "G O T H I C  L A C E", greeting: "欢迎回来，主人", accent: "#b0746b", tags: "女仆 哥特 蕾丝 丝袜 白丝 黑丝 4K", filename: "silk_078.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_079", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 锦绣芳华", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#7592ce", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_079.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_080", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 绯夜金盏", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#a05d44", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_080.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_081", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 墨翠长裙", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#9594b5", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_081.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_082", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 灯影摇曳", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#a56b47", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_082.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_083", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 兰亭晚宴", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#77a1be", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_083.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_084", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 流苏玉佩", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#938c92", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_084.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_085", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 香槟星夜", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#9c7e6a", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_085.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_086", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 丝绒红毯", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#d29465", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_086.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_087", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 月夜花窗", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#a36d2d", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_087.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_088", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 幽紫华灯", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#77879a", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_088.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_089", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 醉梦霓裳", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#ad778f", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_089.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_090", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "旗袍晚装 · 翠岚新月", enTag: "E L E G A N T  S I L K", greeting: "欢迎回来，主上", accent: "#916276", tags: "旗袍 晚礼服 高跟 黑丝 优雅 4K", filename: "silk_090.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_091", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 流光溢彩", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#938172", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_091.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_092", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 秋樱暖阳", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#a17a6e", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_092.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_093", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 暮蓝海岸", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#88857b", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_093.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_094", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 微光教室", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#858199", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_094.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_095", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 晚霞天台", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#927a66", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_095.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_096", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 霓虹雨夜", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#b361c3", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_096.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_097", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 樱岚列车", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#848583", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_097.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_098", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 晶澈碧海", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#8c837b", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_098.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_099", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 星夜书房", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#7ca0c5", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_099.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true },
-    { id: "builtin_silk_100", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "过膝丝袜 · 浮光掠影", enTag: "S T O C K I N G S", greeting: "欢迎回来，主上", accent: "#768993", tags: "丝袜 过膝袜 蕾丝 高跟 御姐 4K", filename: "silk_100.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true }
+    { id: "builtin_silk_017", category: "silk_lace", categoryLabel: "丝袜蕾丝", name: "黑丝御姐 · 静谧书斋", enTag: "B L A C K  S I L K", greeting: "欢迎回来，主上", accent: "#86828c", tags: "黑丝 丝袜 连裤袜 御姐 高跟 4K", filename: "silk_017.jpg", mime: "image/jpeg", ext: ".jpg", isBuiltin: true }
   ];
   let pendingSplashEvent = null;
 
@@ -2020,6 +1845,61 @@ export function initSuiteExtensions({
     return fullPath;
   }
 
+  function expandUserLocalPath(rawPath) {
+    let targetPath = String(rawPath || "").trim().replace(/^["']|["']$/g, "");
+    if (!targetPath || targetPath.includes("\0")) return "";
+    if (targetPath === "~" || targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
+      targetPath = path.join(os.homedir(), targetPath.slice(1));
+    }
+    return path.resolve(targetPath);
+  }
+
+  function resolveLinkedSplashPath(sourcePath) {
+    const clean = String(sourcePath || "").trim();
+    if (!clean || clean.includes("\0")) return "";
+    if (!path.isAbsolute(clean)) return "";
+    const resolved = path.resolve(clean);
+    const ext = path.extname(resolved).toLowerCase();
+    if (!SPLASH_SCAN_ALLOWED_EXTS.has(ext)) return "";
+    return resolved;
+  }
+
+  function detectImageFormatFromFile(filePath, maxBytes = SPLASH_MAX_LINKED_FILE_BYTES) {
+    let st = null;
+    try {
+      st = fs.statSync(filePath);
+      if (!st.isFile() || st.size <= 0 || st.size > maxBytes) return null;
+    } catch {
+      return null;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    if (ext === ".svg") {
+      if (st.size > SPLASH_MAX_FILE_BYTES) return null;
+      try {
+        const buf = fs.readFileSync(filePath);
+        const fmt = detectImageFormat(buf, path.basename(filePath), "image/svg+xml");
+        return fmt ? { ...fmt, size: st.size } : null;
+      } catch {
+        return null;
+      }
+    }
+    let fd = -1;
+    try {
+      fd = fs.openSync(filePath, "r");
+      const head = Buffer.alloc(Math.min(64, st.size));
+      const bytesRead = fs.readSync(fd, head, 0, head.length, 0);
+      if (bytesRead < 2) return null;
+      const fmt = detectImageFormat(head.subarray(0, bytesRead), path.basename(filePath), "");
+      return fmt ? { ...fmt, size: st.size } : null;
+    } catch {
+      return null;
+    } finally {
+      if (fd >= 0) {
+        try { fs.closeSync(fd); } catch {}
+      }
+    }
+  }
+
   function resolveBuiltinFilePath(filename) {
     const clean = String(filename || "").trim();
     if (!clean || clean.includes("/") || clean.includes("\\") || clean.includes("..")) return "";
@@ -2092,11 +1972,59 @@ export function initSuiteExtensions({
     ]);
     const listRaw = Array.isArray(src.wallpapers) ? src.wallpapers : [];
     const seenIds = new Set();
+    const seenLinkedPaths = new Set();
     const wallpapers = [];
     for (const item of listRaw) {
       if (!item || typeof item !== "object") continue;
       const id = String(item.id || "").trim();
       if (!/^wp_[a-z0-9_]+$/i.test(id) || seenIds.has(id)) continue;
+
+      const rawSourcePath = String(item.sourcePath || "").trim();
+      const isLinked = item.sourceType === "linked" || Boolean(rawSourcePath);
+      if (isLinked) {
+        const linkedPath = resolveLinkedSplashPath(rawSourcePath);
+        if (!linkedPath) continue;
+        const pathKey = process.platform === "win32" ? linkedPath.toLowerCase() : linkedPath;
+        if (seenLinkedPaths.has(pathKey)) continue;
+        let st = null;
+        try {
+          if (!fs.existsSync(linkedPath)) continue;
+          st = fs.statSync(linkedPath);
+          if (!st.isFile() || st.size <= 0) continue;
+        } catch {
+          continue;
+        }
+        const mime = allowedMimes.has(String(item.mime || "").toLowerCase())
+          ? String(item.mime).toLowerCase()
+          : "application/octet-stream";
+        const baseName = path.basename(linkedPath);
+        const safeName = String(item.name || baseName).replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120) || baseName;
+        const rawFolderRoot = String(item.folderRoot || "").trim();
+        const folderRoot = rawFolderRoot && path.isAbsolute(rawFolderRoot) && !rawFolderRoot.includes("\0")
+          ? path.resolve(rawFolderRoot)
+          : path.dirname(linkedPath);
+        const folderLabel = String(item.folderLabel || path.basename(path.dirname(linkedPath)) || "文件夹")
+          .replace(/[\x00-\x1f\x7f]/g, "")
+          .trim()
+          .slice(0, 80) || "文件夹";
+        seenIds.add(id);
+        seenLinkedPaths.add(pathKey);
+        wallpapers.push({
+          id,
+          name: safeName,
+          sourceType: "linked",
+          sourcePath: linkedPath,
+          folderRoot,
+          folderLabel,
+          filename: "",
+          mime,
+          ext: path.extname(linkedPath).toLowerCase(),
+          size: Number(st.size) || Number(item.size) || 0,
+          createdAt: Number(item.createdAt) || Date.now()
+        });
+        continue;
+      }
+
       const filename = String(item.filename || "").trim();
       const fullPath = resolveSplashFilePath(filename);
       if (!fullPath) continue;
@@ -2116,20 +2044,23 @@ export function initSuiteExtensions({
       wallpapers.push({
         id,
         name: safeName,
+        sourceType: "copied",
+        sourcePath: "",
+        folderRoot: "",
+        folderLabel: "",
         filename,
         mime,
         ext: path.extname(filename).toLowerCase(),
         size: Number(st.size) || Number(item.size) || 0,
         createdAt: Number(item.createdAt) || Date.now()
       });
-      if (wallpapers.length >= SPLASH_MAX_WALLPAPERS) break;
     }
     const builtins = Array.isArray(builtinsList) ? builtinsList : getAvailableBuiltinWallpapers();
     let activeWallpaperId = String(src.activeWallpaperId || "").trim();
     const hasCustomActive = wallpapers.some((w) => w.id === activeWallpaperId);
     const hasBuiltinActive = builtins.some((b) => b.id === activeWallpaperId);
     if (!hasCustomActive && !hasBuiltinActive) {
-      const preferredBuiltin = builtins.find((b) => b.id === "builtin_honkai_elysia") || builtins[0];
+      const preferredBuiltin = builtins.find((b) => b.id === SPLASH_DEFAULT_BUILTIN_ID) || builtins[0];
       activeWallpaperId = wallpapers[0]?.id || preferredBuiltin?.id || "";
     }
     return {
@@ -2247,32 +2178,291 @@ export function initSuiteExtensions({
     return getSplashState();
   }
 
+  function importSplashFolder({ folderPath = "", setActive = true } = {}) {
+    const resolvedRoot = expandUserLocalPath(folderPath);
+    if (!resolvedRoot) {
+      return { ok: false, error: "请选择或输入有效的本地文件夹路径" };
+    }
+    let rootStat = null;
+    try {
+      if (!fs.existsSync(resolvedRoot)) {
+        return { ok: false, error: "指定的本地文件夹不存在" };
+      }
+      rootStat = fs.statSync(resolvedRoot);
+      if (!rootStat.isDirectory()) {
+        return { ok: false, error: "指定路径不是有效的文件夹" };
+      }
+    } catch {
+      return { ok: false, error: "无法读取指定的本地文件夹" };
+    }
+
+    const rootBaseLabel = path.basename(resolvedRoot) || "自定义文件夹";
+    const discovered = [];
+    const visitedDirs = new Set();
+    const MAX_DEPTH = 8;
+
+    const walkDir = (dirPath, depth) => {
+      if (depth > MAX_DEPTH) return;
+      let realDir = dirPath;
+      try { realDir = fs.realpathSync(dirPath); } catch {}
+      const dirKey = process.platform === "win32" ? realDir.toLowerCase() : realDir;
+      if (visitedDirs.has(dirKey)) return;
+      visitedDirs.add(dirKey);
+
+      let entries = [];
+      try {
+        entries = fs.readdirSync(dirPath, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }));
+      for (const ent of entries) {
+        if (!ent || !ent.name || ent.name.startsWith(".")) continue;
+        if (ent.name === "node_modules" || ent.name === "__MACOSX") continue;
+        const full = path.join(dirPath, ent.name);
+        if (ent.isDirectory()) {
+          walkDir(full, depth + 1);
+          continue;
+        }
+        let isFile = ent.isFile();
+        if (!isFile && ent.isSymbolicLink()) {
+          try {
+            const st = fs.statSync(full);
+            if (st.isDirectory()) {
+              walkDir(full, depth + 1);
+              continue;
+            }
+            isFile = st.isFile();
+          } catch {
+            continue;
+          }
+        }
+        if (!isFile) continue;
+        const ext = path.extname(ent.name).toLowerCase();
+        if (!SPLASH_SCAN_ALLOWED_EXTS.has(ext)) continue;
+        const fmt = detectImageFormatFromFile(full, SPLASH_MAX_LINKED_FILE_BYTES);
+        if (!fmt) continue;
+
+        const relFromRoot = path.relative(resolvedRoot, path.dirname(full));
+        const firstSub = relFromRoot && relFromRoot !== "."
+          ? relFromRoot.split(path.sep).filter(Boolean)[0] || rootBaseLabel
+          : rootBaseLabel;
+        discovered.push({
+          sourcePath: path.resolve(full),
+          name: ent.name.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 120) || ent.name,
+          folderRoot: resolvedRoot,
+          folderLabel: firstSub.replace(/[\x00-\x1f\x7f]/g, "").trim().slice(0, 80) || rootBaseLabel,
+          mime: fmt.mime,
+          ext: fmt.ext,
+          size: fmt.size
+        });
+      }
+    };
+
+    walkDir(resolvedRoot, 0);
+    if (discovered.length === 0) {
+      return { ok: false, error: "该文件夹及子目录中未发现有效图片（支持 PNG、JPG、GIF、WebP、AVIF、BMP、SVG）" };
+    }
+
+    const builtins = getAvailableBuiltinWallpapers();
+    const cur = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    const keyOf = (p) => (process.platform === "win32" ? String(p || "").toLowerCase() : String(p || ""));
+    const rootKey = keyOf(resolvedRoot);
+    const existingByPath = new Map();
+    for (const w of cur.wallpapers) {
+      if (w.sourceType === "linked" && w.sourcePath) {
+        existingByPath.set(keyOf(w.sourcePath), w);
+      }
+    }
+
+    const nowTs = Date.now();
+    const newEntries = [];
+    const scannedPathSet = new Set();
+    let addedCount = 0;
+    let skippedDupCount = 0;
+    let seq = 0;
+
+    for (const d of discovered) {
+      const pk = keyOf(d.sourcePath);
+      if (scannedPathSet.has(pk)) continue;
+      scannedPathSet.add(pk);
+      const prev = existingByPath.get(pk);
+      if (prev) {
+        skippedDupCount++;
+        // 更新元数据（大小 / 标签），保留原有 ID
+        prev.size = d.size;
+        prev.folderRoot = resolvedRoot;
+        prev.folderLabel = d.folderLabel;
+        continue;
+      }
+      addedCount++;
+      seq++;
+      newEntries.push({
+        id: `wp_${nowTs}_${seq}_${crypto.randomBytes(3).toString("hex")}`,
+        name: d.name,
+        sourceType: "linked",
+        sourcePath: d.sourcePath,
+        folderRoot: resolvedRoot,
+        folderLabel: d.folderLabel,
+        filename: "",
+        mime: d.mime,
+        ext: d.ext,
+        size: d.size,
+        createdAt: nowTs + seq
+      });
+    }
+
+    // 保留其他目录/复制上传项 + 当前目录仍存在的旧项，新增项置前
+    const keptExisting = cur.wallpapers.filter((w) => {
+      if (w.sourceType !== "linked") return true;
+      if (keyOf(w.folderRoot) !== rootKey) return true;
+      return scannedPathSet.has(keyOf(w.sourcePath));
+    });
+    const nextWallpapers = [...newEntries, ...keptExisting];
+    const firstImportedId = newEntries[0]?.id || existingByPath.get(keyOf(discovered[0].sourcePath))?.id || "";
+    const nextActiveId = setActive !== false && firstImportedId
+      ? firstImportedId
+      : (cur.activeWallpaperId || firstImportedId);
+
+    const nextCfg = normalizeSplashConfig({
+      ...cur,
+      wallpapers: nextWallpapers,
+      activeWallpaperId: nextActiveId,
+      updatedAt: Date.now()
+    }, builtins);
+    writeJsonSafe(splashConfigFile, nextCfg);
+    notifySplashConfigSynced();
+    return {
+      ok: true,
+      folderPath: resolvedRoot,
+      totalFound: discovered.length,
+      addedCount,
+      skippedDupCount,
+      ...getSplashState()
+    };
+  }
+
+  async function pickSplashFolder({ setActive = true } = {}) {
+    const runPick = (cmd, args) => new Promise((resolve) => {
+      execFile(cmd, args, { cwd: getSafeExecCwd(), encoding: "utf8", timeout: 120000, windowsHide: false }, (err, stdout, stderr) => {
+        if (err) {
+          const msg = `${err.message || ""} ${stderr || ""}`;
+          if (/User canceled|-128|cancelled/i.test(msg) || err.code === 1) {
+            resolve({ canceled: true, folderPath: "" });
+            return;
+          }
+          resolve({ error: err.message || "打开文件夹选择器失败", folderPath: "" });
+          return;
+        }
+        const out = String(stdout || "").trim().replace(/\r?\n$/, "");
+        if (!out) {
+          resolve({ canceled: true, folderPath: "" });
+          return;
+        }
+        resolve({ canceled: false, folderPath: out });
+      });
+    });
+
+    let picked = null;
+    if (process.platform === "darwin") {
+      picked = await runPick("osascript", ["-e", 'POSIX path of (choose folder with prompt "选择要导入的壁纸文件夹（支持自动读取子文件夹）")']);
+    } else if (process.platform === "win32") {
+      const psScript = [
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
+        "Add-Type -AssemblyName System.Windows.Forms;",
+        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog;",
+        "$dlg.Description = '选择要导入的壁纸文件夹（支持自动读取子文件夹）';",
+        "$dlg.ShowNewFolderButton = $false;",
+        "if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+      ].join(" ");
+      picked = await runPick("powershell.exe", ["-NoProfile", "-STA", "-Command", psScript]);
+    } else {
+      picked = await runPick("zenity", ["--file-selection", "--directory", "--title=选择壁纸文件夹"]);
+    }
+
+    if (!picked || picked.canceled) {
+      return { ok: true, canceled: true };
+    }
+    if (picked.error || !picked.folderPath) {
+      return { ok: false, error: picked.error || "未能获取所选文件夹路径，可直接粘贴目录路径导入" };
+    }
+    return importSplashFolder({ folderPath: picked.folderPath, setActive });
+  }
+
+  function clearSplashWallpapers({ scope = "all", folderRoot = "" } = {}) {
+    const builtins = getAvailableBuiltinWallpapers();
+    const cur = normalizeSplashConfig(readJsonSafe(splashConfigFile, null), builtins);
+    const rootClean = folderRoot ? expandUserLocalPath(folderRoot) : "";
+    const rootKey = process.platform === "win32" ? rootClean.toLowerCase() : rootClean;
+
+    const toRemove = [];
+    const remaining = [];
+    for (const w of cur.wallpapers) {
+      const matchFolder = scope === "folder" && rootKey
+        ? (w.sourceType === "linked" && (process.platform === "win32" ? String(w.folderRoot || "").toLowerCase() : String(w.folderRoot || "")) === rootKey)
+        : true;
+      if (matchFolder) toRemove.push(w);
+      else remaining.push(w);
+    }
+
+    for (const w of toRemove) {
+      // 安全底线：直连引用型 (linked) 仅移出索引，严禁删除用户磁盘原始照片！
+      if (w.sourceType !== "linked" && w.filename) {
+        const fullPath = resolveSplashFilePath(w.filename);
+        if (fullPath) {
+          try {
+            if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+          } catch {}
+        }
+      }
+    }
+
+    const activeRemoved = toRemove.some((w) => w.id === cur.activeWallpaperId);
+    const fallbackBuiltin = builtins.find((b) => b.id === SPLASH_DEFAULT_BUILTIN_ID) || builtins[0];
+    const nextActiveId = activeRemoved
+      ? (remaining[0]?.id || fallbackBuiltin?.id || "")
+      : cur.activeWallpaperId;
+    const nextCfg = normalizeSplashConfig({
+      ...cur,
+      wallpapers: remaining,
+      activeWallpaperId: nextActiveId,
+      updatedAt: Date.now()
+    }, builtins);
+    writeJsonSafe(splashConfigFile, nextCfg);
+    if (pendingSplashEvent && toRemove.some((w) => w.id === pendingSplashEvent.wallpaperId)) {
+      pendingSplashEvent = null;
+    }
+    notifySplashConfigSynced();
+    return {
+      ok: true,
+      removedCount: toRemove.length,
+      ...getSplashState()
+    };
+  }
+
   function uploadSplashWallpaper({ name = "", mime = "", dataBase64 = "", localPath = "", setActive = true } = {}) {
     const cur = getSplashConfig();
-    if (cur.wallpapers.length >= SPLASH_MAX_WALLPAPERS) {
-      return { ok: false, error: `壁纸库已达上限（最多 ${SPLASH_MAX_WALLPAPERS} 张），请先删除不需要的壁纸` };
-    }
     let buf = null;
     let displayName = String(name || "").replace(/[\x00-\x1f\x7f]/g, "").trim();
     let effectiveMime = String(mime || "").trim();
 
     if (typeof localPath === "string" && localPath.trim()) {
-      let targetPath = localPath.trim().replace(/^["']|["']$/g, "");
-      if (targetPath === "~" || targetPath.startsWith("~/") || targetPath.startsWith("~\\")) {
-        targetPath = path.join(os.homedir(), targetPath.slice(1));
-      }
-      targetPath = path.resolve(targetPath);
-      if (!fs.existsSync(targetPath)) {
-        return { ok: false, error: "指定的本地图片路径不存在" };
+      const targetPath = expandUserLocalPath(localPath);
+      if (!targetPath || !fs.existsSync(targetPath)) {
+        return { ok: false, error: "指定的本地图片或文件夹路径不存在" };
       }
       let st = null;
       try {
         st = fs.statSync(targetPath);
       } catch {
-        return { ok: false, error: "无法读取指定的本地图片文件" };
+        return { ok: false, error: "无法读取指定的本地路径" };
+      }
+      // 若粘贴的是文件夹路径，自动切换为直连递归文件夹导入
+      if (st.isDirectory()) {
+        return importSplashFolder({ folderPath: targetPath, setActive });
       }
       if (!st.isFile()) {
-        return { ok: false, error: "指定路径不是有效的图片文件" };
+        return { ok: false, error: "指定路径不是有效的图片文件或文件夹" };
       }
       if (st.size <= 0) {
         return { ok: false, error: "图片文件为空" };
@@ -2310,7 +2500,7 @@ export function initSuiteExtensions({
         return { ok: false, error: `图片体积超过上限（最大 ${Math.round(SPLASH_MAX_FILE_BYTES / (1024 * 1024))} MB）` };
       }
     } else {
-      return { ok: false, error: "请选择图片文件或填写本地图片路径" };
+      return { ok: false, error: "请选择图片/文件夹或填写本地路径" };
     }
 
     const fmt = detectImageFormat(buf, displayName, effectiveMime);
@@ -2336,13 +2526,17 @@ export function initSuiteExtensions({
     const entry = {
       id,
       name: (displayName || filename).slice(0, 120),
+      sourceType: "copied",
+      sourcePath: "",
+      folderRoot: "",
+      folderLabel: "",
       filename,
       mime: fmt.mime,
       ext: fmt.ext,
       size: buf.length,
       createdAt: Date.now()
     };
-    const nextWallpapers = [entry, ...cur.wallpapers].slice(0, SPLASH_MAX_WALLPAPERS);
+    const nextWallpapers = [entry, ...cur.wallpapers];
     const nextActiveId = setActive !== false || !cur.activeWallpaperId ? id : cur.activeWallpaperId;
     const nextCfg = normalizeSplashConfig({
       ...cur,
@@ -2373,14 +2567,17 @@ export function initSuiteExtensions({
     if (!target) {
       return { ok: false, error: "未找到该壁纸" };
     }
-    const fullPath = resolveSplashFilePath(target.filename);
-    if (fullPath) {
-      try {
-        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
-      } catch {}
+    // 仅清理套件内部副本；直连引用文件夹里的原文件绝不删除！
+    if (target.sourceType !== "linked" && target.filename) {
+      const fullPath = resolveSplashFilePath(target.filename);
+      if (fullPath) {
+        try {
+          if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+        } catch {}
+      }
     }
     const remaining = cur.wallpapers.filter((w) => w.id !== id);
-    const fallbackBuiltin = builtins.find((b) => b.id === "builtin_honkai_elysia") || builtins[0];
+    const fallbackBuiltin = builtins.find((b) => b.id === SPLASH_DEFAULT_BUILTIN_ID) || builtins[0];
     const nextActiveId = cur.activeWallpaperId === id
       ? (remaining[0]?.id || fallbackBuiltin?.id || "")
       : cur.activeWallpaperId;
@@ -2430,17 +2627,23 @@ export function initSuiteExtensions({
     if (!item) {
       return { ok: false, status: 404, error: "壁纸文件不存在" };
     }
-    const fullPath = resolveSplashFilePath(item.filename);
+    const fullPath = item.sourceType === "linked"
+      ? resolveLinkedSplashPath(item.sourcePath)
+      : resolveSplashFilePath(item.filename);
     if (!fullPath || !fs.existsSync(fullPath)) {
       return { ok: false, status: 404, error: "壁纸文件不存在" };
     }
     try {
       const buffer = fs.readFileSync(fullPath);
+      const fmt = detectImageFormat(buffer, item.name || path.basename(fullPath), item.mime || "");
+      if (!fmt) {
+        return { ok: false, status: 415, error: "非合法图片文件" };
+      }
       return {
         ok: true,
         buffer,
-        mime: item.mime || "application/octet-stream",
-        filename: item.filename,
+        mime: fmt.mime || item.mime || "application/octet-stream",
+        filename: item.filename || path.basename(fullPath),
         item
       };
     } catch {
@@ -2950,6 +3153,7 @@ export function initSuiteExtensions({
       ...DEFAULT_AUTO_SWITCH_CFG,
       ...(raw && typeof raw === "object" ? raw : {}),
       poolKey: migratedPool,
+      orderMode: normalizeOrderMode(raw?.orderMode, DEFAULT_AUTO_SWITCH_CFG.orderMode),
       accountQuotaSnapshots: sanitized.snapshots,
       weeklyEnabled,
       thresholdPct: normalizePct(raw?.thresholdPct, DEFAULT_AUTO_SWITCH_CFG.thresholdPct),
@@ -3023,6 +3227,7 @@ export function initSuiteExtensions({
       ...cur,
       ...(typeof patch?.enabled === "boolean" ? { enabled: patch.enabled } : {}),
       ...(safePoolPatch ? { poolKey: safePoolPatch } : {}),
+      ...(patch?.orderMode !== undefined ? { orderMode: normalizeOrderMode(patch.orderMode, cur.orderMode) } : {}),
       ...(typeof patch?.weeklyEnabled === "boolean" ? { weeklyEnabled: patch.weeklyEnabled } : {}),
       ...(patch?.thresholdPct !== undefined ? { thresholdPct: normalizePct(patch.thresholdPct, cur.thresholdPct) } : {}),
       ...(typeof patch?.fiveHourEnabled === "boolean" ? { fiveHourEnabled: patch.fiveHourEnabled } : {}),
@@ -3049,6 +3254,242 @@ export function initSuiteExtensions({
     return next;
   }
 
+  function toLocalDayKey(ms) {
+    if (!Number.isFinite(ms)) return Infinity;
+    const d = new Date(ms);
+    return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+  }
+
+  function fmtShortResetTag(ms, includeDate = true) {
+    if (!Number.isFinite(ms)) return "";
+    const d = new Date(ms);
+    const hh = String(d.getHours()).padStart(2, "0");
+    const mi = String(d.getMinutes()).padStart(2, "0");
+    if (!includeDate) return `${hh}:${mi}`;
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    return `${mm}/${dd} ${hh}:${mi}`;
+  }
+
+  /**
+   * 提取账号在监控池下的重置临近排序元信息（严格弱序 5 层排位）
+   * Tier 0: 可用 + 有活跃周倒计时（按周重置自然日升序 → 同日内活跃 5h 重置升序 → 精确周重置升序）
+   * Tier 1: 可用 + 周满额/已重置无周倒计时（按活跃 5h 重置升序）
+   * Tier 2: 未同步配额快照（未知额度）
+   * Tier 3: 当前触线/耗尽不可用（按最快恢复可用时间升序）
+   * Tier 4: 凭据失效 (authInvalid)
+   */
+  function extractAccountResetSortMeta(account, poolKey, cfg, snaps, now = Date.now()) {
+    const email = String(account?.email || "").trim();
+    const isAuthInvalid = isCandidateAuthBlocked(account, now);
+    const snap = findAccountSnapshot(snaps, email);
+    const targetPoolKey = poolKey || cfg?.poolKey || "gemini-weekly";
+
+    if (isAuthInvalid) {
+      return {
+        tier: 4,
+        hasSnap: Boolean(snap),
+        isBelowThreshold: true,
+        isAuthInvalid: true,
+        weeklyDayKey: Infinity,
+        activeWeeklyResetMs: Infinity,
+        activeFiveHourResetMs: Infinity,
+        nextRecoveryMs: Infinity,
+        weeklyResetTime: "",
+        fiveHourResetTime: "",
+        effectiveWeeklyPct: null,
+        effectiveFiveHourPct: null,
+        rankReason: "凭据已失效 · 需重新授权"
+      };
+    }
+
+    if (!snap) {
+      return {
+        tier: 2,
+        hasSnap: false,
+        isBelowThreshold: false,
+        isAuthInvalid: false,
+        weeklyDayKey: Infinity,
+        activeWeeklyResetMs: Infinity,
+        activeFiveHourResetMs: Infinity,
+        nextRecoveryMs: Infinity,
+        weeklyResetTime: "",
+        fiveHourResetTime: "",
+        effectiveWeeklyPct: null,
+        effectiveFiveHourPct: null,
+        rankReason: "尚未同步配额快照"
+      };
+    }
+
+    const inspectEntries = [];
+    if (targetPoolKey === "any-weekly") {
+      const poolsObj = snap.pools && typeof snap.pools === "object" ? snap.pools : null;
+      if (poolsObj) {
+        for (const pk of Object.keys(poolsObj)) {
+          if (isDeprecatedPoolKey(pk)) continue;
+          const eff = resolveEffectivePoolSnapshot(snap, pk, now);
+          if (eff) inspectEntries.push(eff);
+        }
+      }
+      if (inspectEntries.length === 0) {
+        const eff = resolveEffectivePoolSnapshot(snap, "", now);
+        if (eff) inspectEntries.push(eff);
+      }
+    } else {
+      const eff = resolveEffectivePoolSnapshot(snap, targetPoolKey, now);
+      if (eff) inspectEntries.push(eff);
+    }
+
+    if (inspectEntries.length === 0) {
+      return {
+        tier: 2,
+        hasSnap: false,
+        isBelowThreshold: false,
+        isAuthInvalid: false,
+        weeklyDayKey: Infinity,
+        activeWeeklyResetMs: Infinity,
+        activeFiveHourResetMs: Infinity,
+        nextRecoveryMs: Infinity,
+        weeklyResetTime: "",
+        fiveHourResetTime: "",
+        effectiveWeeklyPct: null,
+        effectiveFiveHourPct: null,
+        rankReason: "尚未同步监控池配额"
+      };
+    }
+
+    let activeWeeklyResetMs = Infinity;
+    let activeWeeklyResetTime = "";
+    let effectiveWeeklyPct = null;
+    let activeFiveHourResetMs = Infinity;
+    let activeFiveHourResetTime = "";
+    let effectiveFiveHourPct = null;
+
+    const weeklyTh = Number(cfg?.thresholdPct ?? 10);
+    const fiveHourTh = Number(cfg?.fiveHourThresholdPct ?? 10);
+    const checkWeekly = cfg?.weeklyEnabled !== false;
+    const checkFiveHour = cfg?.fiveHourEnabled !== false;
+    let nextRecoveryMs = Infinity;
+
+    for (const eff of inspectEntries) {
+      const wMs = eff.weeklyResetTime ? Date.parse(eff.weeklyResetTime) : NaN;
+      const hMs = eff.fiveHourResetTime ? Date.parse(eff.fiveHourResetTime) : NaN;
+
+      // 严格判定「活跃周倒计时」：未重置 + 余量 < 100% + 未来时间戳（避免 100% 满额附带预估时间干扰）
+      if (
+        !eff.resetRecovered &&
+        typeof eff.effectiveWeeklyPct === "number" &&
+        eff.effectiveWeeklyPct < 100 &&
+        Number.isFinite(wMs) &&
+        wMs > now &&
+        wMs < activeWeeklyResetMs
+      ) {
+        activeWeeklyResetMs = wMs;
+        activeWeeklyResetTime = eff.weeklyResetTime || "";
+        effectiveWeeklyPct = eff.effectiveWeeklyPct;
+      } else if (effectiveWeeklyPct === null && typeof eff.effectiveWeeklyPct === "number") {
+        effectiveWeeklyPct = eff.effectiveWeeklyPct;
+      }
+
+      // 严格判定「活跃 5h 倒计时」：未重置 + 余量 < 100% + 未来时间戳
+      if (
+        !eff.fiveHourResetRecovered &&
+        typeof eff.effectiveFiveHourPct === "number" &&
+        eff.effectiveFiveHourPct < 100 &&
+        Number.isFinite(hMs) &&
+        hMs > now &&
+        hMs < activeFiveHourResetMs
+      ) {
+        activeFiveHourResetMs = hMs;
+        activeFiveHourResetTime = eff.fiveHourResetTime || "";
+        effectiveFiveHourPct = eff.effectiveFiveHourPct;
+      } else if (effectiveFiveHourPct === null && typeof eff.effectiveFiveHourPct === "number") {
+        effectiveFiveHourPct = eff.effectiveFiveHourPct;
+      }
+
+      const wBlocked =
+        checkWeekly &&
+        !eff.resetRecovered &&
+        typeof eff.effectiveWeeklyPct === "number" &&
+        eff.effectiveWeeklyPct <= weeklyTh;
+      const hBlocked =
+        checkFiveHour &&
+        !eff.fiveHourResetRecovered &&
+        typeof eff.effectiveFiveHourPct === "number" &&
+        eff.effectiveFiveHourPct <= fiveHourTh;
+      if (wBlocked || hBlocked) {
+        const wRec = wBlocked && Number.isFinite(wMs) && wMs > now ? wMs : -1;
+        const hRec = hBlocked && Number.isFinite(hMs) && hMs > now ? hMs : -1;
+        const rec = wBlocked && hBlocked
+          ? (wRec > 0 && hRec > 0 ? Math.max(wRec, hRec) : (wRec > 0 ? wRec : (hRec > 0 ? hRec : Infinity)))
+          : (wRec > 0 ? wRec : (hRec > 0 ? hRec : Infinity));
+        if (rec < nextRecoveryMs) nextRecoveryMs = rec;
+      }
+    }
+
+    const below = isSnapshotBelowThreshold(snap, targetPoolKey === "any-weekly" ? "" : targetPoolKey, cfg, now);
+    const weeklyDayKey = toLocalDayKey(activeWeeklyResetMs);
+
+    if (below) {
+      return {
+        tier: 3,
+        hasSnap: true,
+        isBelowThreshold: true,
+        isAuthInvalid: false,
+        weeklyDayKey,
+        activeWeeklyResetMs,
+        activeFiveHourResetMs,
+        nextRecoveryMs,
+        weeklyResetTime: activeWeeklyResetTime,
+        fiveHourResetTime: activeFiveHourResetTime,
+        effectiveWeeklyPct,
+        effectiveFiveHourPct,
+        rankReason: Number.isFinite(nextRecoveryMs)
+          ? `当前已触线 · 预计 ${fmtShortResetTag(nextRecoveryMs, true)} 恢复`
+          : "当前已触线 · 等待额度恢复"
+      };
+    }
+
+    if (Number.isFinite(activeWeeklyResetMs)) {
+      const wTag = fmtShortResetTag(activeWeeklyResetMs, true);
+      const hTag = Number.isFinite(activeFiveHourResetMs) ? fmtShortResetTag(activeFiveHourResetMs, false) : "";
+      return {
+        tier: 0,
+        hasSnap: true,
+        isBelowThreshold: false,
+        isAuthInvalid: false,
+        weeklyDayKey,
+        activeWeeklyResetMs,
+        activeFiveHourResetMs,
+        nextRecoveryMs: Infinity,
+        weeklyResetTime: activeWeeklyResetTime,
+        fiveHourResetTime: activeFiveHourResetTime,
+        effectiveWeeklyPct,
+        effectiveFiveHourPct,
+        rankReason: hTag
+          ? `周重置临近 (${wTag}) · 5h 临近 (${hTag})`
+          : `周重置临近 (${wTag}) · 优先消耗防过期`
+      };
+    }
+
+    const hTag = Number.isFinite(activeFiveHourResetMs) ? fmtShortResetTag(activeFiveHourResetMs, false) : "";
+    return {
+      tier: 1,
+      hasSnap: true,
+      isBelowThreshold: false,
+      isAuthInvalid: false,
+      weeklyDayKey: Infinity,
+      activeWeeklyResetMs: Infinity,
+      activeFiveHourResetMs,
+      nextRecoveryMs: Infinity,
+      weeklyResetTime: "",
+      fiveHourResetTime: activeFiveHourResetTime,
+      effectiveWeeklyPct,
+      effectiveFiveHourPct,
+      rankReason: hTag ? `周满额 · 5h 重置临近 (${hTag})` : "周满额待启用（未开始周倒计时）"
+    };
+  }
+
   function buildOrderedAccounts(vaultAccounts, savedOrder, opts = null) {
     const byLower = new Map();
     for (const a of vaultAccounts || []) {
@@ -3060,11 +3501,13 @@ export function initSuiteExtensions({
       const k = String(em || "").toLowerCase();
       return k && byLower.has(k);
     });
+
+    const baseList = [];
     if (hasSavedOrder) {
       for (const em of savedOrder || []) {
         const k = String(em || "").toLowerCase();
         if (byLower.has(k) && !seen.has(k)) {
-          ordered.push(byLower.get(k));
+          baseList.push(byLower.get(k));
           seen.add(k);
         }
       }
@@ -3072,11 +3515,73 @@ export function initSuiteExtensions({
         if (!a || !a.email) continue;
         const k = a.email.toLowerCase();
         if (!seen.has(k)) {
-          ordered.push(a);
+          baseList.push(a);
           seen.add(k);
         }
       }
-      const activeLower = String(opts?.activeEmail || "").trim().toLowerCase();
+    } else {
+      for (const a of vaultAccounts || []) {
+        if (!a || !a.email) continue;
+        const k = a.email.toLowerCase();
+        if (!seen.has(k)) {
+          baseList.push(a);
+          seen.add(k);
+        }
+      }
+    }
+
+    const activeLower = String(opts?.activeEmail || "").trim().toLowerCase();
+    const lastFromLower = String(opts?.lastSwitchFrom || "").trim().toLowerCase();
+    const useSmartResetOrder =
+      opts &&
+      typeof opts === "object" &&
+      opts.orderMode === "reset-priority" &&
+      opts.suppressSmartSort !== true &&
+      baseList.length >= 2;
+
+    if (useSmartResetOrder) {
+      const curGroup = [];
+      const backupDecorated = [];
+      const cfg = opts.cfg || null;
+      const snaps = opts.snaps || cfg?.accountQuotaSnapshots || {};
+      const poolKey = opts.poolKey || cfg?.poolKey || "gemini-weekly";
+      const now = Number(opts.now) || Date.now();
+      for (let i = 0; i < baseList.length; i++) {
+        const a = baseList[i];
+        const k = a.email.toLowerCase();
+        if (activeLower && k === activeLower) {
+          curGroup.push(a);
+        } else {
+          const meta = extractAccountResetSortMeta(a, poolKey, cfg, snaps, now);
+          backupDecorated.push({
+            acc: a,
+            baseIdx: i,
+            isLastFrom: lastFromLower && k === lastFromLower ? 1 : 0,
+            ...meta
+          });
+        }
+      }
+      backupDecorated.sort((a, b) => {
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        if (a.tier === 0) {
+          if (a.weeklyDayKey !== b.weeklyDayKey) return a.weeklyDayKey - b.weeklyDayKey;
+          if (a.activeFiveHourResetMs !== b.activeFiveHourResetMs) return a.activeFiveHourResetMs - b.activeFiveHourResetMs;
+          if (a.activeWeeklyResetMs !== b.activeWeeklyResetMs) return a.activeWeeklyResetMs - b.activeWeeklyResetMs;
+        } else if (a.tier === 1) {
+          if (a.activeFiveHourResetMs !== b.activeFiveHourResetMs) return a.activeFiveHourResetMs - b.activeFiveHourResetMs;
+        } else if (a.tier === 2) {
+          if (a.isLastFrom !== b.isLastFrom) return a.isLastFrom - b.isLastFrom;
+        } else if (a.tier === 3) {
+          if (a.nextRecoveryMs !== b.nextRecoveryMs) return a.nextRecoveryMs - b.nextRecoveryMs;
+          if (a.isLastFrom !== b.isLastFrom) return a.isLastFrom - b.isLastFrom;
+        }
+        return a.baseIdx - b.baseIdx;
+      });
+      return [...curGroup, ...backupDecorated.map((x) => x.acc)];
+    }
+
+    if (hasSavedOrder) {
+      ordered.push(...baseList);
       if (activeLower && ordered.length > 1) {
         const activeIdx = ordered.findIndex((a) => a && a.email && a.email.toLowerCase() === activeLower);
         if (activeIdx > 0) {
@@ -3087,26 +3592,15 @@ export function initSuiteExtensions({
       return ordered;
     }
 
-    const rawList = [];
-    for (const a of vaultAccounts || []) {
-      if (!a || !a.email) continue;
-      const k = a.email.toLowerCase();
-      if (!seen.has(k)) {
-        rawList.push(a);
-        seen.add(k);
-      }
+    if (!opts || typeof opts !== "object" || baseList.length < 2) {
+      return baseList;
     }
-    if (!opts || typeof opts !== "object" || rawList.length < 2) {
-      return rawList;
-    }
-    const activeLower = String(opts.activeEmail || "").trim().toLowerCase();
-    const lastFromLower = String(opts.lastSwitchFrom || "").trim().toLowerCase();
     const isDemoted = typeof opts.isDemoted === "function" ? opts.isDemoted : () => false;
 
     const curGroup = [];
     const healthyOffline = [];
     const demotedOffline = [];
-    for (const a of rawList) {
+    for (const a of baseList) {
       const k = a.email.toLowerCase();
       if (activeLower && k === activeLower) {
         curGroup.push(a);
@@ -3320,6 +3814,12 @@ export function initSuiteExtensions({
     return {
       activeEmail,
       lastSwitchFrom: cfg?.lastSwitchFrom || "",
+      orderMode: normalizeOrderMode(cfg?.orderMode, DEFAULT_AUTO_SWITCH_CFG.orderMode),
+      cfg,
+      snaps,
+      poolKey: poolKey || cfg?.poolKey || "gemini-weekly",
+      now,
+      suppressSmartSort: Boolean(quotaSweepState.active),
       isDemoted: (email) => isSnapshotBelowThreshold(findAccountSnapshot(snaps, email), poolKey, cfg, now)
     };
   }
@@ -4750,7 +5250,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.52", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.53", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -6236,7 +6736,9 @@ export function initSuiteExtensions({
       makeOrderOpts(activeEmail, cfg, monitoredBucket || cfg.poolKey, now)
     );
     const orderedEmails = ordered.map((a) => a.email);
+    const effectiveOrderMode = normalizeOrderMode(cfg.orderMode, DEFAULT_AUTO_SWITCH_CFG.orderMode);
     if (
+      effectiveOrderMode === "manual" &&
       !quotaSweepState.active &&
       !keychainDesynced &&
       activeEmail &&
@@ -6261,6 +6763,29 @@ export function initSuiteExtensions({
       now
     );
     const nextTargetEmail = nextCand ? nextCand.email : "";
+    const snapsMap = cfg.accountQuotaSnapshots || {};
+    let earlierResetHint = null;
+    if (effectiveOrderMode === "reset-priority" && activeEmail && nextCand) {
+      const curAccObj = ordered.find((a) => a && a.email && a.email.toLowerCase() === activeEmail.toLowerCase());
+      const curMeta = curAccObj
+        ? extractAccountResetSortMeta(curAccObj, monitoredBucket || cfg.poolKey, cfg, snapsMap, now)
+        : null;
+      const nextMeta = extractAccountResetSortMeta(nextCand, monitoredBucket || cfg.poolKey, cfg, snapsMap, now);
+      if (nextMeta.tier === 0 && Number.isFinite(nextMeta.activeWeeklyResetMs)) {
+        const curWMs = curMeta ? curMeta.activeWeeklyResetMs : Infinity;
+        const curHasNoWeeklyCountdown = !Number.isFinite(curWMs);
+        const nextClearlyEarlier = Number.isFinite(curWMs) && nextMeta.activeWeeklyResetMs + 60 * 60 * 1000 <= curWMs;
+        if (curHasNoWeeklyCountdown || nextClearlyEarlier) {
+          earlierResetHint = {
+            email: nextCand.email,
+            weeklyResetTime: nextMeta.weeklyResetTime,
+            weeklyPct: nextMeta.effectiveWeeklyPct,
+            fiveHourResetTime: nextMeta.fiveHourResetTime,
+            fiveHourPct: nextMeta.effectiveFiveHourPct
+          };
+        }
+      }
+    }
     const cooldownMs = (cfg.cooldownMinutes || 10) * 60 * 1000;
     const cooldownRemainingSec =
       cfg.lastSwitchAt && now - cfg.lastSwitchAt < cooldownMs
@@ -6314,12 +6839,16 @@ export function initSuiteExtensions({
       keychainDesynced,
       currentPlanName,
       nextTargetEmail,
+      earlierResetHint,
       quotaSweep: getQuotaSweepStatus(now),
       accounts: ordered.map((a, idx) => {
         const acctSnap = findAccountSnapshot(cfg.accountQuotaSnapshots, a.email);
         const rec = failedSwitchCandidates.get(a.email.toLowerCase());
         const recActive = Boolean(rec && now - rec.at < FAILED_CANDIDATE_TTL_MS);
         const isCurrent = Boolean(activeEmail && a.email.toLowerCase() === activeEmail.toLowerCase());
+        const sortMeta = isCurrent
+          ? null
+          : extractAccountResetSortMeta(a, monitoredBucket || cfg.poolKey, cfg, cfg.accountQuotaSnapshots || {}, now);
         const livePlan = isCurrent && cachedQuota?.planName && (!cachedQuota?.email || cachedQuota.email.toLowerCase() === a.email.toLowerCase())
           ? String(cachedQuota.planName).trim()
           : "";
@@ -6332,6 +6861,7 @@ export function initSuiteExtensions({
           email: a.email,
           isCurrent,
           isNext: Boolean(nextTargetEmail && a.email.toLowerCase() === nextTargetEmail.toLowerCase()),
+          rankReason: isCurrent ? "当前在线账号" : (sortMeta?.rankReason || ""),
           isPro: resolvedIsPro,
           planName: resolvedPlanName,
           authInvalid: Boolean(a.authInvalid || recActive),
@@ -7511,6 +8041,9 @@ ${relaunchLine}
     Oe.api("/api/suite-splash", () => getSplashState(), "GET");
     Oe.api("/api/suite-splash", (e) => saveSplashConfig(parseBody(e)), "POST");
     Oe.api("/api/suite-splash/upload", (e) => uploadSplashWallpaper(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/import-folder", (e) => importSplashFolder(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/pick-folder", async (e) => await pickSplashFolder(parseBody(e)), "POST");
+    Oe.api("/api/suite-splash/clear", (e) => clearSplashWallpapers(parseBody(e)), "POST");
     Oe.api("/api/suite-splash/delete", (e) => deleteSplashWallpaper(parseBody(e)?.id), "POST");
     Oe.api("/api/suite-splash/preview", async (e) => await previewSplashAnimation(parseBody(e)), "POST");
     Oe.api("/api/suite-splash/ack", (e) => ackSplashEvent(parseBody(e)?.eventId), "POST");

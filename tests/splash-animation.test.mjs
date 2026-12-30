@@ -210,7 +210,7 @@ test("Splash supports PNG, JPG, GIF, WebP and real-image .img via base64 and loc
 
   const oversized = oe.call("/api/suite-splash/upload", "POST", {
     name: "huge.png",
-    dataBase64: "A".repeat(23 * 1024 * 1024)
+    dataBase64: "A".repeat(45 * 1024 * 1024)
   });
   assert.equal(oversized.ok, false);
 
@@ -228,7 +228,7 @@ test("Splash supports PNG, JPG, GIF, WebP and real-image .img via base64 and loc
   assert.ok(syncedConfigs.length >= 4);
 });
 
-test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/filenames, are protected from deletion, and support starlight/classic style", async (t) => {
+test("Built-in 5 curated 4K splash presets exist with valid JPEG magic bytes, unique IDs/filenames, are protected from deletion, and support starlight/classic style", async (t) => {
   const { root, dataDir, pluginRoot } = makeTempEnv();
   const pushed = [];
   const ext = initSuiteExtensions({
@@ -253,7 +253,9 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
   assert.equal(st.ok, true);
   assert.equal(st.config.enabled, false, "must stay disabled by default");
   assert.equal(st.config.style, "starlight", "default style should be starlight");
-  assert.equal(st.builtins.length, 200, "must bundle exactly 200 built-in 4K presets");
+  assert.equal(st.maxWallpapers, 0, "custom wallpapers must be unlimited (0)");
+  assert.equal(st.builtins.length, 5, "must bundle exactly 5 curated 4K default presets");
+  assert.equal(st.config.activeWallpaperId, "builtin_genshin_yelan", "default active wallpaper must be builtin_genshin_yelan");
 
   function parseJpegDims(buf) {
     let i = 2;
@@ -272,7 +274,15 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
     return null;
   }
 
-  const catCounts = {};
+  const expectedIds = [
+    "builtin_genshin_yelan",
+    "builtin_genshin_arlecchino",
+    "builtin_dh_4k_11",
+    "builtin_game_2b",
+    "builtin_silk_017"
+  ];
+  assert.deepEqual(st.builtins.map((b) => b.id), expectedIds, "5 curated built-in IDs must match user favorites in order");
+
   const seenIds = new Set();
   const seenFiles = new Set();
   const presetDir = path.resolve("plugins/gravity-hub/sidecars/dashboard/presets-splash");
@@ -285,7 +295,6 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
     seenFiles.add(item.filename);
     assert.equal(item.isBuiltin, true);
     assert.ok(item.greeting && item.enTag && item.accent);
-    catCounts[item.category] = (catCounts[item.category] || 0) + 1;
     const fp = path.join(presetDir, item.filename);
     assert.ok(fs.existsSync(fp), `missing preset file ${item.filename}`);
     const buf = fs.readFileSync(fp);
@@ -299,22 +308,10 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
   }
   const diskJpgs = fs.readdirSync(presetDir).filter((f) => f.endsWith(".jpg")).sort();
   assert.deepEqual(diskJpgs, [...seenFiles].sort(), "presets-splash disk files must match BUILTIN_SPLASH_PRESETS 1:1 with zero orphans");
-  assert.ok(totalBytes < 380 * 1024 * 1024, `total preset pack too large: ${totalBytes}`);
-  assert.deepEqual(catCounts, {
-    genshin: 16,
-    honkai3: 10,
-    hsr: 5,
-    zzz_ak: 10,
-    donghua: 20,
-    anime: 16,
-    games: 10,
-    gacha: 10,
-    sakura: 3,
-    silk_lace: 100
-  });
+  assert.ok(totalBytes < 20 * 1024 * 1024, `slim 5-preset pack should be < 20MB, got ${totalBytes}`);
 
   // Oe.api & bridgeServer 都能拉取内置壁纸
-  const sampleId = "builtin_honkai_elysia";
+  const sampleId = "builtin_genshin_yelan";
   const oeMedia = oe.call("/api/suite-splash/media", "GET", { id: sampleId });
   assert.equal(oeMedia.status, 200);
   assert.equal(oeMedia.contentType, "image/jpeg");
@@ -334,20 +331,105 @@ test("Built-in 100 splash presets exist with valid JPEG magic bytes, unique IDs/
   // 动效风格与激活内置壁纸持久化
   const savedClassic = oe.call("/api/suite-splash", "POST", {
     style: "classic",
-    activeWallpaperId: "builtin_sakura_star"
+    activeWallpaperId: "builtin_game_2b"
   });
   assert.equal(savedClassic.config.style, "classic");
-  assert.equal(savedClassic.config.activeWallpaperId, "builtin_sakura_star");
-  assert.equal(savedClassic.activeWallpaper.category, "sakura");
+  assert.equal(savedClassic.config.activeWallpaperId, "builtin_game_2b");
+  assert.equal(savedClassic.activeWallpaper.category, "games");
 
   // 预览内置壁纸附带专属元数据
   const pv = await oe.call("/api/suite-splash/preview", "POST", {
     kind: "startup",
-    wallpaperId: "builtin_silk_001"
+    wallpaperId: "builtin_silk_017"
   });
   assert.equal(pv.ok, true);
   assert.equal(pv.event.wallpaperMeta?.category, "silk_lace");
-  assert.equal(pushed[pushed.length - 1]?.wallpaperMeta?.id, "builtin_silk_001");
+  assert.equal(pushed[pushed.length - 1]?.wallpaperMeta?.id, "builtin_silk_017");
+});
+
+test("Unlimited custom wallpapers and recursive direct-link folder import preserve original disk files on delete/clear", async (t) => {
+  const { root, dataDir, pluginRoot } = makeTempEnv();
+  const ext = initSuiteExtensions({
+    dataDir,
+    pluginRoot,
+    syncHostSplashConfig: () => {},
+    pushHostSplashEvent: () => true
+  });
+  const oe = makeMockOe();
+  ext.registerOnOe(oe, MockResponse);
+  await ext.waitReady();
+  const bridge = ext.getBridgeInfo();
+  t.after(() => {
+    ext.closeBridge();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // 构造含 26 张有效图片（超出旧 20 张上限）+ 嵌套子目录 + 非图文件 + 隐藏文件的测试目录
+  const albumDir = path.join(root, "MyWallpapers");
+  const subA = path.join(albumDir, "01-原神");
+  const subB = path.join(albumDir, "02-游戏", "子目录");
+  fs.mkdirSync(subA, { recursive: true });
+  fs.mkdirSync(subB, { recursive: true });
+
+  const expectedDiskFiles = [];
+  for (let i = 1; i <= 15; i++) {
+    const p = path.join(subA, `photo_${String(i).padStart(2, "0")}.png`);
+    fs.writeFileSync(p, PNG_1X1);
+    expectedDiskFiles.push(p);
+  }
+  for (let i = 1; i <= 11; i++) {
+    const p = path.join(subB, `nested_${String(i).padStart(2, "0")}.gif`);
+    fs.writeFileSync(p, GIF_1X1);
+    expectedDiskFiles.push(p);
+  }
+  // 干扰文件：纯文本、假图片、隐藏文件、含 script 的 SVG
+  fs.writeFileSync(path.join(albumDir, "readme.txt"), "hello");
+  fs.writeFileSync(path.join(subA, "fake.jpg"), "not a real jpeg");
+  fs.writeFileSync(path.join(subA, ".hidden.png"), PNG_1X1);
+  fs.writeFileSync(path.join(subB, "evil.svg"), "<svg><script>alert(1)</script></svg>");
+
+  // 1. 直接导入整个文件夹（支持超过 20 张、递归、直连不拷贝）
+  const imp = oe.call("/api/suite-splash/import-folder", "POST", { folderPath: albumDir, setActive: true });
+  assert.equal(imp.ok, true);
+  assert.equal(imp.totalFound, 26, "must find all 26 valid images across nested folders");
+  assert.equal(imp.addedCount, 26);
+  assert.equal(imp.config.wallpapers.length, 26, "must not cap at 20 wallpapers");
+  assert.ok(imp.config.wallpapers.every((w) => w.sourceType === "linked" && w.folderRoot === albumDir));
+  assert.ok(imp.config.wallpapers.some((w) => w.folderLabel === "01-原神"));
+  assert.ok(imp.config.wallpapers.some((w) => w.folderLabel === "02-游戏"));
+
+  // 2. 通过 /api/suite-splash/upload 粘贴目录路径自动识别并委派目录导入（二次扫描自动去重）
+  const reimp = oe.call("/api/suite-splash/upload", "POST", { localPath: albumDir, setActive: false });
+  assert.equal(reimp.ok, true);
+  assert.equal(reimp.totalFound, 26);
+  assert.equal(reimp.addedCount, 0, "rescan must deduplicate existing linked images");
+  assert.equal(reimp.skippedDupCount, 26);
+  assert.equal(reimp.config.wallpapers.length, 26);
+
+  // 3. 验证直连壁纸可通过 Oe.api 与 bridgeServer 正常读取
+  const linkedSample = imp.config.wallpapers[0];
+  const oeMedia = oe.call("/api/suite-splash/media", "GET", { id: linkedSample.id });
+  assert.equal(oeMedia.status, 200);
+  const bridgeMedia = await fetch(`${bridge.origin}/api/suite-splash/media?id=${encodeURIComponent(linkedSample.id)}`, {
+    headers: { "X-Suite-Token": bridge.token }
+  });
+  assert.equal(bridgeMedia.status, 200);
+
+  // 4. 删除单张直连壁纸：移出索引，但磁盘原文件必须完好保留
+  const delOne = oe.call("/api/suite-splash/delete", "POST", { id: linkedSample.id });
+  assert.equal(delOne.ok, true);
+  assert.equal(delOne.config.wallpapers.length, 25);
+  assert.equal(fs.existsSync(linkedSample.sourcePath), true, "deleting linked wallpaper must NEVER delete original file on disk");
+
+  // 5. 清空全部自定义壁纸：索引清空、激活回退至默认夜兰，但全部 26 张原始文件 100% 完好无损
+  const cleared = oe.call("/api/suite-splash/clear", "POST", { scope: "all" });
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.removedCount, 25);
+  assert.equal(cleared.config.wallpapers.length, 0);
+  assert.equal(cleared.config.activeWallpaperId, "builtin_genshin_yelan");
+  for (const fp of expectedDiskFiles) {
+    assert.equal(fs.existsSync(fp), true, `clearSplashWallpapers must NEVER unlink original file: ${fp}`);
+  }
 });
 
 test("Splash switch event, pendingEvent ack, random rotation, and preview work end-to-end", async (t) => {
@@ -475,8 +557,6 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
     "nb-splash-enabled",
     "nb-splash-empty-alert",
     "nb-splash-style-seg",
-    "nb-splash-cat-seg",
-    "nb-splash-builtin-search",
     "nb-splash-builtin-gallery",
     "nb-splash-builtin-count-badge",
     "nb-splash-on-startup",
@@ -495,9 +575,20 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
     "nb-splash-dropzone",
     "nb-splash-file-input",
     "nb-btn-splash-pick",
+    "nb-btn-splash-pick-folder",
     "nb-splash-path-input",
     "nb-btn-splash-import-path",
+    "nb-btn-splash-wide-open",
+    "nb-btn-splash-rescan-folders",
+    "nb-btn-splash-clear-all",
+    "nb-splash-custom-toolbar",
+    "nb-splash-custom-folder-seg",
+    "nb-splash-custom-search",
     "nb-splash-gallery",
+    "nb-splash-wide-modal",
+    "nb-splash-wide-gallery",
+    "nb-splash-wide-search",
+    "nb-btn-splash-wide-pick-folder",
     "nb-splash-random",
     "nb-splash-fit-seg",
     "nb-splash-duration-seg",
@@ -508,13 +599,15 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
     assert.ok(appJs.includes(id), `app.js missing ${id}`);
   }
 
-  assert.ok(html.includes('placeholder="搜索角色、作品、元素"'), "search placeholder must only keep 角色、作品、元素");
-  assert.ok(!html.includes("如：黑丝"), "search placeholder must remove example hint");
-  assert.ok(cJs.includes("builtinsSlim.slice(0, 300)"), "custom.js must cache all 200+ built-in presets");
+  assert.ok(!html.includes("nb-splash-cat-seg") && !html.includes("nb-splash-builtin-search"), "index.html must remove obsolete 200-wallpaper category/search controls");
+  assert.ok(!html.includes("最多 20 张") && !html.includes("0 / 20"), "index.html must remove old 20-wallpaper cap copy");
+  assert.ok(cJs.includes("builtin_genshin_yelan") && !cJs.includes("builtin_honkai_elysia"), "custom.js default fallback must point to builtin_genshin_yelan");
+  assert.ok(cJs.includes("slimWallpapers") && cJs.includes("builtinsSlim"), "custom.js must persist slim wallpapers + builtins in localStorage");
   assert.ok(html.includes('id="nb-splash-hostbg-blur-wrap"') && !html.includes('id="nb-splash-hostbg-blur-wrap" style="display:none;"'), "blur slider wrap must stay visible by default");
   assert.ok(!html.includes("nb-splash-hostbg-mode-seg"), "index.html must remove tint/wallpaper mode switcher");
   assert.ok(!html.includes("nb-splash-hostbg-color"), "index.html must remove hostbg color picker");
-  assert.ok(styles.includes(".nb-splash-dropzone"), "styles.css missing splash panel styles");
+  assert.ok(styles.includes(".nb-splash-dropzone") && styles.includes(".nb-shell.is-wide-gallery") && styles.includes(".nb-modal.nb-modal-splash-wide"), "styles.css missing splash wide gallery styles");
+  assert.ok(!styles.includes(".nb-splash-cat-seg") && !styles.includes(".nb-splash-builtin-search"), "styles.css must remove obsolete 200-wallpaper category/search rules");
   assert.ok(cCss.includes("#nb-gravity-splash-root"), "custom.css missing splash overlay styles");
   assert.ok(cCss.includes("prefers-reduced-motion: reduce"), "custom.css missing reduced-motion fallback");
   assert.ok(cJs.includes('"nb-gravity-splash-root"'), "custom.js teardown must remove splash overlay");
@@ -536,8 +629,8 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
   assert.ok(cCss.includes('[data-nb-sb-role="conv-actions"], [data-nb-sb-role="conv-time"], [class*="bg-sidebar"]') && cCss.includes("overflow: hidden !important;"), "wallpaper mode must unify sidebar conv rows and clear nested now/action backgrounds without :has() storms");
   assert.ok(cJs.includes("nb-dash-force-reload") && appJs.includes("nb-dash-force-reload") && cJs.includes("cardTransparency") && appJs.includes("cardTransparency"), "host and hub must sync cardTransparency and support force-reload on suite update");
   assert.ok(styles.includes(".nb-form-row.nb-splash-hostbg-row:first-of-type"), "styles.css must protect hostbg-row border and padding from .nb-form-row:first-of-type");
-  assert.match(styles, /\.nb-splash-builtin-gallery\s*\{[^}]*overscroll-behavior:\s*contain;/s, "styles.css must contain overscroll inside .nb-splash-builtin-gallery");
-  assert.ok(appJs.includes("builtinGalleryWheelEl") && appJs.includes("{ passive: false }"), "app.js must block wheel scroll chaining out of builtin wallpaper gallery");
+  assert.match(styles, /\.nb-splash-gallery\.is-many\s*\{[^}]*overscroll-behavior:\s*contain;/s, "styles.css must contain overscroll inside .nb-splash-gallery.is-many");
+  assert.ok(appJs.includes("bindGalleryWheelContain") && appJs.includes("{ passive: false }"), "app.js must block wheel scroll chaining out of custom & wide wallpaper galleries");
   assert.ok(cCss.includes('[data-nb-sb-role="section-header"],\nhtml[data-nb-host-bg="wallpaper"][data-nb-host-bg] [data-nb-sidebar="1"] [data-nb-sb-role="account-footer"]'), "wallpaper mode must keep section-header and account-footer transparent");
   assert.match(cCss, /\.nb-glow-ring-rotor\s*\{[^}]*linear\s+infinite/s, "composer glow ring rotor must rotate smoothly with linear timing");
   assert.match(cCss, /\[data-mention-menu\]\[data-mention-menu\]\[data-mention-menu\]\s*\{[^}]*--nb-popup-bg[^}]*linear\s+infinite/s, "slash menu must use opaque --nb-popup-bg and smooth linear rotation");
@@ -578,8 +671,4 @@ test("Static wiring and mirror parity stay intact across dashboard and host inje
   assert.ok(!extSrc.includes("syncLauncherShortcutsAfterUpdate"), "suite-extensions.mjs must not replace Dock/shortcuts during hot update");
   assert.ok(html.includes('data-duration="5000" class="active"'), "index.html default duration should be 5000ms");
   assert.ok(html.includes('data-duration="8000"'), "index.html should support 8000ms option");
-  for (const cat of ["hsr", "zzz_ak", "donghua", "games", "gacha", "silk_lace"]) {
-    assert.ok(html.includes(`data-cat="${cat}"`), `index.html missing category ${cat}`);
-  }
-  assert.ok(!html.includes('data-cat="tomjerry"'), "index.html must remove empty tomjerry category");
 });
