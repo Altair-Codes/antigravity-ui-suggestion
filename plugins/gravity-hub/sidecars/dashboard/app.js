@@ -314,6 +314,11 @@
   };
   let customSbSelectedColor = "";
   let customSbRunningColor = "";
+  let activeSbColorTarget = "selected";
+  const sbColorHsvState = {
+    selected: { h: 213, s: 0.616, v: 0.98 },
+    running: { h: 38, s: 0.955, v: 0.96 }
+  };
   function normalizeHexColor(raw) {
     const s = String(raw || "").trim();
     if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase();
@@ -322,21 +327,74 @@
     }
     return "";
   }
-  function renderSidebarColorStudio() {
-    const previewEl = document.getElementById("nb-sb-color-preview");
-    if (!previewEl) return;
+  function hexToHsv(hex, fallbackHue = 213) {
+    const norm = normalizeHexColor(hex);
+    if (!norm) return { h: fallbackHue, s: 0.6, v: 0.95 };
+    const r = parseInt(norm.slice(1, 3), 16) / 255;
+    const g = parseInt(norm.slice(3, 5), 16) / 255;
+    const b = parseInt(norm.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    const d = mx - mn;
+    let h = fallbackHue;
+    if (d > 1e-6) {
+      if (mx === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (mx === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    const s = mx > 1e-6 ? d / mx : 0;
+    return { h: Math.round(h) % 360, s, v: mx };
+  }
+  function hsvToHex(h, s, v) {
+    const hh = ((Number(h) % 360) + 360) % 360;
+    const ss = Math.max(0, Math.min(1, Number(s) || 0));
+    const vv = Math.max(0, Math.min(1, Number(v) || 0));
+    const c = vv * ss;
+    const x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+    const m = vv - c;
+    let r = 0, g = 0, b = 0;
+    if (hh < 60) { r = c; g = x; }
+    else if (hh < 120) { r = x; g = c; }
+    else if (hh < 180) { g = c; b = x; }
+    else if (hh < 240) { g = x; b = c; }
+    else if (hh < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    const to2 = (n) => Math.max(0, Math.min(255, Math.round((n + m) * 255))).toString(16).padStart(2, "0");
+    return `#${to2(r)}${to2(g)}${to2(b)}`;
+  }
+  function getEffectiveSbColors() {
     const mode = document.documentElement.dataset.theme === "light" ? "light" : "dark";
     const presetId = mode === "light" ? normalizeLightPreset(activeLightPreset) : normalizeDarkPreset(activeDarkPreset);
     const map = SIDEBAR_PRESET_COLORS[mode] || SIDEBAR_PRESET_COLORS.dark;
     const presetMeta = map[presetId] || map.default;
-    const effSel = customSbSelectedColor || presetMeta.sel;
-    const effRun = customSbRunningColor || presetMeta.run;
+    return {
+      mode,
+      presetId,
+      presetMeta,
+      effSel: customSbSelectedColor || presetMeta.sel,
+      effRun: customSbRunningColor || presetMeta.run
+    };
+  }
+  function renderSidebarColorStudio(preserveHsvTarget = "") {
+    const previewEl = document.getElementById("nb-sb-color-preview");
+    if (!previewEl) return;
+    const { mode, presetId, presetMeta, effSel, effRun } = getEffectiveSbColors();
+
+    if (preserveHsvTarget !== "selected") {
+      sbColorHsvState.selected = hexToHsv(effSel, sbColorHsvState.selected.h);
+    }
+    if (preserveHsvTarget !== "running") {
+      sbColorHsvState.running = hexToHsv(effRun, sbColorHsvState.running.h);
+    }
 
     previewEl.setAttribute("data-pv-mode", mode);
     previewEl.style.setProperty("--pv-bg", presetMeta.sb);
     previewEl.style.setProperty("--pv-fg", presetMeta.fg);
     previewEl.style.setProperty("--pv-sel", effSel);
     previewEl.style.setProperty("--pv-run", effRun);
+
+    const studioEl = document.getElementById("nb-sb-palette-studio");
+    if (studioEl) studioEl.setAttribute("data-active-target", activeSbColorTarget);
 
     const gridSel = mode === "light" ? "#nb-preset-light-grid" : "#nb-preset-dark-grid";
     const presetLabel =
@@ -351,24 +409,75 @@
     const resetAllBtn = document.getElementById("nb-sb-color-reset-all");
     if (resetAllBtn) resetAllBtn.style.display = hasCustom ? "" : "none";
 
-    const syncField = (kind, customVal, effVal) => {
-      const picker = document.getElementById(`nb-sb-${kind}-picker`);
-      const hexInput = document.getElementById(`nb-sb-${kind}-hex`);
+    // 更新两个色槽卡片
+    const updateSlot = (kind, customVal, effVal) => {
+      const dotEl = document.getElementById(`nb-sb-${kind}-dot`);
+      const chipEl = document.getElementById(`nb-sb-${kind}-chip`);
       const statusEl = document.getElementById(`nb-sb-${kind}-status`);
-      const resetBtn = document.getElementById(`nb-sb-${kind}-reset`);
-      if (picker && picker.value.toLowerCase() !== effVal) picker.value = effVal;
-      if (hexInput && document.activeElement !== hexInput) hexInput.value = effVal.toUpperCase();
+      if (dotEl) dotEl.style.background = effVal;
+      if (chipEl) chipEl.textContent = effVal.toUpperCase();
       if (statusEl) {
-        statusEl.textContent = customVal ? "已自定义" : "跟随预设";
-        statusEl.classList.toggle("ok", Boolean(customVal));
+        statusEl.textContent = customVal ? "自定义" : "预设";
+        statusEl.classList.toggle("is-custom", Boolean(customVal));
       }
-      if (resetBtn) resetBtn.style.display = customVal ? "" : "none";
-      document.querySelectorAll(`.nb-sb-swatches[data-sb-color-target="${kind}"] .nb-sb-swatch-btn`).forEach((btn) => {
-        btn.classList.toggle("active", (btn.dataset.color || "").toLowerCase() === effVal);
-      });
     };
-    syncField("selected", customSbSelectedColor, effSel);
-    syncField("running", customSbRunningColor, effRun);
+    updateSlot("selected", customSbSelectedColor, effSel);
+    updateSlot("running", customSbRunningColor, effRun);
+
+    document.querySelectorAll(".nb-sb-target-tab[data-sb-target]").forEach((btn) => {
+      const isAct = btn.dataset.sbTarget === activeSbColorTarget;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-selected", isAct ? "true" : "false");
+    });
+
+    // 更新 2D 调色板、彩虹色相滑条、HEX 与快捷色点
+    const isSel = activeSbColorTarget === "selected";
+    const activeEff = isSel ? effSel : effRun;
+    const activeCustom = isSel ? customSbSelectedColor : customSbRunningColor;
+    const hsv = sbColorHsvState[activeSbColorTarget] || hexToHsv(activeEff, 213);
+
+    const svPad = document.getElementById("nb-sb-sv-pad");
+    const svCursor = document.getElementById("nb-sb-sv-cursor");
+    const hueBar = document.getElementById("nb-sb-hue-bar");
+    const hueThumb = document.getElementById("nb-sb-hue-thumb");
+    if (svPad) svPad.style.setProperty("--sb-hue", String(hsv.h));
+    if (svCursor) {
+      svCursor.style.left = `${(hsv.s * 100).toFixed(2)}%`;
+      svCursor.style.top = `${((1 - hsv.v) * 100).toFixed(2)}%`;
+      svCursor.style.background = activeEff;
+    }
+    if (hueBar) {
+      hueBar.style.setProperty("--sb-hue", String(hsv.h));
+      hueBar.setAttribute("aria-valuenow", String(Math.round(hsv.h)));
+    }
+    if (hueThumb) {
+      hueThumb.style.left = `${((hsv.h / 360) * 100).toFixed(2)}%`;
+    }
+
+    const nativePicker = document.getElementById("nb-sb-native-picker");
+    const activeHexInput = document.getElementById("nb-sb-active-hex");
+    const activeResetBtn = document.getElementById("nb-sb-active-reset");
+    if (nativePicker && nativePicker.value.toLowerCase() !== activeEff) nativePicker.value = activeEff;
+    if (activeHexInput && document.activeElement !== activeHexInput) activeHexInput.value = activeEff.toUpperCase();
+    if (activeResetBtn) activeResetBtn.style.display = activeCustom ? "" : "none";
+
+    document.querySelectorAll("#nb-sb-swatches .nb-sb-swatch-btn").forEach((btn) => {
+      btn.classList.toggle("active", (btn.dataset.color || "").toLowerCase() === activeEff);
+    });
+
+    // 色相分离度实时提示
+    const contrastTip = document.getElementById("nb-sb-contrast-tip");
+    if (contrastTip) {
+      const h1 = hexToHsv(effSel, 213).h;
+      const h2 = hexToHsv(effRun, 38).h;
+      const rawDiff = Math.abs(h1 - h2);
+      const hueDiff = Math.round(Math.min(rawDiff, 360 - rawDiff));
+      const warn = hueDiff < 55;
+      contrastTip.classList.toggle("is-warn", warn);
+      contrastTip.textContent = warn
+        ? `色相较接近 (${hueDiff}°) · 建议拉大两者色差更易辨认`
+        : `色相分离 ${hueDiff}° · 选中态与运行态区分清晰`;
+    }
   }
 
   const isEmbeddedInHost = (() => {
@@ -4936,16 +5045,16 @@
     });
   });
 
-  // 侧栏会话选中色与运行中对话色自定义（零重启写入 themeVars，清空即自动回落至 48 套预设专属色）
+  // 侧栏会话选中色与运行中对话色内置 HSV 调色板（零重启写入 themeVars，清空即自动回落至 48 套预设专属色）
   const sbColorPatchTimers = { selected: null, running: null };
-  function applyCustomSbColor(kind, rawHex, immediate = false) {
+  function applyCustomSbColor(kind, rawHex, immediate = false, preserveHsv = false) {
     const normalized = rawHex === "" ? "" : normalizeHexColor(rawHex);
     if (rawHex !== "" && !normalized) return false;
     const varName = kind === "selected" ? "--nb-sb-selected-custom" : "--nb-sb-running-custom";
     const label = kind === "selected" ? "侧栏选中色" : "运行中对话色";
     if (kind === "selected") customSbSelectedColor = normalized;
     else customSbRunningColor = normalized;
-    renderSidebarColorStudio();
+    renderSidebarColorStudio(preserveHsv ? kind : "");
     clearTimeout(sbColorPatchTimers[kind]);
     const commit = () => {
       patchConfig(
@@ -4954,56 +5063,158 @@
       );
     };
     if (immediate) commit();
-    else sbColorPatchTimers[kind] = setTimeout(commit, 160);
+    else sbColorPatchTimers[kind] = setTimeout(commit, 140);
     return true;
   }
 
-  ["selected", "running"].forEach((kind) => {
-    const picker = document.getElementById(`nb-sb-${kind}-picker`);
-    const hexInput = document.getElementById(`nb-sb-${kind}-hex`);
-    const resetBtn = document.getElementById(`nb-sb-${kind}-reset`);
+  function selectSbColorTarget(target) {
+    const next = target === "running" ? "running" : "selected";
+    if (activeSbColorTarget === next) return;
+    activeSbColorTarget = next;
+    renderSidebarColorStudio();
+  }
 
-    picker?.addEventListener("input", (e) => {
-      applyCustomSbColor(kind, e.currentTarget.value, false);
-    });
-    picker?.addEventListener("change", (e) => {
-      applyCustomSbColor(kind, e.currentTarget.value, true);
-    });
-    hexInput?.addEventListener("input", (e) => {
-      const val = e.currentTarget.value.trim();
-      const candidate = val.startsWith("#") ? val : `#${val}`;
-      if (/^#[0-9a-fA-F]{6}$/.test(candidate)) {
-        applyCustomSbColor(kind, candidate, false);
-      }
-    });
-    const commitHexInput = () => {
-      if (!hexInput) return;
-      const val = hexInput.value.trim();
-      if (!val) {
-        applyCustomSbColor(kind, "", true);
-        return;
-      }
-      const candidate = val.startsWith("#") ? val : `#${val}`;
-      if (!applyCustomSbColor(kind, candidate, true)) {
-        renderSidebarColorStudio();
-        showToast("请输入合法的十六进制色值（如 #60A5FA）");
-      }
+  document.querySelectorAll(".nb-sb-target-tab[data-sb-target]").forEach((btn) => {
+    btn.addEventListener("click", () => selectSbColorTarget(btn.dataset.sbTarget));
+  });
+  document.querySelectorAll("#nb-sb-color-preview [data-sb-pv-target]").forEach((btn) => {
+    btn.addEventListener("click", () => selectSbColorTarget(btn.dataset.sbPvTarget));
+  });
+
+  // 2D 饱和度/明度调色板拖拽与键盘微调
+  const svPadEl = document.getElementById("nb-sb-sv-pad");
+  if (svPadEl) {
+    const pickSvFromPoint = (clientX, clientY, immediate = false) => {
+      const rect = svPadEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const s = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const v = Math.max(0, Math.min(1, 1 - (clientY - rect.top) / rect.height));
+      const cur = sbColorHsvState[activeSbColorTarget];
+      cur.s = s;
+      cur.v = v;
+      applyCustomSbColor(activeSbColorTarget, hsvToHex(cur.h, s, v), immediate, true);
     };
-    hexInput?.addEventListener("blur", commitHexInput);
-    hexInput?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        commitHexInput();
-        hexInput.blur();
-      }
+    let svDragging = false;
+    svPadEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      svDragging = true;
+      try { svPadEl.setPointerCapture(e.pointerId); } catch {}
+      pickSvFromPoint(e.clientX, e.clientY, false);
     });
-    resetBtn?.addEventListener("click", () => {
-      applyCustomSbColor(kind, "", true);
+    svPadEl.addEventListener("pointermove", (e) => {
+      if (!svDragging) return;
+      pickSvFromPoint(e.clientX, e.clientY, false);
     });
-    document.querySelectorAll(`.nb-sb-swatches[data-sb-color-target="${kind}"] .nb-sb-swatch-btn`).forEach((btn) => {
-      btn.addEventListener("click", () => {
-        applyCustomSbColor(kind, btn.dataset.color || "", true);
-      });
+    const endSvDrag = (e) => {
+      if (!svDragging) return;
+      svDragging = false;
+      try { svPadEl.releasePointerCapture(e.pointerId); } catch {}
+      pickSvFromPoint(e.clientX, e.clientY, true);
+    };
+    svPadEl.addEventListener("pointerup", endSvDrag);
+    svPadEl.addEventListener("pointercancel", () => { svDragging = false; });
+    svPadEl.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 0.08 : 0.025;
+      const cur = sbColorHsvState[activeSbColorTarget];
+      if (e.key === "ArrowLeft") cur.s = Math.max(0, cur.s - step);
+      else if (e.key === "ArrowRight") cur.s = Math.min(1, cur.s + step);
+      else if (e.key === "ArrowUp") cur.v = Math.min(1, cur.v + step);
+      else if (e.key === "ArrowDown") cur.v = Math.max(0, cur.v - step);
+      else return;
+      e.preventDefault();
+      applyCustomSbColor(activeSbColorTarget, hsvToHex(cur.h, cur.s, cur.v), true, true);
+    });
+  }
+
+  // 360° 彩虹色相滑条拖拽与键盘微调
+  const hueBarEl = document.getElementById("nb-sb-hue-bar");
+  if (hueBarEl) {
+    const pickHueFromPoint = (clientX, immediate = false) => {
+      const rect = hueBarEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const h = Math.min(359, Math.round(ratio * 360));
+      const cur = sbColorHsvState[activeSbColorTarget];
+      cur.h = h;
+      applyCustomSbColor(activeSbColorTarget, hsvToHex(h, cur.s, cur.v), immediate, true);
+    };
+    let hueDragging = false;
+    hueBarEl.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      hueDragging = true;
+      try { hueBarEl.setPointerCapture(e.pointerId); } catch {}
+      pickHueFromPoint(e.clientX, false);
+    });
+    hueBarEl.addEventListener("pointermove", (e) => {
+      if (!hueDragging) return;
+      pickHueFromPoint(e.clientX, false);
+    });
+    const endHueDrag = (e) => {
+      if (!hueDragging) return;
+      hueDragging = false;
+      try { hueBarEl.releasePointerCapture(e.pointerId); } catch {}
+      pickHueFromPoint(e.clientX, true);
+    };
+    hueBarEl.addEventListener("pointerup", endHueDrag);
+    hueBarEl.addEventListener("pointercancel", () => { hueDragging = false; });
+    hueBarEl.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 15 : 4;
+      const cur = sbColorHsvState[activeSbColorTarget];
+      if (e.key === "ArrowLeft" || e.key === "ArrowDown") cur.h = (cur.h - step + 360) % 360;
+      else if (e.key === "ArrowRight" || e.key === "ArrowUp") cur.h = (cur.h + step) % 360;
+      else return;
+      e.preventDefault();
+      applyCustomSbColor(activeSbColorTarget, hsvToHex(cur.h, cur.s, cur.v), true, true);
+    });
+  }
+
+  // 系统取色器兜底、HEX 输入、快捷色点与恢复预设
+  const nativePickerEl = document.getElementById("nb-sb-native-picker");
+  nativePickerEl?.addEventListener("input", (e) => {
+    applyCustomSbColor(activeSbColorTarget, e.currentTarget.value, false);
+  });
+  nativePickerEl?.addEventListener("change", (e) => {
+    applyCustomSbColor(activeSbColorTarget, e.currentTarget.value, true);
+  });
+
+  const activeHexInputEl = document.getElementById("nb-sb-active-hex");
+  activeHexInputEl?.addEventListener("input", (e) => {
+    const val = e.currentTarget.value.trim();
+    const candidate = val.startsWith("#") ? val : `#${val}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(candidate)) {
+      applyCustomSbColor(activeSbColorTarget, candidate, false);
+    }
+  });
+  const commitActiveHexInput = () => {
+    if (!activeHexInputEl) return;
+    const val = activeHexInputEl.value.trim();
+    if (!val) {
+      applyCustomSbColor(activeSbColorTarget, "", true);
+      return;
+    }
+    const candidate = val.startsWith("#") ? val : `#${val}`;
+    if (!applyCustomSbColor(activeSbColorTarget, candidate, true)) {
+      renderSidebarColorStudio();
+      showToast("请输入合法的十六进制色值（如 #60A5FA）");
+    }
+  };
+  activeHexInputEl?.addEventListener("blur", commitActiveHexInput);
+  activeHexInputEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitActiveHexInput();
+      activeHexInputEl.blur();
+    }
+  });
+
+  document.getElementById("nb-sb-active-reset")?.addEventListener("click", () => {
+    applyCustomSbColor(activeSbColorTarget, "", true);
+  });
+  document.querySelectorAll("#nb-sb-swatches .nb-sb-swatch-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyCustomSbColor(activeSbColorTarget, btn.dataset.color || "", true);
     });
   });
 

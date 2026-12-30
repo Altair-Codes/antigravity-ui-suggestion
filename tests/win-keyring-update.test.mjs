@@ -4684,21 +4684,27 @@ test("Sidebar zero-jitter observer generation guard, Space-Before-Lines geometry
     assert.ok(hueDist >= 110, `preset color pair ${selHex} vs ${runHex} hue distance ${hueDist.toFixed(1)}deg must be >= 110deg`);
   }
 
-  // 校验仪表盘视觉与流光舱自定义配色控件、实时预览与 48 套预设表同步
+  // 校验仪表盘视觉与流光舱内置 HSV 2D 调色板、彩虹色相滑条、紧凑三态预览与 48 套预设表同步
   const dashHtml = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/index.html"), "utf8");
   const dashAppJs = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
   const dashStylesCss = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/styles.css"), "utf8");
   assert.match(dashHtml, /id="nb-sb-color-preview"/);
-  assert.match(dashHtml, /id="nb-sb-selected-picker"/);
-  assert.match(dashHtml, /id="nb-sb-selected-hex"/);
-  assert.match(dashHtml, /id="nb-sb-running-picker"/);
-  assert.match(dashHtml, /id="nb-sb-running-hex"/);
+  assert.match(dashHtml, /id="nb-sb-sv-pad"/);
+  assert.match(dashHtml, /id="nb-sb-hue-bar"/);
+  assert.match(dashHtml, /id="nb-sb-native-picker"/);
+  assert.match(dashHtml, /id="nb-sb-active-hex"/);
+  assert.match(dashHtml, /id="nb-sb-contrast-tip"/);
   assert.match(dashHtml, /id="nb-sb-color-reset-all"/);
   assert.match(dashAppJs, /const SIDEBAR_PRESET_COLORS = \{/);
+  assert.match(dashAppJs, /function hexToHsv\(/);
+  assert.match(dashAppJs, /function hsvToHex\(/);
   assert.match(dashAppJs, /--nb-sb-selected-custom/);
   assert.match(dashAppJs, /--nb-sb-running-custom/);
-  assert.match(dashAppJs, /function renderSidebarColorStudio\(\)/);
-  assert.match(dashStylesCss, /\.nb-sb-color-preview\s*\{/);
+  assert.match(dashAppJs, /function renderSidebarColorStudio\(/);
+  assert.match(dashStylesCss, /\.nb-sb-color-row\s*\{[\s\S]{0,160}flex-wrap:\s*nowrap\s*!important;/);
+  assert.match(dashStylesCss, /\.nb-sb-pv-item\s*\{[\s\S]{0,220}height:\s*32px;/);
+  assert.match(dashStylesCss, /\.nb-sb-sv-pad\s*\{/);
+  assert.match(dashStylesCss, /\.nb-sb-hue-bar\s*\{/);
   assert.match(dashStylesCss, /\.nb-sb-pv-item\.is-both\s*\{/);
   assert.match(dashAppJs, /const fmtShortFiveHourReset = \(iso\) =>/);
   assert.match(dashAppJs, /fiveHourResetTime\s*\?\s*fmtShortFiveHourReset\(p\.fiveHourResetTime\)/);
