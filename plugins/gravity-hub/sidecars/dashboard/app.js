@@ -314,9 +314,13 @@
     studio: document.getElementById("nb-view-studio"),
     system: document.getElementById("nb-view-system")
   };
+  let activePanelTab = "cockpit";
   let onHistoryTabActivated = null;
+  let onCockpitTabActivated = null;
   function activateTab(target) {
     const valid = views[target] ? target : "cockpit";
+    const changed = activePanelTab !== valid;
+    activePanelTab = valid;
     tabs.forEach((b) => {
       const isAct = b.dataset.tab === valid;
       b.classList.toggle("active", isAct);
@@ -328,6 +332,8 @@
     hidePopover(0);
     if (valid === "history" && typeof onHistoryTabActivated === "function") {
       onHistoryTabActivated();
+    } else if (changed && valid === "cockpit" && typeof onCockpitTabActivated === "function") {
+      onCockpitTabActivated();
     }
   }
   tabs.forEach((btn) => {
@@ -493,6 +499,11 @@
   }
   syncMaskAccountsBtn();
 
+  let lastQuotaGridSig = "";
+  let lastQuotaBadgeText = "";
+  let lastQuotaUpdatedText = "";
+  let lastVaultListHtml = "";
+
   async function refreshQuota(force = false) {
     try {
       const r = await apiFetch(`/api/suite-quota${force ? "?refresh=1" : ""}`, { method: "GET" });
@@ -504,57 +515,85 @@
       const updEl = document.getElementById("nb-quota-updated-at");
       if (!grid) return { ok: Boolean(j.ok), refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
       if (!data || !Array.isArray(data.groups) || data.groups.length === 0) {
-        grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
+        if (lastQuotaGridSig !== "__empty__") {
+          lastQuotaGridSig = "__empty__";
+          grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
+        }
         return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: 0 };
       }
       if (badge) {
-        badge.textContent = `${data.planName || "Google AI"}${data.email ? " · " + maskAccountEmail(data.email) : ""}`;
+        const nextBadge = `${data.planName || "Google AI"}${data.email ? " · " + maskAccountEmail(data.email) : ""}`;
+        if (nextBadge !== lastQuotaBadgeText) {
+          lastQuotaBadgeText = nextBadge;
+          badge.textContent = nextBadge;
+        }
       }
       if (updEl && data.updatedAt) {
         const dt = new Date(data.updatedAt);
-        updEl.textContent = `同步于 ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
+        const nextUpd = `同步于 ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:${String(dt.getSeconds()).padStart(2, "0")}`;
+        if (nextUpd !== lastQuotaUpdatedText) {
+          lastQuotaUpdatedText = nextUpd;
+          updEl.textContent = nextUpd;
+        }
       }
       const visibleGroups = data.groups.filter((g) => !/\bargon\b/i.test(String(g.weeklyBucketId || g.key || g.label || "")));
       if (visibleGroups.length === 0) {
-        grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
+        if (lastQuotaGridSig !== "__empty__") {
+          lastQuotaGridSig = "__empty__";
+          grid.innerHTML = `<div class="nb-empty-hint">正在等待宿主窗口或 Language Server 同步当前账号每周 / 5 小时模型配额池...</div>`;
+        }
         return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
       }
-      grid.innerHTML = visibleGroups
-        .map((g) => {
-          const wPct = typeof g.weeklyPct === "number" ? Math.max(0, Math.min(100, Math.round(g.weeklyPct))) : (typeof g.pct === "number" ? Math.round(g.pct) : null);
-          const hPct = typeof g.fiveHourPct === "number" ? Math.max(0, Math.min(100, Math.round(g.fiveHourPct))) : null;
-          const wCol = pctColor(wPct);
-          const hCol = pctColor(hPct);
-          const wReset = formatResetTime(g.weeklyResetTime || g.resetTime);
-          const hReset = formatResetTime(g.fiveHourResetTime);
-          return `
+      const renderedRows = visibleGroups.map((g) => {
+        const wPct = typeof g.weeklyPct === "number" ? Math.max(0, Math.min(100, Math.round(g.weeklyPct))) : (typeof g.pct === "number" ? Math.round(g.pct) : null);
+        const hPct = typeof g.fiveHourPct === "number" ? Math.max(0, Math.min(100, Math.round(g.fiveHourPct))) : null;
+        const wReset = formatResetTime(g.weeklyResetTime || g.resetTime);
+        const hReset = formatResetTime(g.fiveHourResetTime);
+        return { label: g.label, wPct, hPct, wReset, hReset };
+      });
+      const nextGridSig = `${data.email || ""}|${renderedRows.map((x) => `${x.label}:${x.wPct}:${x.hPct}:${x.wReset}:${x.hReset}`).join("|")}`;
+      const gridChanged = nextGridSig !== lastQuotaGridSig;
+      // 零重绘护栏：配额与重置文本完全未变化时跳过 innerHTML 重建（0 DOM 重排 / 0 GPU 重新合成）
+      if (gridChanged) {
+        const hadPrev = Boolean(lastQuotaGridSig && lastQuotaGridSig !== "__empty__");
+        lastQuotaGridSig = nextGridSig;
+        grid.innerHTML = renderedRows
+          .map((x) => {
+            const wCol = pctColor(x.wPct);
+            const hCol = pctColor(x.hPct);
+            return `
             <div class="nb-quota-box">
               <div class="nb-quota-top">
-                <span class="nb-quota-name">${esc(g.label)}</span>
-                <span class="nb-muted">每周限额 <b class="nb-quota-pct" style="color:${wCol}">${wPct !== null ? wPct + "%" : "--"}</b></span>
+                <span class="nb-quota-name">${esc(x.label)}</span>
+                <span class="nb-muted">每周限额 <b class="nb-quota-pct" style="color:${wCol}">${x.wPct !== null ? x.wPct + "%" : "--"}</b></span>
               </div>
               <div class="nb-track">
-                <div class="nb-fill" style="width:${wPct !== null ? wPct : 0}%;background:${wCol}"></div>
+                <div class="nb-fill" style="width:${x.wPct !== null ? x.wPct : 0}%;background:${wCol}"></div>
               </div>
-              <div class="nb-muted">${esc(wReset || "每周共享配额池")}</div>
+              <div class="nb-muted">${esc(x.wReset || "每周共享配额池")}</div>
               ${
-                hPct !== null
+                x.hPct !== null
                   ? `<div class="nb-quota-5h">
                       <div class="nb-quota-top" style="margin-bottom:3px;">
                         <span class="nb-muted">5 小时限额</span>
-                        <span class="nb-muted"><b class="nb-quota-pct" style="color:${hCol};font-size:11.5px;">${hPct}%</b>${hReset ? " · " + esc(hReset) : ""}</span>
+                        <span class="nb-muted"><b class="nb-quota-pct" style="color:${hCol};font-size:11.5px;">${x.hPct}%</b>${x.hReset ? " · " + esc(x.hReset) : ""}</span>
                       </div>
                       <div class="nb-track" style="height:4px;">
-                        <div class="nb-fill" style="width:${hPct}%;background:${hCol}"></div>
+                        <div class="nb-fill" style="width:${x.hPct}%;background:${hCol}"></div>
                       </div>
                     </div>`
                   : ""
               }
             </div>
           `;
-        })
-        .join("");
-      return { ok: true, refreshed: Boolean(j.refreshed), updatedAt: Number(data?.updatedAt || 0) };
+          })
+          .join("");
+        // 额度实际发生跳变时顺带联动同步下方金库在线卡片，保证上下数字零时差一致
+        if (hadPrev && !force) {
+          syncAutoSwitch().catch(() => {});
+        }
+      }
+      return { ok: true, refreshed: Boolean(j.refreshed), changed: gridChanged, updatedAt: Number(data?.updatedAt || 0) };
     } catch {
       return { ok: false, refreshed: false };
     }
@@ -892,7 +931,7 @@
           if (!label) return "";
           return `<span class="nb-badge ${cls}" title="当前订阅档位：${esc(raw || label)}">${esc(label)}</span>`;
         };
-        listEl.innerHTML = accounts
+        const nextListHtml = accounts
           .map((a, idx) => {
             const pools = (Array.isArray(a.pools) ? a.pools : []).filter(
               (p) => p && !/\bargon\b/i.test(String(p.key || p.label || ""))
@@ -973,6 +1012,11 @@
             `;
           })
           .join("");
+
+        // 零重绘护栏：多账号列表内容未变化时跳过 DOM 重建与事件重绑（同时避免冲掉「确认移除?」交互态）
+        if (nextListHtml === lastVaultListHtml) return;
+        lastVaultListHtml = nextListHtml;
+        listEl.innerHTML = nextListHtml;
 
         listEl.querySelectorAll("button[data-move]").forEach((btn) => {
           btn.addEventListener("click", async () => {
@@ -6595,6 +6639,7 @@
         setIdle(true);
       } else {
         onActive();
+        if (activePanelTab === "cockpit") refreshQuota(false);
         pollHistoryDaySync().finally(scheduleHistoryDaySync);
       }
     };
@@ -7544,17 +7589,25 @@
     }
   });
 
+  onCockpitTabActivated = () => {
+    if (!document.hidden) refreshQuota(false);
+  };
+
   loadSplashConfig();
 
   setInterval(() => {
     if (!document.hidden) refreshStatus();
   }, 8000);
+  // 仅在前台且停留在「额度与算力」舱时每 5 秒轻拉配额（配合零重绘护栏，数据未变时 0 DOM/GPU 开销）
   setInterval(() => {
-    if (document.hidden) return;
-    refreshQuota();
+    if (document.hidden || activePanelTab !== "cockpit") return;
+    refreshQuota(false);
+  }, 5000);
+  setInterval(() => {
+    if (document.hidden || activePanelTab !== "cockpit") return;
     syncAutoSwitch();
   }, 15000);
   setInterval(() => {
-    if (!document.hidden) refreshTelemetry();
+    if (!document.hidden && activePanelTab === "cockpit") refreshTelemetry();
   }, 12000);
 })();

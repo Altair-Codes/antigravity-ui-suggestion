@@ -4676,6 +4676,116 @@ test("Sidebar zero-jitter observer generation guard, Space-Before-Lines geometry
   assert.match(dashStylesCss, /html\[data-theme="light"\]\s+\.nb-order-idx\.is-rank-3/);
 });
 
+test("Event-driven quota sync debounces session activity, skips CDP busy probe on healthy quota, avoids redundant disk writes, and guards zero-repaint UI", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ag-quota-fast-sync-"));
+  const prevLsAddr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const prevCsrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  let currentFiveHourFraction = 0.91;
+  let lsHits = 0;
+  let cdpBusyProbeCount = 0;
+
+  const lsServer = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    if (req.url?.includes("GetUserStatus")) {
+      lsHits += 1;
+      res.end(JSON.stringify({
+        userStatus: { email: "fastsync@gmail.com", planStatus: { planInfo: { planName: "Pro" } } }
+      }));
+      return;
+    }
+    if (req.url?.includes("RetrieveUserQuotaSummary")) {
+      res.end(JSON.stringify({
+        response: {
+          groups: [
+            {
+              displayName: "Gemini Models",
+              buckets: [
+                { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.89, resetTime: "2027-01-05T00:00:00Z" },
+                { bucketId: "gemini-5h", window: "5h", remainingFraction: currentFiveHourFraction, resetTime: "2026-12-30T14:30:00Z" }
+              ]
+            }
+          ]
+        }
+      }));
+      return;
+    }
+    res.end("{}");
+  });
+
+  let ext = null;
+  try {
+    await new Promise((resolve) => lsServer.listen(0, "127.0.0.1", resolve));
+    const port = lsServer.address().port;
+    process.env.ANTIGRAVITY_LS_ADDRESS = `127.0.0.1:${port}`;
+    process.env.ANTIGRAVITY_CSRF_TOKEN = "csrf-fast-test";
+
+    ext = initSuiteExtensions({
+      dataDir: tmpRoot,
+      pluginRoot: path.resolve("plugins/gravity-hub"),
+      queryHostAgentBusy: async () => {
+        cdpBusyProbeCount += 1;
+        return false;
+      }
+    });
+    await ext.waitReady();
+
+    // 等待启动后 350ms 首次预拉取落盘完成
+    await new Promise((r) => setTimeout(r, 600));
+    assert.ok(lsHits >= 1, "initial boot fetch must hit local LS");
+    assert.equal(cdpBusyProbeCount, 0, "healthy quota (89%/91%) must NEVER invoke CDP queryHostAgentBusy");
+    assert.equal(ext.getQuotaCache()?.groups?.[0]?.fiveHourPct, 91);
+
+    const cacheFile = path.join(tmpRoot, "suite-quota-cache.json");
+    const firstMtime = fs.statSync(cacheFile).mtimeMs;
+
+    // 模拟 3 秒冷却后额度发生真实下降（91% -> 88%），连续 4 次对话流式写盘事件应经 1.5s 防抖合并为 1 次拉取
+    await new Promise((r) => setTimeout(r, 2700));
+    const hitsBeforeBurst = lsHits;
+    currentFiveHourFraction = 0.88;
+    ext.notifySessionActivity();
+    await new Promise((r) => setTimeout(r, 120));
+    ext.notifySessionActivity();
+    await new Promise((r) => setTimeout(r, 120));
+    ext.notifySessionActivity();
+    await new Promise((r) => setTimeout(r, 120));
+    ext.notifySessionActivity();
+
+    await new Promise((r) => setTimeout(r, 1900));
+    assert.equal(lsHits - hitsBeforeBurst, 1, "4 burst notifySessionActivity calls must debounce into exactly 1 LS fetch");
+    assert.equal(ext.getQuotaCache()?.groups?.[0]?.fiveHourPct, 88, "debounced session activity must pull updated 88% quota immediately");
+    assert.equal(cdpBusyProbeCount, 0, "healthy 88% quota must still skip CDP busy probe");
+    const updatedMtime = fs.statSync(cacheFile).mtimeMs;
+    assert.ok(updatedMtime >= firstMtime, "changed quota content must persist to disk");
+
+    // 再次触发但额度内容未变：验证跳过冗余磁盘写入
+    await new Promise((r) => setTimeout(r, 3200));
+    const mtimeBeforeNoop = fs.statSync(cacheFile).mtimeMs;
+    ext.notifySessionActivity();
+    await new Promise((r) => setTimeout(r, 1900));
+    assert.equal(fs.statSync(cacheFile).mtimeMs, mtimeBeforeNoop, "unchanged quota payload must skip redundant disk write");
+
+    // 静态契约检查：main.mjs 挂接事件源、app.js 零重绘与 Tab 感知 5s 轻刷、custom.js 忙→闲跳变同步及双端镜像
+    const mainSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/main.mjs"), "utf8");
+    const appSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/app.js"), "utf8");
+    const cjsSrc = fs.readFileSync(path.resolve("plugins/gravity-hub/sidecars/dashboard/user/custom.js"), "utf8");
+    const cjsMirror = fs.readFileSync(path.resolve("plugin_data/gravity-hub/custom.js"), "utf8");
+    assert.ok(mainSrc.includes("_suiteExt?.notifySessionActivity?.()"), "main.mjs must forward onSessionDbChange to notifySessionActivity");
+    assert.ok(appSrc.includes("lastQuotaGridSig") && appSrc.includes("lastVaultListHtml"), "app.js must guard quota grid and vault list against redundant DOM rebuilds");
+    assert.ok(appSrc.includes('if (document.hidden || activePanelTab !== "cockpit") return;') && appSrc.includes("}, 5000);"), "app.js must poll quota every 5s only when cockpit tab is visible");
+    assert.ok(cjsSrc.includes("wasHostAgentBusy && !isHostAgentBusyNow"), "custom.js must trigger immediate quota sync on busy->idle transition");
+    assert.equal(cjsSrc, cjsMirror, "custom.js mirrors must stay byte-identical");
+  } finally {
+    try { ext?.closeBridge(); } catch {}
+    await new Promise((resolve) => lsServer.close(resolve));
+    if (prevLsAddr === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+    else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr;
+    if (prevCsrf === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+    else process.env.ANTIGRAVITY_CSRF_TOKEN = prevCsrf;
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
 
 
 

@@ -2559,6 +2559,9 @@ export function initSuiteExtensions({
   let lastAutoSwitchResult = null;
   let lsQuotaInFlight = null;
   let lastLsFetchAt = 0;
+  let lastQuotaDiskWriteAt = 0;
+  let lastQuotaContentSig = "";
+  let sessionActivityQuotaTimer = null;
   let cachedRemote = null;
   let lastRemoteCheckAt = 0;
   let updateInProgress = false;
@@ -4747,7 +4750,7 @@ export function initSuiteExtensions({
   }
 
   function getLocalVersionInfo() {
-    const fallback = { version: "2.2.49", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
+    const fallback = { version: "2.2.50", publishedAt: "", repoUrl: REPO_URL, branch: DEFAULT_UPDATE_BRANCH, highlights: [], releases: [] };
     const fromData = readJsonSafe(versionFile, null);
     const fromSeed = readJsonSafe(path.join(pluginRoot, "sidecars", "dashboard", "user", "suite-version.json"), null);
     const syncStatus = readJsonSafe(syncStatusFile, null);
@@ -5566,6 +5569,30 @@ export function initSuiteExtensions({
     };
   }
 
+  function computeQuotaContentSignature(payload) {
+    if (!payload || typeof payload !== "object") return "";
+    const email = String(payload.email || "").trim().toLowerCase();
+    const plan = String(payload.planName || "").trim();
+    const groups = Array.isArray(payload.groups) ? payload.groups : [];
+    const gSig = groups
+      .map((g) => `${g.weeklyBucketId || g.key || g.label || ""}:${g.weeklyPct ?? ""}:${g.fiveHourPct ?? ""}:${g.pct ?? ""}:${g.weeklyResetTime || g.resetTime || ""}:${g.fiveHourResetTime || ""}`)
+      .join("|");
+    return `${email}#${plan}#${gSig}`;
+  }
+
+  function shouldProbeHostBusyForQuota(payload, now = Date.now()) {
+    if (typeof queryHostAgentBusy !== "function") return false;
+    const cfg = loadAutoSwitchConfig();
+    const checkWeekly = cfg.weeklyEnabled !== false;
+    const checkFiveHour = cfg.fiveHourEnabled !== false;
+    if (!cfg.enabled || (!checkWeekly && !checkFiveHour)) return false;
+    if (breachStreak.count > 0 || lastAutoSwitchResult?.reason === "deferred_agent_busy") return true;
+    const metrics = extractMonitoredPoolMetrics(payload, cfg.poolKey, now);
+    const weeklyNear = Boolean(checkWeekly && metrics.weekly && !metrics.weekly.weeklyRecovered && metrics.weekly.pct <= cfg.thresholdPct + 3);
+    const fiveHourNear = Boolean(checkFiveHour && metrics.fiveHour && !metrics.fiveHour.fiveHourRecovered && metrics.fiveHour.pct <= cfg.fiveHourThresholdPct + 3);
+    return weeklyNear || fiveHourNear;
+  }
+
   async function fetchQuotaFromLanguageServer(force = false) {
     if (quotaSweepState.active) return cachedQuota;
     const lsAddress = process.env.ANTIGRAVITY_LS_ADDRESS || "";
@@ -5573,7 +5600,7 @@ export function initSuiteExtensions({
     if (!lsAddress || !csrfToken) return cachedQuota;
 
     const now = Date.now();
-    if (!force && now - lastLsFetchAt < 8000 && cachedQuota) return cachedQuota;
+    if (!force && now - lastLsFetchAt < 3000 && cachedQuota) return cachedQuota;
     if (lsQuotaInFlight) return await lsQuotaInFlight;
 
     const baseUrl = /^https?:\/\//i.test(lsAddress) ? lsAddress.replace(/\/+$/, "") : `http://${lsAddress}`;
@@ -5600,7 +5627,8 @@ export function initSuiteExtensions({
           const payload = normalizeLsQuotaPayload(us, summary);
           if (payload.groups.length > 0 || payload.email) {
             let liveBusy;
-            if (typeof queryHostAgentBusy === "function") {
+            // 仅在配额逼近切号阈值或处于延迟切号确认期时才走 CDP 探测宿主忙碌态，常态下 0 CDP 开销
+            if (shouldProbeHostBusyForQuota(payload, Date.now())) {
               try {
                 const res = await queryHostAgentBusy();
                 if (typeof res === "boolean") liveBusy = res;
@@ -5617,6 +5645,21 @@ export function initSuiteExtensions({
     })();
 
     return await lsQuotaInFlight;
+  }
+
+  // 会话落盘事件驱动秒刷（1.5s 防抖合并流式输出，闲置零额外开销）
+  function notifySessionActivity() {
+    if (bridgeClosed || quotaSweepState.active) return;
+    if (sessionActivityQuotaTimer) {
+      clearTimeout(sessionActivityQuotaTimer);
+      sessionActivityQuotaTimer = null;
+    }
+    sessionActivityQuotaTimer = setTimeout(() => {
+      sessionActivityQuotaTimer = null;
+      if (bridgeClosed || quotaSweepState.active) return;
+      fetchQuotaFromLanguageServer(false).catch(() => {});
+    }, 1500);
+    if (typeof sessionActivityQuotaTimer.unref === "function") sessionActivityQuotaTimer.unref();
   }
 
   function updateQuotaCache(payload, opts = {}) {
@@ -5667,7 +5710,12 @@ export function initSuiteExtensions({
       ...cleanedPayload,
       updatedAt: now
     };
-    try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
+    const nextSig = computeQuotaContentSignature(cleanedPayload);
+    if (nextSig !== lastQuotaContentSig || now - lastQuotaDiskWriteAt >= 60000) {
+      lastQuotaContentSig = nextSig;
+      lastQuotaDiskWriteAt = now;
+      try { writeJsonSafe(quotaCacheFile, cachedQuota); } catch {}
+    }
     lastAutoSwitchResult = bounceRecovery || evaluateAutoSwitch(cachedQuota, {
       ...opts,
       now,
@@ -5680,7 +5728,7 @@ export function initSuiteExtensions({
 
   async function getQuotaCacheAsync({ force = false } = {}) {
     const empty = !cachedQuota || !Array.isArray(cachedQuota.groups) || cachedQuota.groups.length === 0;
-    const stale = !cachedQuota || Date.now() - (cachedQuota.updatedAt || 0) > 20000;
+    const stale = !cachedQuota || Date.now() - (cachedQuota.updatedAt || 0) > 5000;
     const beforeAt = cachedQuota?.updatedAt || 0;
     if (force || empty) {
       await fetchQuotaFromLanguageServer(true);
@@ -5699,7 +5747,8 @@ export function initSuiteExtensions({
         }
       }
     } else if (stale) {
-      fetchQuotaFromLanguageServer(false).catch(() => {});
+      // 超过 5 秒同步拉一次本机 LS（~15ms）直接返回新鲜配额，彻底消除跨拍滞后
+      await fetchQuotaFromLanguageServer(false);
     }
     const refreshed = Boolean((cachedQuota?.updatedAt || 0) > beforeAt);
     return {
@@ -7594,6 +7643,7 @@ ${relaunchLine}
   return {
     getBridgeInfo: () => (bridgeOrigin ? { origin: bridgeOrigin, token: bridgeToken } : null),
     getQuotaCache: () => cachedQuota,
+    notifySessionActivity,
     waitReady: () => bridgeReadyPromise,
     notifyManualAccountSwitch,
     getSplashBootstrapPayload,
@@ -7624,6 +7674,10 @@ ${relaunchLine}
       clearTimeout(lsInitTimer);
       clearInterval(lsPollTimer);
       clearGuardVerifyTimers();
+      if (sessionActivityQuotaTimer) {
+        clearTimeout(sessionActivityQuotaTimer);
+        sessionActivityQuotaTimer = null;
+      }
       if (confirmRecheckTimer) {
         clearTimeout(confirmRecheckTimer);
         confirmRecheckTimer = null;

@@ -1,15 +1,25 @@
 {
-  "version": "2.2.49",
-  "publishedAt": "2026-12-29T11:01:30+08:00",
+  "version": "2.2.50",
+  "publishedAt": "2026-12-30T09:44:00+08:00",
   "repoUrl": "https://github.com/Altair-Codes/antigravity-ui-suggestion",
   "branch": "main",
   "archiveSizeBytes": 376680000,
   "highlights": [
-    "统一引力中枢、引力文库与引力目录三款扩展的标签页与面板图标（assets/logo.svg）：全面移除旧版彩虹边框与黑底方块，重绘为透明底纯净星光蓝四角星、极简折角文档线框与极简文件夹线框 SVG，深浅双主题高对比度通吃",
-    "顶栏快捷按钮与右侧面板图标 100% 像素级同源：顶栏「中枢」按钮由 Unicode 字符升级为与 logo.svg、文库、目录同 16×16 网格的矢量四角星 SVG（dataset.nbSuiteV 升级自动热替换），同步统一引力目录工作区头部图标与 .nb-logo 内边距",
-    "为引力中枢 /logo.svg 接口补齐 no-cache 响应头，避免热更新后浏览器缓存残留旧图标"
+    "对话事件驱动秒刷：Sidecar 将 onSessionDbChange 接入 1.5 秒防抖事件通道（notifySessionActivity），流式写入自动合批，对话落盘后 1.5 秒即拉取本机 Language Server 最新配额；宿主窗口复用已有 4 秒轻量 tick 检测对话从运行中到结束跳变并立刻同步，零新增定时器与监听器",
+    "消除两段轮询错拍滞后：本机 LS 拉取冷却收敛至 3 秒、缓存过期阈值收敛至 5 秒且过期同步拉取直出（~15ms），不再先回旧缓存干等下一轮；引力中枢仅在前台且停留在「额度与算力」舱时每 5 秒轻拉，切回前台或切回该舱位立即刷新，额度变化自动联动下方多账号金库卡片",
+    "零 CPU/GPU 涨幅与零冗余落盘：常态高余量下彻底跳过 CDP queryHostAgentBusy 探活（仅逼近自动切号阈值或延迟确认期按需探测）；面板额度卡片与多账号金库列表加入内容签名零重绘护栏，数据未变时跳过 DOM innerHTML 重建；suite-quota-cache.json 改为内容变化才写盘（未变最长 60 秒落盘一次）"
   ],
   "releases": [
+    {
+      "version": "2.2.50",
+      "publishedAt": "2026-12-30T09:44:00+08:00",
+      "title": "额度刷新升级为事件驱动秒刷与零重绘护栏，同步追平原生速度且降低 CPU/GPU/磁盘开销",
+      "highlights": [
+        "对话事件驱动秒刷：Sidecar 将 onSessionDbChange 接入 1.5 秒防抖事件通道（notifySessionActivity），流式写入自动合批，对话落盘后 1.5 秒即拉取本机 Language Server 最新配额；宿主窗口复用已有 4 秒轻量 tick 检测对话从运行中到结束跳变并立刻同步，零新增定时器与监听器",
+        "消除两段轮询错拍滞后：本机 LS 拉取冷却收敛至 3 秒、缓存过期阈值收敛至 5 秒且过期同步拉取直出（~15ms），不再先回旧缓存干等下一轮；引力中枢仅在前台且停留在「额度与算力」舱时每 5 秒轻拉，切回前台或切回该舱位立即刷新，额度变化自动联动下方多账号金库卡片",
+        "零 CPU/GPU 涨幅与零冗余落盘：常态高余量下彻底跳过 CDP queryHostAgentBusy 探活（仅逼近自动切号阈值或延迟确认期按需探测）；面板额度卡片与多账号金库列表加入内容签名零重绘护栏，数据未变时跳过 DOM innerHTML 重建；suite-quota-cache.json 改为内容变化才写盘（未变最长 60 秒落盘一次）"
+      ]
+    },
     {
       "version": "2.2.49",
       "publishedAt": "2026-12-29T11:01:30+08:00",

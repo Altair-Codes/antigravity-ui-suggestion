@@ -6791,11 +6791,20 @@ try {
   }
 
   let lastSidebarTickAt = 0;
+  let wasHostAgentBusy = false;
   window.__ag_suite_host_tick_fn = () => {
     syncUiEffectsFromThemeVars();
     if (!isSuiteActive()) return;
     ensureCliButton();
     window.__NB_QUOTA_UI__?.checkAndRunAutoResume?.();
+    // 复用现有 4 秒轻量 tick 监测对话从「运行中 → 刚结束」跳变，零新增定时器实现对话结束即刷配额
+    const isHostAgentBusyNow = Boolean(
+      document.querySelector('button[data-testid="input-cancel-button"], button[data-testid="stop-button"]')
+    );
+    if (wasHostAgentBusy && !isHostAgentBusyNow) {
+      syncNativeModelQuotas(true).catch(() => {});
+    }
+    wasHostAgentBusy = isHostAgentBusyNow;
     if (document.hidden) return;
     ensureComposerResponsiveObserver();
     ensureSidebarObserver();
